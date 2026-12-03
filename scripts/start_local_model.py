@@ -88,7 +88,7 @@ def smoke_test(model: str) -> dict[str, bool]:
             **common,
             "messages": [{"role": "user", "content": "Return exactly STUDIO_LOCAL_OK."}],
         },
-        timeout=240,
+        timeout=90,
     )
     message = response.get("message")
     content = message.get("content") if isinstance(message, dict) else None
@@ -118,7 +118,7 @@ def smoke_test(model: str) -> dict[str, bool]:
                 }
             ],
         },
-        timeout=240,
+        timeout=90,
     )
     message = response.get("message")
     calls = message.get("tool_calls", []) if isinstance(message, dict) else []
