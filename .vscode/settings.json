@@ -34,8 +34,7 @@
   },
   "[css]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode",
-    "editor.formatOnSave": true,
-    "cSpell.enabled": false
+    "editor.formatOnSave": true
   },
   "[html]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode",
@@ -135,6 +134,7 @@
     "iNaturalist",
     "Ken",
     "LUFS",
+    "nums",
     "Ollama",
     "Openverse",
     "Pexels",
@@ -143,7 +143,9 @@
     "Pylance",
     "Remotion",
     "Ruff",
+    "topbar",
     "uvicorn",
+    "warmbright",
     "Xeno"
   ],
   "cSpell.ignorePaths": [
