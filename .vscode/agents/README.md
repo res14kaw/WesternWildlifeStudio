@@ -11,6 +11,8 @@ Start the local runtime with:
 
 Definitions are selectable task specializations, not four permanently running language-model processes. The continuous auditor runs deterministic checks independently. One local model is shared serially to leave RAM for the Studio and Remotion. Native Chat agent definitions inherit the chosen Chat model; select a local Ollama model before invoking them. Installing a free extension does not fund a hosted model.
 
+Folder-open model startup is optional: if the runtime or model is unavailable, it reports that status and lets independent linting and auditing continue. Use `scripts/start_local_model.py --require-ready` for a strict readiness check. Explicit `--pull` or `--smoke` setup checks also exit nonzero on failure. Startup does not download weights or run inference on every folder open.
+
 ## Provider policy
 
 - Local Ollama: preferred zero-key route; model weights must be installed and the server must respond. CPU generation can be slow. A short model/tool smoke test proves basic operation, not autonomous coding quality.

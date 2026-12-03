@@ -90,7 +90,9 @@ def smoke_test(model: str) -> dict[str, bool]:
         },
         timeout=240,
     )
-    text_ok = response.get("message", {}).get("content", "").strip() == "STUDIO_LOCAL_OK"
+    message = response.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    text_ok = isinstance(content, str) and content.strip() == "STUDIO_LOCAL_OK"
     response = ollama_request(
         "/api/chat",
         {
@@ -118,12 +120,20 @@ def smoke_test(model: str) -> dict[str, bool]:
         },
         timeout=240,
     )
-    calls = response.get("message", {}).get("tool_calls", [])
-    tool_ok = any(
-        call.get("function", {}).get("name") == "get_studio_status"
-        and call.get("function", {}).get("arguments", {}).get("studio") == "western-wildlife"
-        for call in calls
-    )
+    message = response.get("message")
+    calls = message.get("tool_calls", []) if isinstance(message, dict) else []
+    tool_ok = False
+    if isinstance(calls, list):
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            arguments = function.get("arguments") if isinstance(function, dict) else None
+            if (
+                isinstance(arguments, dict)
+                and function.get("name") == "get_studio_status"
+                and arguments.get("studio") == "western-wildlife"
+            ):
+                tool_ok = True
+                break
     return {"text_generation": text_ok, "tool_call": tool_ok}
 
 

@@ -44,6 +44,8 @@ def probe(model: str = DEFAULT_MODEL, timeout: float = 3) -> dict[str, Any]:
     }
     try:
         models = ollama_request("/api/tags", timeout=timeout).get("models", [])
+        if not isinstance(models, list):
+            raise ValueError("Unexpected model list")
         installed = any(item.get("name") == model for item in models if isinstance(item, dict))
         result["server_reachable"] = True
         result["model_installed"] = installed
@@ -52,6 +54,8 @@ def probe(model: str = DEFAULT_MODEL, timeout: float = 3) -> dict[str, Any]:
             return result
         info = ollama_request("/api/show", {"model": model}, timeout=timeout)
         capabilities = info.get("capabilities", [])
+        if not isinstance(capabilities, list):
+            raise ValueError("Unexpected model capabilities")
         result["capabilities"] = capabilities
         result["tool_support"] = "tools" in capabilities
         result["ready"] = result["tool_support"]

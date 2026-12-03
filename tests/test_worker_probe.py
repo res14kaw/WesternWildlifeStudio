@@ -98,3 +98,22 @@ def test_missing_model_is_optional_for_folder_open(tmp_path, capsys):
         result = main([])
     assert result == 0
     assert '"ready": false' in capsys.readouterr().out
+
+
+def test_malformed_model_catalog_is_blocked_without_traceback():
+    with patch("worker_probe.ollama_request", return_value={"models": None}):
+        status = probe()
+    assert status["ready"] is False
+    assert "ValueError" in status["status"]
+
+
+def test_malformed_tool_response_fails_smoke_without_traceback():
+    with patch(
+        "start_local_model.ollama_request",
+        side_effect=[
+            {"message": None},
+            {"message": {"tool_calls": [{"function": {"arguments": "invalid"}}]}},
+        ],
+    ):
+        result = smoke_test(DEFAULT_MODEL)
+    assert result == {"text_generation": False, "tool_call": False}
