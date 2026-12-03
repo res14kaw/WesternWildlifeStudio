@@ -1,0 +1,187 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Wildlife Studio: Build and start",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-File",
+        "${workspaceFolder}/scripts/Workspace.ps1",
+        "Start"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Wildlife Studio: Verify Ohio hummingbird",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-File",
+        "${workspaceFolder}/scripts/Workspace.ps1",
+        "Verify"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Wildlife Studio: Open Remotion Studio",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-File",
+        "${workspaceFolder}/scripts/Workspace.ps1",
+        "Preview"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Studio: Start local coding model",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/start_local_model.py"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+          "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+          "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+          "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+          "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated",
+        "clear": false
+      },
+      "detail": "Starts or reuses the local Ollama server. Uses the already downloaded model and no API keys."
+    },
+    {
+      "label": "Continuous Studio Auditor & GitHub Backup",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/studio_auditor.py",
+        "--watch"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+          "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+          "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+          "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+          "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+        }
+      },
+      "problemMatcher": {
+        "owner": "studio-auditor",
+        "pattern": {
+          "regexp": "^(?!)$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Studio auditor is watching",
+          "endsPattern": "STUDIO_AUDITOR_READY"
+        }
+      },
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated",
+        "clear": false
+      },
+      "detail": "Debounced local checks, safe Ruff repairs, provider diagnostics and verified source backup.",
+      "dependsOn": [
+        "Studio: Start local coding model"
+      ],
+      "dependsOrder": "sequence",
+      "runOptions": {
+        "runOn": "folderOpen",
+        "instanceLimit": 1
+      },
+      "isBackground": true
+    },
+    {
+      "label": "Studio: Audit and back up now",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/studio_auditor.py",
+        "--once"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+          "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+          "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+          "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+          "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "Studio: Check free worker availability",
+      "type": "process",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/worker_probe.py",
+        "--json"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+          "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+          "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+          "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+          "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "dedicated",
+        "clear": false
+      }
+    }
+  ]
+}

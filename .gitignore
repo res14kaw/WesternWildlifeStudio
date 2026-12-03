@@ -1,0 +1,35 @@
+node_modules/
+.next/
+data/
+public/cache/
+*.log
+
+# Local development environments, audit state and secrets
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+.vscode/audit-report.md
+.vscode/.audit-*
+.continue/*.local.*
+
+# Rendered media and downloaded archives
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.zip
+*.7z

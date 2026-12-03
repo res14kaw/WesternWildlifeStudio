@@ -1,0 +1,189 @@
+{
+  "editor.tabSize": 2,
+  "editor.insertSpaces": true,
+  "editor.bracketPairColorization.enabled": true,
+  "editor.guides.bracketPairs": "active",
+  "editor.linkedEditing": true,
+  "editor.stickyScroll.enabled": true,
+  "editor.quickSuggestions": {
+    "other": "on",
+    "comments": "off",
+    "strings": "on"
+  },
+  "[javascript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit"
+    }
+  },
+  "[javascriptreact]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit"
+    }
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+  "[css]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "cSpell.enabled": false
+  },
+  "[html]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+  "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.wordWrap": "on"
+  },
+  "[powershell]": {
+    "editor.defaultFormatter": "ms-vscode.powershell"
+  },
+  "prettier.requireConfig": true,
+  "errorLens.enabledDiagnosticLevels": [
+    "error",
+    "warning"
+  ],
+  "errorLens.delay": 500,
+  "npm.packageManager": "npm",
+  "javascript.preferences.importModuleSpecifier": "relative",
+  "files.exclude": {
+    "**/.next": true,
+    "**/node_modules": true,
+    "**/.venv": true,
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/.mypy_cache": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/.next": true,
+    "data/**": true,
+    "public/cache/**": true,
+    "package-lock.json": true,
+    "**/.venv": true,
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/.mypy_cache": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/.next/**": true,
+    "**/data/**": true,
+    "**/public/cache/**": true,
+    "**/.venv/**": true,
+    "**/__pycache__/**": true,
+    "**/.pytest_cache/**": true,
+    "**/.ruff_cache/**": true,
+    "**/.mypy_cache/**": true
+  },
+  "terminal.integrated.cwd": "${workspaceFolder}",
+  "terminal.integrated.env.windows": {
+    "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+    "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+    "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+    "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+    "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+  },
+  "python-envs.defaultEnvManager": "ms-python.python:system",
+  "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestArgs": [
+    "tests"
+  ],
+  "python.analysis.typeCheckingMode": "basic",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true,
+    "editor.tabSize": 4,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "eslint.validate": [
+    "javascript",
+    "javascriptreact",
+    "typescript",
+    "typescriptreact"
+  ],
+  "eslint.run": "onSave",
+  "eslint.workingDirectories": [
+    {
+      "mode": "auto"
+    }
+  ],
+  "cSpell.words": [
+    "aiohttp",
+    "FFmpeg",
+    "FFprobe",
+    "Groq",
+    "iNaturalist",
+    "Ken",
+    "LUFS",
+    "Ollama",
+    "Openverse",
+    "Pexels",
+    "Pixabay",
+    "Pollinations",
+    "Pylance",
+    "Remotion",
+    "Ruff",
+    "uvicorn",
+    "Xeno"
+  ],
+  "cSpell.ignorePaths": [
+    "node_modules",
+    ".next",
+    ".venv",
+    "data",
+    "public/cache",
+    "package-lock.json",
+    "requirements-dev.txt",
+    ".git",
+    ".vscode/audit-report.md"
+  ],
+  "git.path": "C:\\Program Files\\Git\\cmd\\git.exe",
+  "continue.enableTabAutocomplete": false,
+  "continue.enableNextEdit": false,
+  "gitlens.plusFeatures.enabled": false,
+  "gitlens.showWelcomeOnInstall": false,
+  "gitlens.showWhatsNewAfterUpgrades": false,
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}/scripts"
+  ],
+  "python.analysis.exclude": [
+    "**/node_modules",
+    "**/.next",
+    "**/.venv",
+    "**/data"
+  ],
+  "[typescript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit"
+    }
+  },
+  "[typescriptreact]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit"
+    }
+  }
+}

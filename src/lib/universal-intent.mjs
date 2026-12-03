@@ -1,0 +1,199 @@
+import {requestedLocationMatch} from './geography.mjs';
+
+const wordNumbers=new Map(Object.entries({
+  ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
+  thirty:30,forty:40,fifty:50,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,
+}));
+const durationPattern=/\b(\d+(?:\.\d+)?|(?:thirty|forty|fifty)[ -](?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s*-?\s*(minutes?|mins?|m|seconds?|secs?|s)\b/giu;
+const shortFormat=/(?<![\p{L}-])(?:shorts?|reels?|vertical|9\s*:\s*16)(?![\p{L}-])/giu;
+const longFormat=/(?<![\p{L}-])(?:long[ -]form|horizontal|landscape video|16\s*:\s*9)(?![\p{L}-])/giu;
+const productionNouns=/\b(?:video(?:\s+clip)?(?!\s+games?\b)|documentary|footage|soundscape|ambience|ambient|asmr|relaxing|relaxation|cinematic|fast[ -]facts?)\b/giu;
+const sceneBoundary=/^(.+?)\s+(?:over|under|beside|near|against|during|beneath|above|outside|inside|across|among|amid|along|surrounding)\s+(.+)$/iu;
+const weather=/\b(?:thunderstorms?|thunder|lightning|rainstorms?|rainfall|rainy|raining|rain|snowfall|snowy|snow|windy|foggy|misty|blizzards?)\b/iu;
+const music=/\b(?:music|jazz|lo[- ]?fi|blues|orchestral|bluegrass|instrumental|soundtrack|lullab(?:y|ies)|hip[- ]hop|melody|song|piano\s+(?:solo|music)|saxophone\s+(?:solo|music))\b/iu;
+const instructional=/\b(?:how to|tutorial|lesson|repair|history of|restoration|explainer|explain|timelapse|time lapse)\b/iu;
+const ocean=/\b(?:ocean|sea|marine|subsea|undersea|underwater|seafloor|reef|abyssal)\b/iu;
+const deepOcean=/\b(?:deep[- ]sea|deep[- ]ocean|ocean depths|deep underwater|abyssal|seafloor)\b/iu;
+const lightInLife=/\bbioluminescen(?:t|ce)\b/iu;
+const genericMarineSubject=/\b(?:creatures|animals|organisms|marine life|sea life|ocean life|ecosystem|wildlife)\b/iu;
+const urban=/\b(?:city|urban|street|sidewalk|neon|alley|pavement|downtown|traffic|boulevard|town)\b/iu;
+const precipitation=/\b(?:rainstorms?|rainfall|rainy|raining|rain|stormy|thunderstorms?|thunder|lightning)\b/iu;
+const terrain=/\b(?:(?:desert|alpine|coastal|tropical|snowy|wooded)\s+[\p{L}-]+|forests?|woodland|mountains?|meadows?|canyons?|rivers?|streams?|creeks?|waterfalls?|lakes?|beaches?|dunes?|surf|wetlands?|gardens?|countryside|parks?|trails?|valleys?|harbors?|harbours?|marshes?)\b/iu;
+const timeOfDay=/\b(?:golden hour|blue hour|late night|nighttime|night|sunset|dusk|twilight|sunrise|dawn)\b/iu;
+const seasonWords=/\b(?:winter|spring|summer|fall|autumn|snowy?)\b/iu;
+const locationContext=/^(?:(?:the|a|an)\s+)?(?:(?:deep|still|dim|bright|complete|total|direct|soft|warm|cold|heavy|dense|low|dark|high|thick|gentle|early|late|clear|rough|open)\s+)*(?:ocean|sea|water|silence|rain|snow|thunder|darkness|light|moonlight|fog|mist|clouds?|shadows?|front|frame|motion|distance|background|foreground|wind|forests?|woods|marsh(?:es)?|sky|space|night|daylight|spring|summer|fall|autumn|winter|style|the style)(?:\s+.*)?$/iu;
+const minorWords=new Set(['a','an','and','as','at','by','for','in','of','on','or','over','the','to','with']);
+
+function tidy(value) {
+  return value.replace(/^[\s,!?;:–—-]+|[\s.,!?;:–—-]+$/gu,'').replace(/\s+/gu,' ').trim();
+}
+
+function normalizeSpelling(text) {
+  return text.replace(/\bhumming[ -]birds?\b/giu,word=>/s$/i.test(word)?'hummingbirds':'hummingbird')
+    .replace(/\bbiolumines(?:ence|sance)\b/giu,'bioluminescence')
+    .replace(/\bbiolumin(?:esant|isent|esent)\b/giu,'bioluminescent')
+    .replace(/\bjelly[ -]fish\b/giu,'jellyfish')
+    .replace(/\bthundrstorms?\b/giu,word=>/s$/i.test(word)?'thunderstorms':'thunderstorm');
+}
+
+function titleCase(text) {
+  return text.split(' ').map((part,index)=>{
+    if(index>0 && minorWords.has(part.toLowerCase())) return part.toLowerCase();
+    return part.replace(/(^|[-/])(\p{L})/gu,(_,prefix,first)=>prefix+first.toUpperCase());
+  }).join(' ');
+}
+
+function numberValue(value) {
+  if(/^\d/u.test(value)) return Number(value);
+  return value.toLowerCase().split(/[- ]/u).reduce((sum,word)=>sum+(wordNumbers.get(word)??0),0);
+}
+
+function durationAndStyle(raw) {
+  const normalized=raw.toLowerCase();
+  const hasShort=Boolean(normalized.match(shortFormat));
+  const hasLong=Boolean(normalized.match(longFormat));
+  if(hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
+  const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
+  const amounts=[...clearFormats.matchAll(durationPattern)];
+  const clock=!amounts.length?clearFormats.match(/\b(\d{1,2}):([0-5]\d)\b/u):null;
+  const stated=amounts.length?Math.round(amounts.reduce((total,match)=>total+numberValue(match[1])*(/^m/i.test(match[2])?60:1),0))
+    :clock?Number(clock[1])*60+Number(clock[2]):null;
+  const cuesLong=amounts.some((match)=>/^m/i.test(match[2])) || stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
+  const format=hasShort?'short':hasLong || cuesLong?'long':'short';
+  const durationSeconds=stated??(format==='long'?900:42);
+  const [minimum,maximum]=format==='long'?[600,1200]:[30,58];
+  if(durationSeconds<minimum || durationSeconds>maximum) {
+    throw new Error(format==='long'?'Choose a long-form duration from 10 to 20 minutes.':'Choose a Shorts duration from 30 to 58 seconds.');
+  }
+  const vibe=/\b(?:asmr|ambient|ambience|soundscape)\b/iu.test(normalized)?'ambient'
+    :/\b(?:relax(?:ing|ation)?|calm(?:ing)?|soothing|sleep)\b/iu.test(normalized)?'relaxing'
+    :/\b(?:documentary|dramatic|cinematic)\b/iu.test(normalized)?'documentary'
+    :format==='long'?'ambient':'fast-fact';
+  return {format,durationSeconds,vibe,text:clearFormats.replace(durationPattern,' ').replace(clock?.[0]??'',' ')};
+}
+
+function simplifyBrief(value) {
+  const noCommand=value.replace(/^(?:\s*(?:please|kindly|hey|would you|could you|can you|I (?:need|want|would like)|(?:make|create|produce|render|generate|build|show) (?:me\s+)?|do\s+me)\s*[,;:]?\s*)+/iu,'')
+    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary)\s+(?:about|of|showing|on|featuring)\s+/iu,'')
+    .replace(/^\s*(?:with\s+)?(?:a|an|the)\s+/iu,'')
+    .replace(/^\s*(?:of|about|featuring|showing)\s+/iu,'');
+  return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080×1920|720p|1920×1080|4k|30fps)\b/giu,' ')
+    .replace(/(?:[;,]\s*|\s+)(?:set to|in the style of|format as)\s*$/iu,'')
+    .replace(/\b(?:for|lasting|at about|and)\s*$/iu,''));
+}
+
+function getLocation(scene) {
+  const match=requestedLocationMatch(scene);
+  if(!match || locationContext.test(match.location.label)) return {scene,location:null};
+  if(match.location.region==='Requested region' && !/^[\p{L}.'’ -]{2,60}$/u.test(match.location.label)) {
+    return {scene,location:null};
+  }
+  const before=scene.slice(0,match.start).replace(/(?:\b(?:based|recorded|filmed|set|shot)\s+)?\b(?:in|near|from)\s*$/iu,'');
+  const subject=tidy(before+' '+scene.slice(match.end));
+  return subject?{scene:subject,location:match.location}:{scene,location:null};
+}
+
+function soundContext(scene) {
+  const rain=precipitation.test(scene);
+  if(urban.test(scene) && rain) return 'rainy street';
+  if(/\b(?:thunderstorms?|thunder|lightning)\b/iu.test(scene)) return 'distant thunder and rain';
+  if(deepOcean.test(scene) || /\b(?:jellyfish|hydrophone|underwater|subsea)\b/iu.test(scene)) return 'underwater ocean';
+  if(ocean.test(scene) || /\b(?:coastal|beach|shore|surf)\b/iu.test(scene)) return 'ocean waves';
+  if(rain) return 'natural rainfall';
+  if(/\b(?:creek|stream|waterfalls?)\b/iu.test(scene)) return 'flowing water';
+  if(/\b(?:forest|woodland|jungle|rainforest|trees?)\b/iu.test(scene)) return 'wind in trees';
+  if(/\b(?:snow|snowy|snowfall|blizzard)\b/iu.test(scene)) return 'winter wind';
+  if(/\b(?:wind|winds|windy)\b/iu.test(scene)) return 'natural wind outdoors';
+  if(urban.test(scene)) return 'city street';
+  return tidy(scene);
+}
+
+function reduceWords(value) {
+  return value.toLowerCase().replace(/\b(?:beautiful|stunning|authentic|professional|gorgeous|epic|vintage|portrait|wide|slow|showcasing|with|of|and|through|in|on|at|over)\b/gu,' ')
+    .replace(/\s+/gu,' ').trim();
+}
+
+function distinct(phrases,limit) {
+  const byPhrase=new Map();
+  for(const phrase of phrases.filter(Boolean).map(tidy).filter(Boolean)) {
+    const words=phrase.split(' ').slice(0,18).join(' ');
+    if(!byPhrase.has(words.toLowerCase())) byPhrase.set(words.toLowerCase(),words);
+  }
+  return [...byPhrase.values()].slice(0,limit);
+}
+
+function selectQueries({full,subject,setting,location,audioKind,audioContext,style}) {
+  const isDeep=deepOcean.test(full);
+  const isGlowing=lightInLife.test(full);
+  const broadMarine=isDeep && genericMarineSubject.test(full);
+  const groupedJellyfish=isDeep && (broadMarine || /\bjellyfish\b/iu.test(subject));
+  const exact=tidy([full,location?.label].filter(Boolean).join(' '));
+  const broad=reduceWords(full);
+  const scenery=setting && setting.toLowerCase()!==location?.label?.toLowerCase()?setting.replaceAll(' · ',' '):'';
+  const withoutGenre=audioKind==='music'?tidy(full.replace(music,' ').replace(/\b(?:vintage|retro)\b/giu,' ')):'';
+  const visualQueries=distinct([
+    exact,
+    isDeep&&isGlowing?'deep sea bioluminescent '+(broadMarine?'marine animals':reduceWords(subject).replace(/\b(?:bioluminescen(?:t|ce)|deep[- ]sea|deep[- ]ocean)\b/gu,'').trim()):'',
+    withoutGenre,
+    location?.label?[subject,location.label].join(' '):null,
+    groupedJellyfish?'deep sea jellyfish':null,
+    groupedJellyfish?'ocean jellyfish NOAA':null,
+    broad!==full.toLowerCase()?broad:null,
+    !broadMarine && scenery && location?.label && !scenery.toLowerCase().includes(location.label.toLowerCase())
+      ?[reduceWords(scenery),location.label].join(' '):null,
+    full!==subject?[subject,scenery].filter(Boolean).join(' '):null,
+    subject+' '+(isDeep?'underwater':style==='archival'?'archival footage':'photography'),
+    subject,
+  ],6);
+  const audioQueries=distinct(audioKind==='music'?[
+    subject+' instrumental',exact+' music',reduceWords(subject)+' instrumental music',
+    audioContext!==full?audioContext+' ambience':null,
+  ]:[
+    audioContext+' ambience',
+    /thunder/i.test(audioContext)?'distant rolling thunder rain field recording':null,
+    exact+' field recording',
+    audioContext==='underwater ocean'?'underwater ocean hydrophone ambience':null,
+    audioContext!==full?audioContext+' field recording':null,
+    subject+' soundscape',
+  ],6);
+  const queries=distinct([
+    visualQueries[0],visualQueries[1],audioQueries[0],visualQueries[2],audioQueries[1],visualQueries[3],
+    subject+' real footage',audioContext+' natural ambience',subject+' documentary photo',
+  ],6);
+  return {queries,visualQueries,audioQueries};
+}
+
+export function parseOpenIntent(prompt) {
+  if(typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) {
+    throw new Error('Enter a video brief of up to 600 characters.');
+  }
+  const raw=prompt.trim();
+  const {format,durationSeconds,vibe,text}=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')));
+  const {scene,location}=getLocation(simplifyBrief(text));
+  if(!/\p{L}/u.test(scene) || /^(?:and|or|with|around|from|please|a|an|the)$/iu.test(scene)) {
+    throw new Error('Add a subject, scene, or concept to the brief.');
+  }
+  const boundary=scene.match(sceneBoundary);
+  const sceneTime=scene.match(timeOfDay)?.[0];
+  const sceneWeather=scene.match(weather)?.[0];
+  const scenicTerrain=deepOcean.test(scene)?'deep sea':scene.match(terrain)?.[0];
+  const style=instructional.test(scene)?'explanatory'
+    :/\b(?:archive|archival|history|vintage|retro|historic|historical)\b/iu.test(scene)?'archival'
+    :ocean.test(scene)||weather.test(scene)||terrain.test(scene)?'field':'editorial';
+  const audioKind=music.test(scene) && !instructional.test(scene)?'music':'ambience';
+  const audioContext=soundContext(scene);
+  const musicSubject=audioKind==='music'?tidy(scene.replace(/\b(?:rainy|snowy|stormy)\s+(?:night|evening|day|afternoon)\b.*$/iu,'')
+    .replace(/\b(?:at|during)\s+(?:night|sunset|dawn|dusk)\b.*$/iu,'')):'';
+  const thematicSubject=tidy(scene.replace(/^(?:history|origins?|evolution|restoration|process|art)\s+of\s+(?:(?:a|an|the)\s+)?/iu,''));
+  const primarySubject=musicSubject||boundary?.[1]||thematicSubject;
+  const season=scene.match(seasonWords)?.[0]?.toLowerCase();
+  const context=boundary?.[2]??(deepOcean.test(scene)?'deep sea':null);
+  const sceneDetails=[scenicTerrain,sceneWeather,sceneTime,season,location?.label].filter(Boolean);
+  const uniqueDetails=sceneDetails.filter(item=>!context?.toLowerCase().includes(item.toLowerCase()));
+  const setting=distinct([context,...uniqueDetails],4).join(' · ');
+  const queryPlan=selectQueries({full:scene,subject:primarySubject,setting,location,audioKind,audioContext,style});
+  return {
+    prompt:raw,kind:'topic',subject:titleCase(scene),primarySubject,setting,location,format,durationSeconds,vibe,
+    season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
+  };
+}

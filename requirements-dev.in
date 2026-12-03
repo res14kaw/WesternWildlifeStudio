@@ -1,0 +1,13 @@
+# Free local development and auditing tools. Resolved versions are in requirements-dev.txt.
+requests
+aiohttp
+yt-dlp
+moviepy
+pillow
+numpy
+playwright
+pytest
+ruff
+mypy
+fastapi
+uvicorn

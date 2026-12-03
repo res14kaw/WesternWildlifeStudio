@@ -1,0 +1,12 @@
+node_modules/
+.next/
+data/
+public/cache/
+package-lock.json
+launcher/*.ico
+launcher/*.png
+
+.venv/
+.vscode/audit-report.md
+.vscode/.audit-*
+requirements-dev.txt

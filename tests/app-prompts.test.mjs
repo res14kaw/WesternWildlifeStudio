@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {requestedLocation} from '../src/lib/geography.mjs';
+import {parsePrompt,resolvePrompt} from '../src/lib/wildlife.mjs';
+import {refineBrief} from '../src/lib/prompt-providers.mjs';
+
+test('dynamic species keep geographic and biological words intact',async(t)=>{
+  const realFetch=globalThis.fetch;
+  const lookups=[];
+  const taxa=new Map([
+    ['virginia rail',['Virginia Rail','Rallus limicola','Aves']],
+    ['california sea lion',['California Sea Lion','Zalophus californianus','Mammalia']],
+    ['new mexico whiptail',['New Mexico Whiptail','Aspidoscelis neomexicanus','Reptilia']],
+    ['long eared owl',['Long-eared Owl','Asio otus','Aves']],
+    ['short eared owl',['Short-eared Owl','Asio flammeus','Aves']],
+    ['singing cisticola',['Singing Cisticola','Cisticola cantans','Aves']],
+    ['eastern hercules beetle',['Eastern Hercules Beetle','Dynastes tityus','Insecta']],
+  ]);
+  globalThis.fetch=async(input)=>{
+    const url=new URL(input);
+    assert.equal(url.origin+url.pathname,'https://api.inaturalist.org/v1/taxa/autocomplete');
+    const query=url.searchParams.get('q');
+    lookups.push(query);
+    const taxon=taxa.get(query);
+    return Response.json({results:taxon?[{id:[...taxa.keys()].indexOf(query)+1,rank:'species',is_active:true,
+      preferred_common_name:taxon[0],name:taxon[1],matched_term:taxon[0],iconic_taxon_name:taxon[2]}]:[]});
+  };
+  t.after(()=>{globalThis.fetch=realFetch;});
+
+  for (const [prompt,scientific] of [
+    ['make a Virginia rail short','Rallus limicola'],
+    ['California sea lion video short','Zalophus californianus'],
+    ['make a New Mexico whiptail short','Aspidoscelis neomexicanus'],
+    ['long-eared owl','Asio otus'],
+    ['short-eared owl','Asio flammeus'],
+    ['singing cisticola short','Cisticola cantans'],
+    ['Eastern Hercules beetle short in Costa Rica','Dynastes tityus'],
+  ]) {
+    await t.test(prompt,async()=>{
+      const project=await resolvePrompt(prompt);
+      assert.equal(project.species.scientific,scientific);
+      assert.equal(project.format,'short');
+      assert.equal(project.durationSeconds,42);
+      if (prompt.endsWith('Costa Rica')) assert.equal(project.location.label,'Costa Rica');
+      else assert.equal(project.location.requested,false,'species names are not requested locations');
+    });
+  }
+  assert.ok(lookups.includes('singing cisticola'));
+  assert.ok(!lookups.includes('cisticola'),'prefer the intact common name before a stripped query');
+
+  await t.test('same geographic word in species and location',async()=>{
+    for (const prompt of ['Virginia rail short in Virginia','Virginia rail Virginia short']) {
+      const project=await resolvePrompt(prompt);
+      assert.equal(project.species.scientific,'Rallus limicola');
+      assert.equal(project.location.label,'Virginia');
+      assert.equal(project.location.requested,true);
+    }
+    const project=await resolvePrompt('Virginia rail short in Ohio');
+    assert.equal(project.species.scientific,'Rallus limicola');
+    assert.equal(project.location.label,'Ohio');
+  });
+});
+
+test('local supported prompts and enhancement preserve the brief',async()=>{
+  const hummingbird=parsePrompt('make a humming bird video short based in ohio');
+  assert.equal(hummingbird.species.scientific,'Archilochus colubris');
+  assert.equal(hummingbird.location.label,'Ohio');
+  assert.equal(parsePrompt('15 min relaxing grizzly bear sounds in montana').durationSeconds,900);
+  assert.equal(parsePrompt('red fox snow video').season,'winter');
+  const genericHummingbird=parsePrompt('hummingbird short');
+  assert.notEqual(genericHummingbird.species?.scientific,'Archilochus colubris',
+    'a worldwide generic hummingbird request must not silently select one species');
+  assert.equal(genericHummingbird.subject,'Hummingbird');
+  const refined=await refineBrief('red fox short in Ohio',{});
+  const project=parsePrompt(refined.prompt);
+  assert.equal(project.species.scientific,'Vulpes vulpes');
+  assert.equal(project.location.label,'Ohio');
+  assert.equal(project.durationSeconds,42);
+  assert.equal(project.vibe,'fast-fact');
+});
+
+test('explicit zero duration is rejected instead of replaced with a default',()=>{
+  for (const prompt of ['red fox 0 minutes','red fox 0 min','red fox 0 seconds','red fox 0:00']) {
+    assert.throws(()=>parsePrompt(prompt),/duration/);
+  }
+});
+
+test('location extraction distinguishes seasons and animal names',()=>{
+  assert.equal(requestedLocation('Virginia rail short'),null);
+  assert.equal(requestedLocation('California sea lion'),null);
+  assert.equal(requestedLocation('New Mexico whiptail short'),null);
+  assert.equal(requestedLocation('red fox in winter in Canada').label,'Canada');
+  assert.equal(requestedLocation('red fox in Ohio in winter').label,'Ohio');
+  assert.equal(requestedLocation('red fox Ohio short').label,'Ohio');
+});

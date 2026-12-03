@@ -1,0 +1,212 @@
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {createReadStream, existsSync} from 'node:fs';
+import {mkdir} from 'node:fs/promises';
+import path from 'node:path';
+import ffmpegStatic from 'ffmpeg-static';
+import ffprobeStatic from 'ffprobe-static';
+
+export function binaries() {
+  return {
+    ffmpeg:process.env.WWS_FFMPEG || (ffmpegStatic && existsSync(ffmpegStatic) ? ffmpegStatic : 'ffmpeg'),
+    ffprobe:process.env.WWS_FFPROBE || (ffprobeStatic?.path && existsSync(ffprobeStatic.path) ? ffprobeStatic.path : 'ffprobe'),
+  };
+}
+
+export function run(binary, args, {onProgress, maxBuffer = 1048576, timeout = 480000} = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, {windowsHide:true, stdio:['ignore','pipe','pipe']});
+    const output = [];
+    let outputSize = 0;
+    let diagnostics = '';
+    let pending = '';
+    let failure;
+    const alarm = setTimeout(() => {failure = new Error(path.basename(binary) + ' exceeded its time limit.'); child.kill();}, timeout);
+    child.stdout.on('data', chunk => {
+      if (onProgress) {
+        pending += chunk.toString();
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop();
+        for (const line of lines) if (line.startsWith('out_time_us=')) onProgress(Number(line.slice(12)) / 1e6);
+        return;
+      }
+      outputSize += chunk.length;
+      if (outputSize > maxBuffer) {failure = new Error('Unexpectedly large process output.'); child.kill(); return;}
+      output.push(chunk);
+    });
+    child.stderr.on('data', data => {diagnostics = (diagnostics + data.toString()).slice(-24000);});
+    child.once('error', error => {clearTimeout(alarm); reject(error);});
+    child.once('close', code => {
+      clearTimeout(alarm);
+      if (failure) reject(failure);
+      else if (code !== 0) reject(new Error(path.basename(binary) + ' failed. ' + diagnostics.trim().slice(-1400)));
+      else resolve({stdout:Buffer.concat(output), stderr:diagnostics});
+    });
+  });
+}
+
+export async function probe(filename) {
+  const result = await run(binaries().ffprobe, ['-v','error','-show_format','-show_streams','-of','json',filename]);
+  return JSON.parse(result.stdout.toString());
+}
+
+function seconds(value) {return Number(value).toFixed(5);}
+const ffargs = ['-hide_banner','-nostdin','-y','-threads','2'];
+
+async function sourceDuration(asset) {
+  const declared = Number(asset.duration);
+  if (Number.isFinite(declared) && declared > 0) return declared;
+  return Number((await probe(asset.path)).format.duration);
+}
+
+async function strongestOnset(asset, total) {
+  if (Number.isFinite(asset.offset) && asset.offset > 0) return Math.max(0, Math.min(asset.offset, total - 0.6));
+  const {stdout} = await run(binaries().ffmpeg, [...ffargs,'-v','error','-i',asset.path,'-t',seconds(Math.min(total,45)),'-ar','4000','-ac','1','-f','s16le','pipe:1']);
+  let best = 0, onset = 0;
+  const binSamples = 800;
+  for (let i = 0; i + binSamples * 2 <= stdout.length; i += binSamples * 2) {
+    let integral = 0;
+    for (let j = i; j < i + binSamples * 2; j += 2) integral += stdout.readInt16LE(j) ** 2;
+    if (integral > best) {best = integral; onset = i / 8000;}
+  }
+  if (!best) throw new Error('The downloaded species recording has no audible signal.');
+  const threshold = best * 0.12;
+  const searchStart = Math.max(0, onset - 9);
+  for (let i = Math.floor(searchStart * 5) * binSamples * 2; i < (onset + 0.2) * 8000; i += binSamples * 2) {
+    let integral = 0;
+    for (let j = i; j < Math.min(stdout.length - 1, i + binSamples * 2); j += 2) integral += stdout.readInt16LE(j) ** 2;
+    if (integral >= threshold) return Math.max(0, i / 8000 - 0.08);
+  }
+  return Math.max(0, onset - 0.08);
+}
+
+async function bedLoop(ambience, dir, filename='ambience-loop.flac') {
+  const length = Math.min(ambience.audioRole==='music'?180:45, await sourceDuration(ambience));
+  if (!Number.isFinite(length) || length < 2.2) throw new Error('The authentic ambience is too short for a clean loop.');
+  const overlap = Math.min(1.15, length / 5);
+  const output = path.join(dir,filename);
+  const graph = 'aresample=48000,aformat=channel_layouts=stereo,asplit[main][head];'
+    + '[main]atrim=start=' + seconds(overlap) + ':end=' + seconds(length) + ',asetpts=PTS-STARTPTS[m];'
+    + '[head]atrim=end=' + seconds(overlap) + ',asetpts=PTS-STARTPTS[h];'
+    + '[m][h]acrossfade=d=' + seconds(overlap) + ':c1=tri:c2=tri[out]';
+  await run(binaries().ffmpeg, [...ffargs,'-i',ambience.path,'-filter_complex',graph,'-map','[out]','-c:a','flac',output]);
+  return output;
+}
+
+function loudnormSummary(stderr) {
+  const matches = stderr.match(/\{\s*"input_i"[^{}]*\}/g);
+  if (!matches?.length) throw new Error('FFmpeg did not return a loudness measurement.');
+  return JSON.parse(matches.at(-1));
+}
+
+export async function measure(filename) {
+  const result = await run(binaries().ffmpeg,[...ffargs,'-i',filename,'-vn','-af','loudnorm=I=-14:TP=-2:LRA=11:print_format=json','-f','null','-']);
+  return loudnormSummary(result.stderr);
+}
+
+export async function balanceProgram(input, cacheDir) {
+  const inputMeter = await measure(input);
+  const integrated = Number(inputMeter.input_i);
+  if (!Number.isFinite(integrated)) throw new Error('The audio has no usable loudness measurement.');
+  if (Math.abs(integrated + 14) <= 0.32 && Number(inputMeter.input_tp) <= -1.4) return input;
+  const calibrated = path.join(cacheDir,'calibrated.flac');
+  let gain = Math.max(-16,Math.min(18,(-14 - integrated) * 1.5));
+  for (let pass = 0; pass < 5; pass++) {
+    const filter = 'aresample=192000,volume=' + gain.toFixed(3)
+      + 'dB,alimiter=limit=0.79:attack=4:release=100:level=0:latency=1,aresample=48000';
+    await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',input,'-af',filter,'-ar','48000','-ac','2','-c:a','flac',calibrated]);
+    const meter = await measure(calibrated);
+    const difference = -14 - Number(meter.input_i);
+    if (Math.abs(difference) <= 0.32 || pass === 4 && Math.abs(difference) <= 0.85) return calibrated;
+    gain = Math.max(-16,Math.min(18,gain + difference * 1.7));
+  }
+  throw new Error('This source mix could not reach −14 LUFS without exceeding the peak ceiling.');
+}
+
+export async function createMix(project, assets, cacheDir) {
+  await mkdir(cacheDir, {recursive:true});
+  const bed = await bedLoop(assets.ambience, cacheDir);
+  const duration = project.durationSeconds;
+  const bedGain = assets.call ? project.format==='short'?-13:-7 : 0;
+  const cutoff = assets.ambience.audioRole==='music' ? 35 : 60;
+  const labels=['[bed]'];
+  const inputs=['-stream_loop','-1','-i',bed];
+  const trim='atrim=duration='+duration+',asetpts=PTS-STARTPTS';
+  const fades=',afade=t=in:d=0.06,afade=t=out:st='+seconds(duration-0.1)+':d=0.10';
+  const graph=['[0:a]'+trim+',highpass=f='+cutoff+',volume='+bedGain+'dB'+fades+'[bed]'];
+  let nextInput=1, start=null;
+  if (assets.background) {
+    inputs.push('-stream_loop','-1','-i',await bedLoop(assets.background,cacheDir,'background-loop.flac'));
+    graph.push('['+nextInput+':a]'+trim+',highpass=f=60,volume=-15dB'+fades+'[background]');
+    nextInput++;
+    labels.push('[background]');
+  }
+  if (assets.call) {
+    const callLength=await sourceDuration(assets.call);
+    start=await strongestOnset(assets.call,callLength);
+    const clip=Math.min(callLength-start,project.format==='short'?12:16);
+    if(!Number.isFinite(clip) || clip<0.4) throw new Error('The featured recording has no usable audio excerpt.');
+    const offsets=project.format==='short' ? [0.12,Math.round(duration*0.56)]
+      : [0.3,...Array.from({length:Math.floor((duration-24)/102)},(_,i)=>102*(i+1)+0.3)];
+    const splits=offsets.map((_,i)=>'[part'+i+']').join('');
+    const fade=Math.min(clip*0.22,0.24);
+    inputs.push('-ss',seconds(start),'-t',seconds(clip),'-i',assets.call.path);
+    graph.push('['+nextInput+':a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,equalizer=f=270:t=q:w=0.9:g=-1.3,acompressor=threshold=0.125:ratio=2:attack=18:release=120,afade=t=in:d=0.025,afade=t=out:st='+seconds(clip-fade)+':d='+seconds(fade)+',asplit='+offsets.length+splits);
+    for (const [i,offset] of offsets.entries()) {
+      graph.push('[part'+i+']volume='+(i===0?'0dB':'-2dB')+',adelay='+Math.round(offset*1000)+':all=1[event'+i+']');
+      labels.push('[event'+i+']');
+    }
+  }
+  const combine = labels.length>1 ? 'amix=inputs='+labels.length+':normalize=0:duration=first,' : '';
+  graph.push(labels.join('')+combine+'alimiter=limit=0.85:attack=5:release=75:level=disabled[out]');
+  const raw=path.join(cacheDir,'unnormalized.flac');
+  await run(binaries().ffmpeg,[...ffargs,...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
+  const measured = await measure(raw);
+  if (!Number.isFinite(Number(measured.input_i))) throw new Error('The combined audio has no measurable program loudness.');
+  const filter = 'loudnorm=I=-14:TP=-2:LRA=11:linear=true:measured_I=' + measured.input_i
+    + ':measured_TP=' + measured.input_tp + ':measured_LRA=' + measured.input_lra
+    + ':measured_thresh=' + measured.input_thresh + ':offset=' + measured.target_offset;
+  const initial = path.join(cacheDir,'mix.flac');
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',raw,'-af',filter,'-ar','48000','-ac','2','-c:a','flac',initial]);
+  const mixed = await balanceProgram(initial,cacheDir);
+  const preview = path.join(cacheDir,'preview.m4a');
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',mixed,'-t',String(Math.min(90, duration)),'-c:a','aac','-b:a','192k','-movflags','+faststart',preview]);
+  const {stdout} = await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',preview,'-ar','3600','-ac','1','-f','s16le','pipe:1']);
+  const waveform = Array.from({length:224},(_,i)=>{
+    const total = stdout.length / 2;
+    let peak = 0;
+    for (let index = Math.floor(i * total / 224); index < Math.floor((i+1) * total / 224); index++) peak = Math.max(peak,Math.abs(stdout.readInt16LE(index * 2)) / 32768);
+    return Number(peak.toFixed(4));
+  });
+  return {mixed,preview,waveform,waveformDurationSeconds:Math.min(90,duration),callOffset:start};
+}
+
+export async function mux(visual, mixed, output, project, onProgress) {
+  const loops = project.format === 'long' ? ['-stream_loop','-1'] : [];
+  const frameLimit = ['-frames:v',String(project.durationSeconds * 30)];
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-nostats','-progress','pipe:1',...loops,'-i',visual,'-i',mixed,'-map','0:v:0','-map','1:a:0','-c:v','copy',...frameLimit,'-c:a','aac','-b:a','256k','-ar','48000','-t',String(project.durationSeconds),'-movflags','+faststart',output],{onProgress});
+}
+
+export async function mediaReceipt(file, project) {
+  const reports = await probe(file);
+  const video = reports.streams.find(stream => stream.codec_type === 'video');
+  const audio = reports.streams.find(stream => stream.codec_type === 'audio');
+  const [width,height] = project.format === 'short' ? [1080,1920] : [1920,1080];
+  const actualDuration = Number(reports.format.duration);
+  if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== '30/1'
+    || Number(video.nb_frames) !== project.durationSeconds * 30 || audio?.codec_name !== 'aac' || audio?.channels !== 2
+    || Math.abs(actualDuration - project.durationSeconds) > 0.001) {
+    throw new Error('The final MP4 failed format, duration or stream verification.');
+  }
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-xerror','-i',file,'-f','null','-'],{timeout:720000});
+  const loudness = await measure(file);
+  const integratedLufs = Number(loudness.input_i);
+  const truePeakDbtp = Number(loudness.input_tp);
+  if (!Number.isFinite(integratedLufs) || Math.abs(integratedLufs + 14) > 1.3 || !Number.isFinite(truePeakDbtp) || truePeakDbtp > -0.7) {
+    throw new Error('The final MP4 missed the loudness or true-peak limits (' + integratedLufs + ' LUFS / ' + truePeakDbtp + ' dBTP).');
+  }
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return {width,height,frameRate:30,videoFrames:Number(video.nb_frames),actualDuration,integratedLufs,truePeakDbtp,sha256:hash.digest('hex'),
+    videoEncoder:video.tags?.encoder??null,fullDecode:true};
+}

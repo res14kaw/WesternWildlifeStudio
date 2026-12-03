@@ -1,0 +1,164 @@
+import {AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, staticFile} from 'remotion';
+
+export const colors = {
+  deep: '#081613',
+  cream: '#fff1db',
+  soft: '#e9e7d8',
+  amber: '#efbc7b',
+  line: 'rgba(245, 232, 208, .30)',
+};
+export const serif = 'Georgia, "Times New Roman", serif';
+export const sans = 'Inter, "Segoe UI", Arial, sans-serif';
+
+export function publicUrl(value) {
+  if (!value) return '';
+  if (/^(?:https?:|blob:|data:)/i.test(value)) return value;
+  return staticFile(value.replace(/^\/?(?:public\/)?/, ''));
+}
+
+export function photosFor(assets) {
+  return (assets?.photos ?? []).filter((asset) => Boolean(asset?.url));
+}
+
+export function clipsFor(assets) {
+  return (assets?.clips ?? []).filter((asset) => Boolean(asset?.url) && clipWindow(asset).seconds >= 2);
+}
+
+export function clipWindow(asset) {
+  const duration = Number(asset?.durationSeconds ?? asset?.duration) || 0;
+  const start = Math.min(duration, Math.max(0, Number(asset?.inPointSeconds) || 0));
+  const end = Math.max(start, Math.min(duration, Number(asset?.outPointSeconds) || duration));
+  return {start, seconds: end - start};
+}
+
+export function locationName(location) {
+  return (typeof location === 'string' ? location : location?.label ?? location?.state ?? location?.region ?? '').trim();
+}
+
+function focusPosition(asset, fallback) {
+  if (!Number.isFinite(asset.focusX) && !Number.isFinite(asset.focusY)) return fallback;
+  const coordinate = (value, defaultValue) => Number.isFinite(value)
+    ? Math.max(0, Math.min(100, value * 100))
+    : defaultValue;
+  return `${coordinate(asset.focusX, 50)}% ${coordinate(asset.focusY, 46)}%`;
+}
+
+const grain = 'url("data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="115" height="113"><filter id="n"><feTurbulence baseFrequency=".83" numOctaves="3" stitchTiles="stitch"/></filter><rect width="100%" height="100%" opacity=".85" filter="url(#n)"/></svg>'
+) + '")';
+
+export function FilmGrade({frame = 0, portrait = false}) {
+  const phase = Math.floor(frame / 3) % 29;
+  return (
+    <AbsoluteFill aria-hidden style={{pointerEvents: 'none'}}>
+      <AbsoluteFill style={{
+        boxShadow: 'inset 0 0 350px rgba(5,18,14,.47)',
+        background: portrait
+          ? 'linear-gradient(180deg, rgba(6,19,16,.62), transparent 29%, transparent 46%, rgba(8,24,18,.20) 59%, rgba(5,15,12,.94) 94%)'
+          : 'linear-gradient(90deg, rgba(7,22,17,.74), rgba(7,22,17,.17) 47%, transparent 76%), linear-gradient(0deg, rgba(4,15,12,.79), transparent 44%)',
+      }} />
+      <AbsoluteFill style={{
+        backgroundImage: grain, backgroundPosition: `${(phase * 19) % 115}px ${(phase * 31) % 113}px`,
+        mixBlendMode: 'soft-light', opacity: .042, filter: 'grayscale(1)',
+      }} />
+    </AbsoluteFill>
+  );
+}
+
+export function CinematicMedia({
+  asset, isClip = false, frozen = false, opacity = 1, scale = 1.06,
+  x = 0, y = 0, position = '50% 46%', depth = 0, startFrame = 0, playbackRate = 1,
+  trimBefore = 0, portrait = false,
+}) {
+  if (!asset) return null;
+  const src = publicUrl(frozen && asset.posterUrl ? asset.posterUrl : asset.url);
+  const useVideo = isClip && !(frozen && asset.posterUrl);
+  const style = {
+    position: 'absolute', inset: 0, width: '100%', height: '100%',
+    objectFit: 'cover', objectPosition: focusPosition(asset, position),
+    filter: 'contrast(1.065) saturate(.91) sepia(.045) brightness(.965)',
+    transform: `translate3d(${x}px, ${y}px, 0) scale(${scale})`,
+  };
+  if (useVideo) {
+    const aspect = Number(asset.width) / Number(asset.height);
+    const wideWithoutFocus = portrait && !Number.isFinite(asset.focusX) && (!Number.isFinite(aspect) || aspect > 1.24);
+    const footage = <OffthreadVideo
+      src={src} muted trimBefore={trimBefore} playbackRate={playbackRate} pauseWhenBuffering
+      style={wideWithoutFocus ? {
+        ...style, inset: '10% 0 auto', height: '61%', objectFit: 'contain', objectPosition: '50% 50%',
+        transform: 'none', maskImage: 'linear-gradient(180deg, transparent, black 13%, black 88%, transparent)',
+      } : style}
+    />;
+    return (
+      <Sequence from={startFrame} style={{opacity, overflow: 'hidden'}}>
+        {wideWithoutFocus && <AbsoluteFill style={{
+          background: 'radial-gradient(ellipse at 53% 42%, #314b43, #142b24 54%, #081713 88%)',
+        }} />}
+        {wideWithoutFocus && asset.posterUrl && (
+          <Img src={publicUrl(asset.posterUrl)} style={{
+            ...style, filter: 'blur(30px) brightness(.5) saturate(.7)', transform: 'scale(1.09)',
+          }} />
+        )}
+        {frozen ? <Freeze frame={0}>{footage}</Freeze> : footage}
+      </Sequence>
+    );
+  }
+  return (
+    <AbsoluteFill style={{opacity, overflow: 'hidden'}}>
+      {depth > 0 && <Img src={src} style={{
+        ...style,
+        filter: 'contrast(1.045) saturate(.86) sepia(.055) brightness(.9) blur(3px)',
+        transform: `translate3d(${x * .53}px, ${y * .48}px, 0) scale(${scale + .09})`,
+      }} />}
+      <Img src={src} style={{
+        ...style,
+        maskImage: depth > 0 ? 'radial-gradient(ellipse at 51% 45%, #000 44%, rgba(0,0,0,.94) 52%, transparent 93%)' : undefined,
+      }} />
+    </AbsoluteFill>
+  );
+}
+
+export function Eyebrow({children, fontSize = 27, color = colors.amber}) {
+  return <div style={{
+    color, fontFamily: sans, fontSize, fontWeight: 700, letterSpacing: '.145em',
+    lineHeight: 1.21, textTransform: 'uppercase',
+  }}>{children}</div>;
+}
+
+export function BrandMark({size = 46}) {
+  return (
+    <div style={{display: 'flex', alignItems: 'center', gap: size * .3, color: colors.cream}}>
+      <span aria-hidden style={{
+        width: size, height: size, boxSizing: 'border-box', border: `${size * .043}px solid ${colors.amber}`,
+        borderRadius: '50%', display: 'grid', placeItems: 'center', color: colors.amber,
+        fontFamily: serif, fontSize: size * .57, fontWeight: 700, lineHeight: 1,
+      }}>Q</span>
+      <span style={{
+        whiteSpace: 'nowrap', fontFamily: sans, fontSize: size * .45, fontWeight: 700,
+        lineHeight: 1.1, letterSpacing: '.14em', textTransform: 'uppercase',
+      }}>Quiet Interval</span>
+    </div>
+  );
+}
+
+export function LocationLabels({visual, call, portrait = false}) {
+  if (!visual?.asset && !call) return null;
+  const rows = [
+    visual?.asset ? [visual.isClip ? 'FOOTAGE' : 'PHOTO', locationName(visual.asset.location) || 'Location unlisted'] : null,
+    call ? ['CALL', locationName(call.location) || 'Location unlisted'] : null,
+  ].filter(Boolean);
+  return (
+    <div style={{
+      display: 'flex', gap: portrait ? 6 : 20, flexDirection: portrait ? 'column' : 'row',
+      flexWrap: 'wrap', maxWidth: portrait ? 790 : 1130, color: colors.soft,
+      fontFamily: sans, fontSize: portrait ? 25 : 24, lineHeight: 1.2,
+    }}>
+      {rows.map(([label, place]) => (
+        <div key={label} style={{display: 'flex', gap: 12, whiteSpace: 'normal', alignItems: 'baseline'}}>
+          <span style={{color: colors.amber, fontSize: '.8em', fontWeight: 700, letterSpacing: '.13em'}}>{label}</span>
+          <span>{place}</span>
+        </div>
+      ))}
+    </div>
+  );
+}

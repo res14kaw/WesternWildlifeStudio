@@ -1,0 +1,14 @@
+name: Studio Local Workers
+version: 1.0.0
+schema: v1
+models:
+  - name: Studio local Qwen3 4B
+    provider: ollama
+    model: qwen3:4b-instruct
+    apiBase: http://127.0.0.1:11434
+    roles: [chat, edit, apply]
+    capabilities: [tool_use]
+    defaultCompletionOptions:
+      contextLength: 4096
+      maxTokens: 1024
+      temperature: 0.2

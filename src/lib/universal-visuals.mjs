@@ -1,0 +1,341 @@
+const maxBytes = 24 * 1024 * 1024;
+const wikimediaAgent = 'WesternWildlifeStudio/1.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)';
+const commonsApi = 'https://commons.wikimedia.org/w/api.php';
+const openverseApi = 'https://api.openverse.org/v1/images/';
+const nasaApi = 'https://images-api.nasa.gov/search';
+const inatApi = 'https://api.inaturalist.org/v1/observations';
+const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|illustration|clipart|diagram|rendering|animation|reconstruction|collage|wallpaper|mockup|map showing|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
+const unsuitable = /\b(?:screenshot|nsfw|gore|injured animal|held in hand|mist.netting|banding demonstration)\b/i;
+const ignoredWords = new Set(['about','ambient','ambience','and','at','based','calming','cinematic','creature','footage',
+  'for','from','in','make','nasa','nature','noaa','of','on','over','photo','photograph','relaxing','short','the','under','video','with','wildlife']);
+
+function norm(value) {
+  return String(value ?? '').normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
+    .replace(/[_/-]/g, ' ').replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\bdeepwater\b/g, 'deep sea').replace(/\bdeep (?:water|ocean)\b/g, 'deep sea')
+    .replace(/\bbioluminescen(?:ce|t)\b/g, 'bioluminescent').replace(/\bthunderstorms?\b/g, 'thunder storm')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function words(value) {
+  return [...new Set(norm(value).split(' ').map(word => word.replace(/ies$/, 'y').replace(/(?<!s)s$/, ''))
+    .filter(word => word.length > 2 && !ignoredWords.has(word)))];
+}
+
+function safeUrl(value, host) {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' && !url.port && !url.username && !url.password && (!host || url.hostname === host)) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function matchesAll(tokenSet, sample) {
+  return tokenSet.length > 0 && tokenSet.every(token => sample.has(token));
+}
+
+function queryProfile(intent, plain) {
+  const subject = plain(intent.primarySubject ?? intent.primary_subject ?? intent.subject ?? '');
+  const setting = plain(intent.setting ?? intent.settingContext ?? intent.setting_context ?? '');
+  const sourceQueries = intent.visualQueries?.length ? intent.visualQueries : (intent.searchQueries ?? intent.queries ?? []);
+  const alternates = sourceQueries.map(value => plain(typeof value === 'string' ? value : value.text ?? value.query))
+    .filter(query => query.length > 2);
+  const queries = [...new Map([subject, ...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0, 7);
+  const wordVariants = queries.map(words).filter(list => list.length > 0);
+  const core = words(subject);
+  const location = intent.location?.label ?? '';
+  const settingTokens=words(setting).filter(token=>!core.includes(token));
+  return {subject, setting, settingTokens, location, queries, wordVariants, core,
+    explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
+}
+
+function qualifies(candidate, profile) {
+  const description = candidate.description ?? '';
+  if (!candidate.label || !candidate.credit || !safeUrl(candidate.source) || !safeUrl(candidate.mediaUrl) ||
+      excluded.test(candidate.label + ' ' + description) || unsuitable.test(candidate.label + ' ' + description)) return [];
+  const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
+  const tokens = new Set(words(lead));
+  const title = new Set(words(candidate.label));
+  const titleAnchors = new Set(profile.wordVariants.flat());
+  const coreHits = profile.core.filter(token => tokens.has(token)).length;
+  const titleHits = [...title].filter(token => titleAnchors.has(token)).length;
+  const altMatches = profile.wordVariants.map(list => list.filter(token => tokens.has(token)));
+  const alternate = altMatches.reduce((best, matched) => matched.length > best.length ? matched : best, []);
+  const exact = matchesAll(profile.core, tokens);
+  const exactTitle = matchesAll(profile.core, title);
+  const altExact = profile.wordVariants.some(variant => variant.length >= 2 && matchesAll(variant, tokens));
+  const relevant = exact || titleHits > 0 && (altExact || coreHits >= Math.max(2, Math.ceil(profile.core.length * 0.6)) ||
+    alternate.length >= Math.max(2, Math.ceil(profile.core.length * 0.64)));
+  if (!relevant) return [];
+  const evidence = description + ' ' + candidate.label;
+  const hasEvidence = /\b(?:(?:photograph(?:ed)?|record(ed|ing)?|captur(?:e|ed)|shows?)\b.{0,75}\bbioluminescen(?:ce|t)\b|bioluminescen(?:ce|t)\b.{0,60}\b(?:was photographed|was recorded|was captured|emissions?|flashes)|light emitted by)\b/i.test(evidence) &&
+    !/\b(?:under (?:infrared|white|ultraviolet|(?:a )?(?:spot|flash)light)|shine a light|illuminated by|external light|artificial light|fluorescen(?:ce|t)|iridescen(?:ce|t)|known to|can produce|can emit)\b/i.test(evidence);
+  if (profile.explicitLight && /\b(?:deep sea|ocean|marine|jellyfish)\b/.test(norm(profile.subject)) &&
+    !/\b(?:fish|jelly|jellyfish|ctenophore|marine|ocean|squid|octopus|krill|seamount|sea animal)s?\b/.test(norm(lead))) return [];
+  let score = (exact ? 25 : 0) + (exactTitle ? 15 : 0) + coreHits * 5 + alternate.length * 4 + titleHits * 8 + (altExact ? 3 : 0);
+  if (profile.explicitLight && hasEvidence) score += 53;
+  if (profile.location && norm(candidate.location).includes(norm(profile.location))) score += 13;
+  const backedSetting=profile.settingTokens.filter(token=>tokens.has(token));
+  const settingMatch=profile.settingTokens.length===0 || backedSetting.length===profile.settingTokens.length;
+  score += backedSetting.length * 10;
+  if (candidate.width >= 1920 && candidate.height >= 1080) score += 4;
+  if (candidate.shareAlike) score -= 1;
+  const visualMatch = profile.explicitLight
+    ? (hasEvidence ? 'documented-light-emission' : 'related-scene')
+    : (exact && settingMatch ? 'subject-matched' : 'related-scene');
+  const visualNote = profile.explicitLight && !hasEvidence ? 'Related subject imagery. The source does not document visible self-emitted light.'
+    : !settingMatch ? 'The source does not identify every requested scene detail.' : '';
+  return [{...candidate, score, visualMatch, ...(visualNote ? {visualNote} : {})}];
+}
+
+function dimensions(kind, width, height) {
+  if (![width, height].every(Number.isFinite)) return false;
+  return kind === 'photo'
+    ? Math.max(width,height) >= 1920 && Math.min(width,height) >= 1080 && width * height <= 48_000_000
+    : width >= 1920 && height >= 1080 && width * height <= 4096 * 2160;
+}
+
+function commonsLicense(metadata, source, openLicense) {
+  const standard = openLicense(metadata.LicenseUrl?.value);
+  if (standard) return standard;
+  const categories = metadata.Categories?.value ?? '';
+  if (/^public domain$/i.test(metadata.LicenseShortName?.value) &&
+      /(?:^|\|)(?:PD(?:[- ]|$)|Public domain)/i.test(categories)) {
+    return {license:'Public domain',licenseUrl:source,shareAlike:false};
+  }
+  return null;
+}
+
+function commonsPlace(description) {
+  const explicit = description.match(/\b(?:location|photographed at|recorded at|filmed at)\s*:?\s+(.{3,130}?)(?:\s+(?:photo date|image id|date|credit|camera|copyright)\b|$)/i);
+  const namedSite = description.match(/\b(?:while exploring|was observed (?:at|near)|was filmed (?:at|near))\s+(?:the informally named\s+)?["“]?([A-Z][\p{L}’' -]{2,63}\s(?:Seamount|Trench|Canyon|Reef|Basin|Bank|Ridge|Bay))\b/u);
+  return explicit?.[1]?.trim() ?? namedSite?.[1]?.trim() ?? '';
+}
+
+async function commons(kind, query, profile, tools, options) {
+  const {getJson, plain, openLicense} = tools;
+  const body = await getJson(commonsApi,{
+    action:'query',format:'json',formatversion:2,generator:'search',gsrnamespace:6,gsrlimit:18,
+    gsrsearch:query+' filetype:'+(kind === 'photo' ? 'bitmap' : 'video'),prop:'imageinfo',
+    iiprop:'url|size|mime|extmetadata',
+    iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories',
+  },{...options,headers:{'user-agent':wikimediaAgent}});
+  const selected = [...(body.query?.pages ?? [])].sort((a,b)=>(a.index ?? 99)-(b.index ?? 99)).flatMap(page => {
+    const info = page.imageinfo?.[0], meta = info?.extmetadata;
+    if (!meta || meta.Restrictions?.value || !dimensions(kind,info.width,info.height)) return [];
+    if (kind === 'photo' ? !/^image\/(?:jpeg|png|webp)$/.test(info.mime) : !/^video\/(?:mp4|webm|ogg)$/.test(info.mime)) return [];
+    if (kind === 'clip' && info.duration && (info.duration < 2 || info.duration > 60)) return [];
+    const source = info.descriptionurl;
+    if (!safeUrl(source,'commons.wikimedia.org') || !safeUrl(info.url,'upload.wikimedia.org')) return [];
+    const license = commonsLicense(meta,source,openLicense);
+    if (!license) return [];
+    const label = plain(page.title?.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/_/g,' '));
+    const description = plain(meta.ImageDescription?.value);
+    const artist = plain(meta.Artist?.value || meta.Credit?.value);
+    const credit = /^oceanexplorergov$/i.test(artist) ? 'NOAA Ocean Exploration' : artist;
+    const clipReference = (meta.Credit?.value ?? '').match(/(?:watch\?v=|youtu\.be\/)([a-z0-9_-]{11})/i)?.[1];
+    return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl:info.url,credit,label,description,
+      keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),
+      width:info.width,height:info.height,bytes:info.size,duration:info.duration,
+      ...(clipReference ? {equivalence:'commons-video-'+clipReference} : {}),
+    },profile);
+  });
+  const direct = selected.filter(item => !item.bytes || item.bytes <= maxBytes);
+  const large = selected.filter(item => item.bytes > maxBytes).sort((a,b)=>b.score-a.score).slice(0,2);
+  if (kind === 'photo' || !large.length || direct.length >= 2) return direct;
+  const variants = await getJson(commonsApi,{
+    action:'query',format:'json',formatversion:2,prop:'videoinfo',viprop:'derivatives',titles:large.map(item => item.fileTitle).join('|'),
+  },{...options,headers:{'user-agent':wikimediaAgent}}).catch(()=> ({}));
+  const smaller = (variants.query?.pages ?? []).flatMap(page => {
+    const src = large.find(item => item.fileTitle === page.title);
+    const available = (page.videoinfo?.[0]?.derivatives ?? []).filter(item => dimensions(kind,item.width,item.height) &&
+      safeUrl(item.src,'upload.wikimedia.org') && /^video\/(?:mp4|webm|ogg)/.test(item.type));
+    const best = available.sort((a,b) => a.bandwidth - b.bandwidth)[0];
+    return src && best ? [{...src,mediaUrl:best.src,width:best.width,height:best.height}] : [];
+  });
+  return [...direct,...smaller];
+}
+
+async function openverse(query, profile, tools, options) {
+  const {getJson, plain, openLicense} = tools;
+  const body = await getJson(openverseApi,{
+    q:query,page_size:16,license:'cc0,by,by-sa,pdm',category:'photograph',size:'large',mature:'false',
+  },options);
+  return (body.results ?? []).flatMap(item => {
+    const license = openLicense(item.license_url);
+    const mediaUrl = safeUrl(item.url);
+    if (!license || !mediaUrl || !['live.staticflickr.com','cdn.stocksnap.io','upload.wikimedia.org'].includes(mediaUrl.hostname) ||
+        item.mature || (item.width && item.height && !dimensions('photo',item.width,item.height))) return [];
+    return qualifies({...license,provider:'Openverse / '+plain(item.provider),source:item.foreign_landing_url,
+      mediaUrl:item.url,credit:plain(item.creator),label:plain(item.title),location:'',
+      keywords:(item.tags ?? []).map(tag=>plain(tag.name)).join(' '),width:item.width,height:item.height,
+    },profile);
+  });
+}
+
+async function inaturalist(query, profile, tools, options) {
+  const {getJson, plain, openLicense} = tools;
+  const body = await getJson(inatApi,{
+    q:query,quality_grade:'research',captive:'false',photos:'true',photo_license:'cc0,cc-by,cc-by-sa',
+    geoprivacy:'open',per_page:12,
+  },options);
+  return (body.results ?? []).flatMap(obs => {
+    if (obs.quality_grade !== 'research' || obs.captive || unsuitable.test(plain(obs.description))) return [];
+    return (obs.photos ?? []).flatMap(photo => {
+      const license = openLicense(photo.license_code === 'cc0' ? 'cc0' :
+        photo.license_code === 'cc-by' || photo.license_code === 'cc-by-sa'
+          ? 'https://creativecommons.org/licenses/'+photo.license_code.slice(3)+'/4.0/' : '');
+      const size = photo.original_dimensions ?? {};
+      if (!license || !dimensions('photo',size.width,size.height) || photo.flags?.length || photo.hidden) return [];
+      const credit = plain(photo.license_code === 'cc0' ? obs.user?.name || obs.user?.login :
+        photo.attribution?.replace(/^\(c\)\s*/,'').replace(/\s*,\s*some rights reserved.*$/i,''));
+      const label = plain(obs.taxon?.preferred_common_name || obs.taxon?.name);
+      const image = photo.url?.replace(/\/(?:square|small|medium|large)\./,'/original.');
+      const location = obs.obscured || obs.geoprivacy ? '' : plain(obs.place_guess)
+        .split(',').map(part=>part.trim()).filter(part=>!/\d{2,}|\b(?:st|street|rd|road|lane|avenue|ave)\b/i.test(part)).join(', ');
+      return qualifies({...license,provider:'iNaturalist',source:'https://www.inaturalist.org/photos/'+photo.id,
+        mediaUrl:image,credit,label,location,description:plain(obs.description),
+        keywords:plain(obs.taxon?.name),width:size.width,height:size.height,
+      },profile);
+    });
+  });
+}
+
+async function nasa(query, kind, profile, tools, options) {
+  const {getJson, plain} = tools;
+  const data = await getJson(nasaApi,{q:query,media_type:kind==='clip'?'video':'image',page_size:12},options);
+  const inspected = (data.collection?.items ?? []).flatMap(row => {
+    const item = row.data?.[0];
+    if (!item || !/^[a-z0-9_-]{3,96}$/i.test(item.nasa_id) || !item.center) return [];
+    const label = plain(item.title), description = plain(item.description);
+    const sourceCredit = plain(item.photographer || item.secondary_creator);
+    if (!/\bNASA\b/i.test(sourceCredit + ' ' + description) ||
+       /\b(?:all rights reserved|with permission|copyrighted|copyright protected|courtesy of (?!NASA\b)|space agency|ESA|JAXA|SpaceX|Getty|stock image|employee|portrait|persons?|astronauts?|family|children|logo|insignia)\b/i.test(label+' '+description+' '+sourceCredit)) return [];
+    const source = 'https://images.nasa.gov/details/'+encodeURIComponent(item.nasa_id);
+    const preview = row.links?.find(link=>link.rel==='preview' && safeUrl(link.href,'images-assets.nasa.gov'))?.href;
+    if (!preview) return [];
+    return qualifies({provider:'NASA Image and Video Library',source,mediaUrl:preview,credit:sourceCredit||'NASA / '+plain(item.center),
+      label,description,location:'',keywords:(item.keywords ?? []).map(plain).join(' '),
+      license:'NASA media usage guidelines',licenseUrl:'https://www.nasa.gov/nasa-brand-center/images-and-media/',id:item.nasa_id,
+    },profile);
+  }).sort((a,b)=>b.score-a.score).slice(0,2);
+  const manifests = await Promise.allSettled(inspected.map(async item => {
+    const assets = await getJson('https://images-api.nasa.gov/asset/'+encodeURIComponent(item.id),{},options);
+    const urls = (assets.collection?.items ?? []).map(record=>record.href).filter(url=>safeUrl(url,'images-assets.nasa.gov'));
+    const relevant = urls.filter(url=>kind==='photo' ? /\.(?:jpe?g|png)$/i.test(url) : /\.mp4$/i.test(url));
+    const pick = kind==='photo' ? relevant.find(url=>/~large\./i.test(url)) ?? relevant.find(url=>/~orig\./i.test(url))
+      : relevant.find(url=>/~(?:large|orig)\.mp4$/i.test(url));
+    return pick ? [{...item,mediaUrl:pick}] : [];
+  }));
+  return manifests.flatMap(result=>result.status==='fulfilled'?result.value:[]);
+}
+
+async function pexels(query, kind, key, profile, tools, options) {
+  const {getJson,plain}=tools;
+  const data = await getJson(kind==='photo'?'https://api.pexels.com/v1/search':'https://api.pexels.com/videos/search',
+    {query,per_page:10,...(kind==='clip'?{min_width:1920,min_height:1080,max_duration:60}:{size:'large'})},
+    {...options,headers:{Authorization:key}});
+  return (kind==='photo'?data.photos:data.videos)?.flatMap(item => {
+    const isPhoto=kind==='photo';
+    const media = isPhoto ? {width:item.width,height:item.height,link:item.src?.original}
+      : (item.video_files ?? []).filter(file=>file.file_type==='video/mp4' && dimensions(kind,file.width,file.height))
+        .sort((a,b)=>a.width*a.height-b.width*b.height)[0];
+    if (!media || !dimensions(kind,media.width,media.height) || (!isPhoto && (item.duration<2 || item.duration>60))) return [];
+    const label = plain(item.alt || safeUrl(item.url)?.pathname.replace(/^.*\/(video|photo)\//,'').replace(/-\d+\/?$/,'').replace(/-/g,' '));
+    return qualifies({provider:'Pexels',source:item.url,mediaUrl:media.link,credit:plain(item.photographer || item.user?.name),
+      label,location:'',width:media.width,height:media.height,duration:item.duration,
+      license:'Pexels License',licenseUrl:'https://www.pexels.com/license/',
+    },profile);
+  }) ?? [];
+}
+
+async function pixabay(query, kind, key, profile, tools, options) {
+  const {getJson,plain}=tools;
+  const data=await getJson(kind==='photo'?'https://pixabay.com/api/':'https://pixabay.com/api/videos/',{
+    q:query.slice(0,100),key,safesearch:'true',per_page:10,
+    ...(kind==='photo'?{image_type:'photo',min_width:1080,min_height:1080}:{video_type:'film',min_width:1920,min_height:1080}),
+  },options);
+  return (data.hits ?? []).flatMap(item=>{
+    if (item.isAiGenerated || item.ai_generated) return [];
+    const isPhoto=kind==='photo';
+    const media=isPhoto?{url:item.largeImageURL,width:item.largeImageWidth ?? item.imageWidth,height:item.largeImageHeight ?? item.imageHeight}
+      : Object.values(item.videos ?? {}).filter(file=>dimensions(kind,file.width,file.height) && file.size <= maxBytes)
+        .sort((a,b)=>a.size-b.size)[0];
+    if (!media || !dimensions(kind,media.width,media.height) || (!isPhoto && (item.duration<2 || item.duration>60))) return [];
+    return qualifies({provider:'Pixabay',source:item.pageURL,mediaUrl:media.url,credit:plain(item.user),
+      label:plain(item.tags),location:'',width:media.width,height:media.height,duration:item.duration,
+      license:'Pixabay Content License',licenseUrl:'https://pixabay.com/service/license/',
+    },profile);
+  });
+}
+
+function rank(items) {
+  const seen = new Set();
+  return [...items].sort((a,b)=>b.score-a.score).filter(item=>{
+    const id=item.equivalence || item.source || item.mediaUrl;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+export async function discoverUniversalVisuals(intent, settings = {}, tools) {
+  const profile = queryProfile(intent,tools.plain);
+  const [primary = profile.subject] = profile.queries;
+  const secondary = profile.queries.filter(query=>query !== primary).slice(0,6);
+  const pexelsKey = settings.pexels ?? settings.pexelsKey ?? settings.pexelsApiKey;
+  const pixabayKey = settings.pixabay ?? settings.pixabayKey ?? settings.pixabayApiKey;
+  const discoveryDeadline = AbortSignal.timeout(16000);
+  const options = {attempts:1, deadline:discoveryDeadline};
+  const groups = [];
+  // Small disjunctions keep each CirrusSearch expression valid while bounding lookup calls.
+  for(let index=0; index<profile.queries.length; index+=3) {
+    const variants=profile.queries.slice(index,index+3).map(norm).filter(Boolean);
+    groups.push(variants.length===1 ? variants[0] : '('+variants.map(value=>'('+value+')').join(' OR ')+')');
+  }
+  const commonsJobs = groups.flatMap(query=>['photo','clip'].map(kind=>({provider:'Wikimedia Commons',kind,query,
+    find:()=>commons(kind,query,profile,tools,options)})));
+  const jobs = [
+    ...[primary,...secondary.slice(0,2)].map(query =>
+      ({provider:'Openverse',kind:'photo',query,find:()=>openverse(query,profile,tools,options)})),
+    {provider:'iNaturalist',kind:'photo',query:primary,find:()=>inaturalist(primary,profile,tools,options)},
+    ...['photo','clip'].map(kind=>({provider:'NASA Image and Video Library',kind,query:primary,
+      find:()=>nasa(primary,kind,profile,tools,options)})),
+    ...(pexelsKey ? ['photo','clip'].map(kind=>({provider:'Pexels',kind,query:primary,
+      find:()=>pexels(primary,kind,pexelsKey,profile,tools,options)})) : []),
+    ...(pixabayKey ? ['photo','clip'].map(kind=>({provider:'Pixabay',kind,query:primary,
+      find:()=>pixabay(primary,kind,pixabayKey,profile,tools,options)})) : []),
+  ].filter(job=>job.query);
+  const execute = async ({provider,kind,query,find})=>{
+    try {
+      return {provider,kind,query,assets:await find(),state:'searched'};
+    } catch {
+      return {provider,kind,query,assets:[],state:'unavailable'};
+    }
+  };
+  const collectCommons = async ()=>{
+    const results = [];
+    for(const job of commonsJobs) if(job.query) results.push(await execute(job));
+    // A broad disjunction can miss a short, useful archival-footage term.
+    if(!discoveryDeadline.aborted && !results.some(row=>row.kind==='clip' && row.assets.length)) {
+      const query=secondary.map(norm).sort((a,b)=>words(a).length-words(b).length || a.length-b.length)[0];
+      if(query && !results.some(row=>row.kind==='clip' && row.query===query)) {
+        results.push(await execute({provider:'Wikimedia Commons',kind:'clip',query,
+          find:()=>commons('clip',query,profile,tools,options)}));
+      }
+    }
+    return results;
+  };
+  const [wikimedia, independent] = await Promise.all([collectCommons(),Promise.all(jobs.map(execute))]);
+  const found=[...wikimedia,...independent];
+  const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets));
+  const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets));
+  const [verifiedPhotos,verifiedClips] = await Promise.all([
+    tools.validate(photos.slice(0,12),'photo',4),tools.validate(clips.slice(0,6),'clip',1),
+  ]);
+  return {photos:verifiedPhotos,clips:verifiedClips,
+    discovery:found.map(({provider,kind,query,assets,state})=>({provider,kind,query,possibleMatches:assets.length,state})),
+  };
+}
+

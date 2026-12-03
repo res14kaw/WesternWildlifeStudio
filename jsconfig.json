@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.js",
+    "src/**/*.jsx",
+    "src/**/*.mjs",
+    "scripts/**/*.mjs",
+    "*.mjs"
+  ],
+  "exclude": [
+    "node_modules",
+    ".next",
+    "data",
+    "public/cache"
+  ]
+}

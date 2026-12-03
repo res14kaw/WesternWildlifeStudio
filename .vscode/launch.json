@@ -1,0 +1,53 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Studio: Open running app in Chrome",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://127.0.0.1:3456",
+      "webRoot": "${workspaceFolder}",
+      "skipFiles": [
+        "<node_internals>/**",
+        "**/node_modules/**"
+      ]
+    },
+    {
+      "name": "Studio: Debug Next.js (stop Desktop app first)",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64\\node.exe",
+      "program": "${workspaceFolder}/node_modules/next/dist/bin/next",
+      "runtimeArgs": [
+        "--inspect"
+      ],
+      "args": [
+        "dev",
+        "--hostname",
+        "127.0.0.1",
+        "--port",
+        "3456"
+      ],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "PATH": "C:\\Program Files\\Git\\cmd;${env:LOCALAPPDATA}\\Microsoft\\WinGet\\Packages\\GitHub.cli_Microsoft.Winget.Source_8wekyb3d8bbwe\\bin;${workspaceFolder}\\.venv\\Scripts;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\node-v26.14.0-win-x64;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\python312;${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin;${env:PATH}",
+        "WWS_PYTHON": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+        "WWS_FFMPEG": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffmpeg.exe",
+        "WWS_FFPROBE": "${env:LOCALAPPDATA}\\WesternWildlifeStudio\\tools\\ffmpeg-9.1-essentials_build\\bin\\ffprobe.exe",
+        "VIRTUAL_ENV": "${workspaceFolder}\\.venv"
+      },
+      "console": "integratedTerminal",
+      "autoAttachChildProcesses": true,
+      "skipFiles": [
+        "<node_internals>/**"
+      ],
+      "serverReadyAction": {
+        "action": "debugWithChrome",
+        "killOnServerStop": true,
+        "pattern": "- Local:.+(https?://.+)",
+        "uriFormat": "%s",
+        "webRoot": "${workspaceFolder}"
+      }
+    }
+  ]
+}
