@@ -13,6 +13,16 @@ Definitions are selectable task specializations, not four permanently running la
 
 Folder-open model startup is optional: if the runtime or model is unavailable, it reports that status and lets independent linting and auditing continue. Use `scripts/start_local_model.py --require-ready` for a strict readiness check. Explicit `--pull` or `--smoke` setup checks also exit nonzero on failure. Startup does not download weights or run inference on every folder open.
 
+## Installation evidence
+
+The portable CPU runtime installed on2026-12-04 is Ollama0.40.19. Its32 files passed ZIP CRC verification from the official release's HTTPS byte ranges, and all28 executable/DLL signatures validated. Per-file SHA-256 and signature receipts are in `%LOCALAPPDATA%/WesternWildlifeStudio/tools/ollama/cpu-install-manifest.json` and `cpu-signatures.json`. The full CUDA-containing archive hash was not verified; unused GPU files were omitted.
+
+The initial qwen3:4b-instruct download did not complete: repeated blob transfers stalled or returned EOF, and an independent1MiB download test timed out after45seconds at approximately20KiB/s. Partial model files were retained for a later resume. The probe command above reports actual readiness; the runtime installation alone does not mean inference is available. When the connection can sustain the model download, resume and verify with:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts/start_local_model.py --pull --smoke
+```
+
 ## Provider policy
 
 - Local Ollama: preferred zero-key route; model weights must be installed and the server must respond. CPU generation can be slow. A short model/tool smoke test proves basic operation, not autonomous coding quality.

@@ -31,8 +31,6 @@ def runtime_environment(root: Path) -> dict[str, str]:
         "OLLAMA_CONTEXT_LENGTH": "4096",
         "OLLAMA_KEEP_ALIVE": "2m",
         "OLLAMA_NO_CLOUD": "1",
-        # Avoid multiplexed-download resets seen on some Windows network paths.
-        "GODEBUG": f"{os.environ.get('GODEBUG', '')},http2client=0".lstrip(","),
     }
 
 
