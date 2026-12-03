@@ -128,7 +128,8 @@ def smoke_test(model: str) -> dict[str, bool]:
             function = call.get("function") if isinstance(call, dict) else None
             arguments = function.get("arguments") if isinstance(function, dict) else None
             if (
-                isinstance(arguments, dict)
+                isinstance(function, dict)
+                and isinstance(arguments, dict)
                 and function.get("name") == "get_studio_status"
                 and arguments.get("studio") == "western-wildlife"
             ):
