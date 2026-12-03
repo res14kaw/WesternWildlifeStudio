@@ -80,11 +80,13 @@ async function strongestOnset(asset, total) {
   return Math.max(0, onset - 0.08);
 }
 
-async function bedLoop(ambience, dir, filename='ambience-loop.flac') {
+async function bedLoop(ambience, dir, background=false) {
   const length = Math.min(ambience.audioRole==='music'?180:45, await sourceDuration(ambience));
   if (!Number.isFinite(length) || length < 2.2) throw new Error('The authentic ambience is too short for a clean loop.');
   const overlap = Math.min(1.15, length / 5);
-  const output = path.join(dir,filename);
+  // These generated outputs have fixed names; a dynamic filename makes the
+  // production file tracer treat every project file as a possible input.
+  const output = background ? path.join(dir,'background-loop.flac') : path.join(dir,'ambience-loop.flac');
   const graph = 'aresample=48000,aformat=channel_layouts=stereo,asplit[main][head];'
     + '[main]atrim=start=' + seconds(overlap) + ':end=' + seconds(length) + ',asetpts=PTS-STARTPTS[m];'
     + '[head]atrim=end=' + seconds(overlap) + ',asetpts=PTS-STARTPTS[h];'
@@ -136,7 +138,7 @@ export async function createMix(project, assets, cacheDir) {
   const graph=['[0:a]'+trim+',highpass=f='+cutoff+',volume='+bedGain+'dB'+fades+'[bed]'];
   let nextInput=1, start=null;
   if (assets.background) {
-    inputs.push('-stream_loop','-1','-i',await bedLoop(assets.background,cacheDir,'background-loop.flac'));
+    inputs.push('-stream_loop','-1','-i',await bedLoop(assets.background,cacheDir,true));
     graph.push('['+nextInput+':a]'+trim+',highpass=f=60,volume=-15dB'+fades+'[background]');
     nextInput++;
     labels.push('[background]');
