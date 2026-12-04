@@ -7,6 +7,7 @@ import {
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
+import {ChannelBadge,UploadPanel,YoutubeSetup} from './youtube-panel.jsx';
 
 const Preview = dynamic(()=>import('../video/PlayerPreview.jsx'),{ssr:false,loading:()=> <p className="muted">Loading player…</p>});
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -18,6 +19,7 @@ const providerGroups = [
     ['pixabay','Pixabay','https://pixabay.com/api/docs/','Photo and footage search.'],
     ['xenoCanto','Xeno-canto','https://xeno-canto.org/account','Version 3 field-recording search.'],
     ['freesound','Freesound','https://freesound.org/apiv2/apply','Commercial use of the API needs separate permission.'],
+    ['jamendo','Jamendo','https://devportal.jamendo.com/','Music discovery with commercial API permission.'],
   ]},
   {title:'Prompt enhancement', entries:[
     ['groq','Groq','https://console.groq.com/keys','Optional inference within the provider’s free allowance.'],
@@ -52,14 +54,25 @@ function Mark({large = false}) {
   </span>;
 }
 
-function Settings({snapshot, onClose, onSaved}) {
+function Settings({snapshot, connection, onConnection, onClose, onSaved}) {
   const dialog = useRef(null);
   const [inputs,setInputs] = useState({});
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
   const settings = snapshot.settings || {};
-  const freesoundAvailable = inputs.freesound === undefined ? settings.freesound : Boolean(inputs.freesound.trim());
-  const commercialTerms = inputs.freesoundCommercial ?? settings.freesoundCommercial ?? false;
+  const [vault,setVault]=useState(null);
+  const [checking,setChecking]=useState(false);
+  useEffect(()=>{void api('vault').then(setVault).catch(failure=>setError(failure.message));},[]);
+  async function checkKeys(){
+    setChecking(true);setError('');
+    try{setVault(await api('vault/check',{}));}
+    catch(failure){setError(failure.message);}
+    finally{setChecking(false);}
+  }
+  const healthById=new Map((vault?.health?.providers ?? []).map(item=>[item.id,item]));
+  const sourceNames={saved:'Saved in studio',environment:'Windows environment','project-env':'Project .env'};
+  const healthLabels={ready:'Ready',connected:'Connected','key-needed':'Optional key','permission-needed':'Permission needed',
+    invalid:'Check key',limited:'Rate limited',unavailable:'Unavailable'};
 
   useEffect(()=>{
     const drawer = dialog.current;
@@ -82,23 +95,33 @@ function Settings({snapshot, onClose, onSaved}) {
   return <dialog className="preferences" ref={dialog} aria-labelledby="settings-heading" onCancel={event=>{event.preventDefault();onClose();}}
     onClick={event=>{if (event.target===event.currentTarget) onClose();}}>
     <form className="settings-drawer" onSubmit={save}>
-      <header className="section-head drawer-heading"><div><h2 id="settings-heading">Free APIs &amp; engines</h2><p>Local studio settings</p></div>
+      <header className="section-head drawer-heading"><div><h2 id="settings-heading">Free API &amp; Keys Vault</h2><p>Local studio settings</p></div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close settings" autoFocus><X size={21}/></button>
       </header>
       <div className="preferences-body">
         <div className="default-engines">
           <h3>Available without keys</h3>
           <p>Local prompt parsing, Remotion rendering, and public sources such as Wikimedia Commons, iNaturalist, and Internet Archive.</p>
-          <p>Cloud prompt engines run only when you select Enhance. API availability, quotas, and account terms vary.</p>
+          <p>The vault checks named environment variables and this project’s .env. It displays key sources and health.</p>
+          <button type="button" className="subbutton" disabled={checking} onClick={()=>void checkKeys()}>{checking?'Checking providers…':'Auto-locate & test keys'}</button>
+          {vault?.providers && <div className="vault-health">{vault.providers.filter(item=>item.tier==='zero-key').map(item=>{
+            const health=healthById.get(item.id);
+            return <span key={item.id} className="provider-health" data-health={health?.status}>{item.label} · {healthLabels[health?.status] ?? 'Available to check'}</span>;
+          })}</div>}
         </div>
+        <YoutubeSetup api={api} connection={connection} onChange={onConnection}/>
         {providerGroups.map(group=><fieldset key={group.title} className="provider-group">
           <legend>{group.title}</legend>
           {group.entries.map(([id,label,href,note])=>{
-            const removePending = Boolean(settings[id] && inputs[id]==='');
+            const removePending = Boolean(settings.sources?.[id]==='saved' && inputs[id]==='');
+            const source=sourceNames[vault?.settings?.sources?.[id] || settings.sources?.[id]];
+            const health=healthById.get(id);
+            const flag=id==='freesound'?'freesoundCommercial':id==='jamendo'?'jamendoCommercial':null;
             return <div key={id} className="provider">
               <div className="provider-head">
                 <label htmlFor={'provider-' + id}>{label}</label>
-                {removePending ? <small className="remove-pending">Removal pending</small> : settings[id] && <small>Key saved</small>}
+                {removePending ? <small className="remove-pending">Removal pending</small> : source && <small>{source}</small>}
+                {health && <small className="provider-health" data-health={health.status} title={health.detail}>{healthLabels[health.status]}</small>}
                 <a href={href} target="_blank" rel="noreferrer" className="provider-link" aria-label={'Get a ' + label + ' API key'}>
                   Setup <ArrowUpRight size={13} aria-hidden="true"/>
                 </a>
@@ -109,12 +132,12 @@ function Settings({snapshot, onClose, onSaved}) {
                     if (event.target.value || inputs[id] === '') update(id,event.target.value);
                     else setInputs(current=>{const next={...current};delete next[id];return next;});
                   }}/>
-                <button type="button" className="subbutton" aria-label={'Remove ' + label + ' key'} disabled={!settings[id] && !inputs[id]} onClick={()=>update(id,'')}>Clear</button>
+                <button type="button" className="subbutton" aria-label={'Remove ' + label + ' key'} disabled={settings.sources?.[id]!=='saved' && !inputs[id]} onClick={()=>update(id,'')}>Clear</button>
               </div>
               <p id={'provider-note-' + id}>{note}</p>
-              {id==='freesound' && <label className="terms-check">
-                <input type="checkbox" checked={commercialTerms} disabled={!freesoundAvailable && !commercialTerms} onChange={event=>update('freesoundCommercial',event.target.checked)}/>
-                <span>My Freesound API agreement permits commercial use. <a href="https://freesound.org/docs/api/terms_of_use.html" target="_blank" rel="noreferrer">API terms <ArrowUpRight size={12} aria-hidden="true"/></a></span>
+              {flag && <label className="terms-check">
+                <input type="checkbox" checked={inputs[flag] ?? settings[flag] ?? false} onChange={event=>update(flag,event.target.checked)}/>
+                <span>My {label} API agreement permits commercial use.</span>
               </label>}
             </div>;
           })}
@@ -256,6 +279,7 @@ export default function Studio() {
   const [error,setError] = useState('');
   const [flash,setFlash] = useState('');
   const [connected,setConnected] = useState(false);
+  const [youtube,setYoutube] = useState(null);
   const [trend,setTrend] = useState(null);
   const [trendLoading,setTrendLoading] = useState(true);
   const [trendError,setTrendError] = useState('');
@@ -283,6 +307,7 @@ export default function Studio() {
       api('studio').then(data=>{if(!ended){setSnapshot(data);setConnected(true);}}).catch(()=>{if(!ended)setConnected(false);});
     }
     poll();
+    void api('youtube/status').then(data=>{if(!ended)setYoutube(data);}).catch(()=>{});
     const interval=setInterval(poll,1500);
     api('trends').then(data=>{if(!ended)setTrend(data);}).catch(()=>{}).finally(()=>{if(!ended)setTrendLoading(false);});
     return ()=>{ended=true;clearInterval(interval);};
@@ -361,6 +386,7 @@ export default function Studio() {
       <div className="top-tools">
         <span className="local-status"><span className={'dot ' + (connected?'ready':'queued')}/>{connected?'Local studio':'Connecting'}</span>
         <button className="subbutton top-trends" onClick={showTrends}><Activity size={16} aria-hidden="true"/> Trends</button>
+        <ChannelBadge connection={youtube} onOpen={()=>setSettingsOpen(true)}/>
         <button className="subbutton settings-button" onClick={()=>setSettingsOpen(true)}><SlidersHorizontal size={16} aria-hidden="true"/>Settings</button>
       </div>
     </header>
@@ -422,10 +448,11 @@ export default function Studio() {
             <button className="button-primary render-button" disabled={!canRender || busy} onClick={()=>action('render',{openOutput:true})}><ArrowDownToLine size={17} aria-hidden="true"/><span>Render &amp; Open Output Folder</span></button>}
           <p className="export-note">Local MP4, stereo audio, thumbnail and source credits.</p>
           <DownloadPackage project={project}/>
+          {finished && <UploadPanel key={project.id} api={api} project={project} connection={youtube} onConnect={()=>setSettingsOpen(true)} onQueued={refresh}/>} 
         </div>
       </aside>
     </div>
     {flash && <output className="toast" role="status"><Check size={17} aria-hidden="true"/>{flash}</output>}
-    {settingsOpen && <Settings snapshot={snapshot} onClose={()=>setSettingsOpen(false)} onSaved={()=>{setSettingsOpen(false);refresh().catch(()=>{});setFlash('Settings saved');}}/>}
+    {settingsOpen && <Settings snapshot={snapshot} connection={youtube} onConnection={setYoutube} onClose={()=>setSettingsOpen(false)} onSaved={()=>{setSettingsOpen(false);refresh().catch(()=>{});setFlash('Settings saved');}}/>}
   </main>;
 }

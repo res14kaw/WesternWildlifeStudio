@@ -197,7 +197,8 @@ export async function startYoutubeUpload(id,input) {
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
   youtubeActive=true;
   const prior=project.youtubeUpload?.receipt;
-  project.youtubeUpload={state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
+  const audience={madeForKids:input.selfDeclaredMadeForKids===true,synthetic:input.containsSyntheticMedia===true};
+  project.youtubeUpload={...audience,state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
   save();
   const onProgress=event=>{
     const message=typeof event==='string'?event:event?.message || '';
