@@ -41,6 +41,11 @@ PROVIDERS = {
     "iNaturalist": "https://api.inaturalist.org/v1/taxa/1",
     "Internet Archive": "https://archive.org/advancedsearch.php?q=mediatype%3Aaudio&rows=0&output=json",
     "Openverse": "https://api.openverse.org/v1/images/?q=wildlife&page_size=1",
+    "Wikipedia": "https://en.wikipedia.org/w/api.php?action=query&titles=Ruby-throated_hummingbird&format=json",
+    "NASA Image & Video Library": "https://images-api.nasa.gov/search?q=Earth&media_type=image&page_size=1",
+    "GBIF": "https://api.gbif.org/v1/species/match?name=Archilochus%20colubris",
+    "YouTube public feeds": "https://www.youtube.com/feeds/videos.xml?channel_id=UC0ylLr49b5EY8PB3Zy5uybg",
+    "Pollinations public models": "https://gen.pollinations.ai/v1/models",
     "Xeno-canto": "https://xeno-canto.org/api/3/recordings?query=bird",
     "Pexels": "https://api.pexels.com/v1/curated?per_page=1",
     "Pixabay": "https://pixabay.com/api/?q=wildlife&per_page=3",
@@ -121,7 +126,10 @@ def runtime(root: Path) -> tuple[Path, str | None, Path | None]:
 def network_probe(name: str, url: str) -> dict[str, Any]:
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "WesternWildlifeStudio-Auditor/1.0", "Accept": "application/json"},
+        headers={
+            "User-Agent": "WesternWildlifeStudio-Auditor/2.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)",
+            "Accept": "application/json, application/atom+xml",
+        },
     )
     started = time.monotonic()
     try:
