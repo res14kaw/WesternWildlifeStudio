@@ -214,7 +214,7 @@ export async function startYoutubeUpload(id,input) {
     project.youtubeUpload={state:flagged?'review':'finished',receipt,message:receipt.thumbnailIssue||receipt.releaseIssue||
       (receipt.pendingProcessing?'YouTube is still processing this video. Check the same upload again.':receipt.existingRelease?'An existing YouTube release was verified.':'YouTube receipt saved.')};
   },error=>{
-    project.youtubeUpload={state:'failed',receipt:prior,message:sanitizeError(error)};
+    project.youtubeUpload={...audience,state:'failed',receipt:prior,message:sanitizeError(error)};
   }).finally(()=>{youtubeActive=false;save();});
   return project.youtubeUpload;
 }

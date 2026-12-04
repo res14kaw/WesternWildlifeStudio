@@ -557,3 +557,20 @@ progress::-webkit-progress-value { background: var(--warm); border-radius: 5px; 
   *, *::before, *::after { scroll-behavior: auto !important; }
   .spin { animation: none; }
 }
+
+.vault-health, .youtube-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:.6rem; }
+.provider-health { border:1px solid var(--line, #3e5147); border-radius:99px; padding:.16rem .5rem; font-size:.73rem; }
+.provider-health[data-health="ready"], .provider-health[data-health="connected"] { color:#bfe0bf; border-color:#4c7958; }
+.provider-health[data-health="invalid"], .provider-health[data-health="limited"], .provider-health[data-health="permission-needed"] { color:#e8c89c; border-color:#866b49; }
+.channel-badge img { border-radius:50%; }
+.channel-badge small { font-size:.7rem; color:var(--muted, #aebfb4); }
+.upload-panel { margin-block-start:1rem; border-top:1px solid var(--line, #3e5147); padding-block:.85rem .25rem; }
+.upload-panel h3 { font-weight:650; margin-block-end:.65rem; }
+.youtube-field { display:grid; gap:.35rem; margin-block:.65rem; }
+.youtube-field input, .youtube-field select { width:100%; min-height:2.1rem; background:#16221a; color:#ece3d3; border:1px solid #4e6255; border-radius:.35rem; padding:.35rem .45rem; }
+.youtube-auth { display:inline-flex; width:fit-content; gap:.35rem; align-items:center; margin-block:.5rem; }
+@media (max-width:640px) {
+  .channel-badge small { display:none; }
+  .channel-badge { max-width:8.5rem; }
+  .channel-badge span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+}
