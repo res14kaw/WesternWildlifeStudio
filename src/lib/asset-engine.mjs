@@ -283,7 +283,8 @@ function trustedMedia(value) {
   try { url = new URL(value); }
   catch { return false; }
   if (url.username || url.password || url.protocol !== 'https:' || url.port) return false;
-  if (['cdn.stocksnap.io','live.staticflickr.com','images-assets.nasa.gov'].includes(url.hostname)) return true;
+  if (['cdn.stocksnap.io','live.staticflickr.com','images-assets.nasa.gov'].includes(url.hostname) ||
+      /^prod-[1-9][0-9]{0,3}\.storage\.jamendo\.com$/.test(url.hostname)) return true;
   return /^(?:(?:[a-z0-9-]+\.)*(?:wikimedia\.org|nps\.gov|fws\.gov|inaturalist\.org|inaturalist\.ca|gbif\.org|archive\.org|xeno-canto\.org|freesound\.org|bigsoundbank\.com|pexels\.com|pixabay\.com)|inaturalist-open-data\.s3(?:[.-]us-east-1)?\.amazonaws\.com|inaturalist-open-data\.s3\.amazonaws\.com)$/.test(url.hostname);
 }
 
@@ -1019,7 +1020,7 @@ async function prepareOpenAssets(project, settings, options, context) {
   const helpers=universalHelpers(context);
   const cacheFolder=join(options.root ?? process.cwd(),'data','open-asset-selections');
   const cacheKey=sha256(JSON.stringify([2,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
-    ...['pexels','pixabay','freesound','freesoundCommercial'].map(key=>Boolean(settings[key]))])).slice(0,24);
+    ...['pexels','pixabay','freesound','freesoundCommercial','jamendo','jamendoCommercial'].map(key=>Boolean(settings[key]))])).slice(0,24);
   const file=join(cacheFolder,cacheKey+'.json');
   await mkdir(cacheFolder,{recursive:true});
   if(!options.refresh){
@@ -1034,7 +1035,7 @@ async function prepareOpenAssets(project, settings, options, context) {
         ]);
         if(photos.length+clips.length>0){
           options.emit?.('Reusing checksum-verified visuals and separately sourced sound');
-          return {photos,clips,call,ambience,background,alternates:[]};
+          return {photos,clips,call,ambience,background,alternates:[],discovery:saved.discovery};
         }
       }
     } catch { /* changed or unavailable assets are rediscovered */ }
@@ -1045,7 +1046,7 @@ async function prepareOpenAssets(project, settings, options, context) {
   ]);
   if(picture.status==='rejected') throw picture.reason;
   if(sound.status==='rejected') throw sound.reason;
-  const {photos=[],clips=[]}=picture.value;
+  const {photos=[],clips=[],discovery}=picture.value;
   const {call=null,ambience,background=null}=sound.value;
   if(!photos.length && !clips.length) throw new Error('No licensed high-resolution visual matched “'+project.subject+'”. Try a related prompt or add an optional stock media key.');
   if(!ambience) throw new Error('No licensed recording matched this scene or its sound environment. Try a more specific sound cue.');
@@ -1054,8 +1055,8 @@ async function prepareOpenAssets(project, settings, options, context) {
     const {path:_path,url:_url,...record}=asset;
     return record;
   };
-  const result={photos,clips,call,ambience,background,alternates:[]};
-  const serial={cachedAt:Date.now(),photos:photos.map(cite),clips:clips.map(cite),call:cite(call),
+  const result={photos,clips,call,ambience,background,alternates:[],discovery};
+  const serial={cachedAt:Date.now(),discovery,photos:photos.map(cite),clips:clips.map(cite),call:cite(call),
     ambience:cite(ambience),background:cite(background)};
   await writeFile(file,JSON.stringify(serial,null,2)+'\n','utf8');
   options.emit?.('Verified '+(photos.length+clips.length)+' visual sources and matching sound');

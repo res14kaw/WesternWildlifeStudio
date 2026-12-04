@@ -85,7 +85,7 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
   }, [seekRef, player, durationInFrames]);
 
   if (!project?.species || !(photosFor(assets).length || clipsFor(assets).length)) return null;
-  const playerKey = `${project.id ?? project.species.slug ?? project.species.common}-${project.format}`;
+  const playerKey = `${project.id ?? project.species?.slug ?? project.species?.common ?? project.subject}-${project.format}`;
   return (
     <div className="wildlife-player" style={{width: landscape ? '100%' : 'min(100%, 324px)', marginInline: 'auto'}}>
       <Player

@@ -157,22 +157,24 @@ function speciesTitleSize(name) {
 function guideLabel(project, visual, isHook) {
   const local = locationName(project.location);
   if (local) return isHook ? `${local} field guide` : local;
+  if(!project.species) return isHook?'Listen closely':'Sound and scene';
   return isHook && visual?.isClip ? 'Wildlife in motion' : isHook ? 'Listen closely' : 'Wildlife field guide';
 }
 
 function ShortCopy({project, assets, visual, frame, durationInFrames, fps}) {
   const {species} = project;
+  const name=species?.common ?? project.subject;
   const hook = frame < fps * 2;
   const last = frame >= durationInFrames - fps * 3;
   const scene = frame / durationInFrames;
-  const clue = species.clue ?? species.soundClue ?? species.note;
-  const habitat = project?.location?.habitat ?? species.habitat;
-  const label = last ? 'More field recordings' : guideLabel(project, visual, hook);
-  const caption = last ? 'Subscribe for wildlife sounds'
+  const clue = species?.clue ?? species?.soundClue ?? species?.note ?? assets?.ambience?.label;
+  const habitat = project?.location?.habitat ?? species?.habitat ?? project.setting;
+  const label = last ? (species?'More field recordings':'More soundscapes') : guideLabel(project, visual, hook);
+  const caption = last ? (species?'Subscribe for wildlife sounds':'Subscribe for more soundscapes')
     : scene > .38 && scene < .70 && clue ? clue
       : scene > .19 && scene < .38 && habitat ? habitat
-        : species.scientific;
-  const hasScientific = caption && caption === species.scientific;
+        : species?.scientific ?? (visual?.asset?.visualMatch==='related-scene'?'Illustrative footage and photographs':'');
+  const hasScientific = caption && caption === species?.scientific;
   return (
     <div style={{position: 'absolute', left: 82, right: 165, bottom: 255, color: colors.cream}}>
       <div style={{display: 'flex', alignItems: 'center', gap: 17, marginBottom: 22}}>
@@ -183,20 +185,20 @@ function ShortCopy({project, assets, visual, frame, durationInFrames, fps}) {
         <Eyebrow fontSize={hook ? 30 : 25}>{label}</Eyebrow>
       </div>
       <div style={{
-        fontFamily: sans, fontSize: speciesTitleSize(species.common), lineHeight: .90,
+        fontFamily: sans, fontSize: speciesTitleSize(name), lineHeight: .90,
         fontWeight: 800, textWrap: 'balance', letterSpacing: '-.060em',
         textShadow: '0 6px 28px rgba(0,0,0,.40)',
-      }}>{species.common}</div>
+      }}>{name}</div>
       {caption && <div style={{
         fontFamily: hasScientific ? serif : sans, fontStyle: hasScientific ? 'italic' : 'normal',
         fontSize: caption.length > 104 ? 38 : 46, lineHeight: 1.14, color: colors.soft,
         marginTop: 24, fontWeight: hasScientific ? 400 : 500,
       }}>{caption}</div>}
-      {(visual || assets?.call) && <div style={{
+      {(visual || assets?.call || assets?.ambience) && <div style={{
         marginTop: 24, padding: '16px 20px', background: 'rgba(7, 25, 19, .71)',
         borderRadius: 15, border: `1px solid ${colors.line}`, width: 'fit-content',
       }}>
-        <LocationLabels visual={visual} call={assets?.call} portrait />
+        <LocationLabels visual={visual} audio={assets?.call || assets?.ambience} speciesCall={Boolean(species && assets?.call)} portrait />
       </div>}
     </div>
   );
@@ -224,7 +226,7 @@ export function WildlifeShort({project, assets, playAudio = true}) {
     <AbsoluteFill style={{backgroundColor: colors.deep, overflow: 'hidden'}}>
       {reel.length > 0 && <ShortPictures reel={reel} boundaries={boundaries} index={index} frame={frame} fps={fps} fade={fade} />}
       <div style={{position: 'absolute', left: 82, top: 118}}><BrandMark /></div>
-      {project?.species?.common && <ShortCopy project={project} assets={assets} visual={visual} frame={frame} durationInFrames={durationInFrames} fps={fps} />}
+      {(project?.species?.common || project?.subject) && <ShortCopy project={project} assets={assets} visual={visual} frame={frame} durationInFrames={durationInFrames} fps={fps} />}
       {(assets?.call || assets?.mixUrl || waveform.length > 0) && (
         <div style={{position: 'absolute', left: 82, bottom: 169}}>
           <RecordingBadge frame={frame} durationInFrames={durationInFrames} waveform={waveform} fps={fps} />
@@ -277,11 +279,12 @@ function longScene({photos, clip, chapter, phase, frame, fps}) {
 
 function FieldNote({project, assets, phase, visual}) {
   const {species} = project;
-  const labels = ['Species', 'Habitat', 'Field note'];
+  const name=species?.common ?? project.subject;
+  const labels=species?['Species','Habitat','Field note']:['Scene','Setting','Audio source'];
   const notes = [
-    species.scientific || species.common,
-    project?.location?.habitat ?? species.habitat ?? 'Observe the surrounding landscape.',
-    species.clue ?? species.soundClue ?? species.note ?? 'Listen for the call between the quieter stretches.',
+    species?.scientific || (visual?.asset?.visualMatch==='related-scene'?'Illustrative imagery':name),
+    project?.location?.habitat ?? species?.habitat ?? (project.setting || 'See source credits'),
+    species?.clue ?? species?.soundClue ?? species?.note ?? assets.ambience?.label ?? 'See source credits',
   ];
   const section = phase * labels.length;
   const index = Math.floor(section);
@@ -295,9 +298,9 @@ function FieldNote({project, assets, phase, visual}) {
         <Eyebrow fontSize={30}>{guideLabel(project, visual, true)}</Eyebrow>
       </div>
       <div style={{
-        fontFamily: serif, fontSize: species.common.length > 19 ? 106 : 131, fontWeight: 700,
+        fontFamily: serif, fontSize: name.length > 24 ? 94 : name.length>19 ? 106 : 131, fontWeight: 700,
         lineHeight: .92, letterSpacing: '-.052em', textShadow: '0 6px 28px rgba(0,0,0,.36)', textWrap: 'balance',
-      }}>{species.common}</div>
+      }}>{name}</div>
       <div style={{
         display: 'flex', flexDirection: 'column', justifyContent: 'end', gap: 11,
         marginTop: 23, minHeight: 110, opacity: fade, paddingBottom: 23,
@@ -308,7 +311,7 @@ function FieldNote({project, assets, phase, visual}) {
           fontSize: notes[index].length > 110 ? 31 : 39, color: colors.soft, lineHeight: 1.12,
         }}>{notes[index]}</div>
       </div>
-      <LocationLabels visual={visual} call={assets?.call} />
+      <LocationLabels visual={visual} audio={assets?.call || assets?.ambience} speciesCall={Boolean(species && assets?.call)} />
     </div>
   );
 }
@@ -330,7 +333,7 @@ export function WildlifeLoop({project, assets}) {
     <AbsoluteFill style={{backgroundColor: colors.deep}}>
       {sequence.render}
       <div style={{position: 'absolute', left: 108, top: 92}}><BrandMark size={52} /></div>
-      {project?.species?.common && <FieldNote project={project} assets={assets} phase={phase} visual={sequence.source} />}
+      {(project?.species?.common || project?.subject) && <FieldNote project={project} assets={assets} phase={phase} visual={sequence.source} />}
     </AbsoluteFill>
   );
 }
@@ -338,7 +341,7 @@ export function WildlifeLoop({project, assets}) {
 export function WildlifeThumbnail({project, assets}) {
   const photo = photosFor(assets)[0];
   const clip = clipsFor(assets)[0];
-  const name = project?.species?.common || '';
+  const name = project?.species?.common || project?.subject || '';
   return (
     <AbsoluteFill style={{backgroundColor: colors.deep, overflow: 'hidden'}}>
       {photo
@@ -351,7 +354,7 @@ export function WildlifeThumbnail({project, assets}) {
       <div style={{position: 'absolute', top: 54, left: 66}}><BrandMark size={40} /></div>
       {name && (
         <div style={{position: 'absolute', left: 66, bottom: 66, width: 660, color: colors.cream}}>
-          <Eyebrow fontSize={26}>Wildlife sounds</Eyebrow>
+          <Eyebrow fontSize={26}>{project.species && assets?.call ? 'Wildlife sounds' : 'Soundscape'}</Eyebrow>
           <div style={{
             fontFamily: sans, fontWeight: 800, fontSize: name.length > 21 ? 79 : name.length > 15 ? 89 : 102,
             lineHeight: .95, textWrap: 'balance', letterSpacing: '-.066em', marginTop: 15,

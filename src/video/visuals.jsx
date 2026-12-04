@@ -141,11 +141,11 @@ export function BrandMark({size = 46}) {
   );
 }
 
-export function LocationLabels({visual, call, portrait = false}) {
-  if (!visual?.asset && !call) return null;
+export function LocationLabels({visual, audio, speciesCall = false, portrait = false}) {
+  if (!visual?.asset && !audio) return null;
   const rows = [
     visual?.asset ? [visual.isClip ? 'FOOTAGE' : 'PHOTO', locationName(visual.asset.location) || 'Location unlisted'] : null,
-    call ? ['CALL', locationName(call.location) || 'Location unlisted'] : null,
+    audio ? [speciesCall ? 'CALL' : audio.audioRole==='music'?'MUSIC':'AUDIO', locationName(audio.location) || 'Location unlisted'] : null,
   ].filter(Boolean);
   return (
     <div style={{
