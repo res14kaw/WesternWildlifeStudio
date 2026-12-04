@@ -7,6 +7,7 @@ import {access,copyFile,link,mkdir,mkdtemp,readdir,rename,rm,rmdir,writeFile} fr
 import os from 'node:os';
 import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
+import {projectSubject} from './wildlife.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -39,15 +40,16 @@ async function serveBundle() {
 export function compositionId(project) {return project.format==='short'?'WildlifeShort':'WildlifeLoop';}
 
 function renderingProps(project) {
-  const {species,format,durationSeconds,title,chapters,location,vibe,season,trend}=project;
+  const {species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend}=project;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
     ...record,url:new URL(record.url,origin).href,
     ...(record.posterUrl?{posterUrl:new URL(record.posterUrl,origin).href}:{}),
   });
   const photos=project.assets.photos.map(toPublic);
   const clips=(project.assets.clips??[]).map(toPublic);
-  const call=toPublic(project.assets.call);
-  return {project:{species,format,durationSeconds,title,chapters,location,vibe,season,trend},assets:{photos,clips,call,waveform:project.assets.waveform}};
+  const call=project.assets.call?toPublic(project.assets.call):null;
+  const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
+  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend},assets:{photos,clips,call,ambience,waveform:project.assets.waveform}};
 }
 
 function revision(project) {
@@ -165,7 +167,7 @@ async function visualMaster(project,work,emit) {
 }
 
 function folderName(project) {
-  const species=project.species.common.replace(/[<>:"/\\|?*\u0000-\u001f]/g,' ').trim().slice(0,70);
+  const species=projectSubject(project).replace(/[<>:"/\\|?*\u0000-\u001f]/g,' ').trim().slice(0,70);
   const kind=project.format==='short'?' Short':' Wildlife Session';
   const date=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   return species+kind+' - '+date;
@@ -233,8 +235,10 @@ export async function exportProject(project,work,emit) {
     ...verified,compositionId:compositionId(project),visualMaster:visual,
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,title:project.seo.title,requestedLocation:project.location??null,
-    sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience]
-      .map(({source,credit,license,licenseUrl,location,kind})=>({source,credit,license,licenseUrl,location,kind})),
+    subject:projectSubject(project),searchQueries:project.queries??[],
+    sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
+      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})=>
+        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',
   };
   return saveBundle(temp,target,project,verification);

@@ -88,11 +88,16 @@ export function projectDownload(id,kind) {
 
 function publicAssets(assets) {
   if (!assets) return null;
-  const show = ({url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,posterUrl}) =>
-    ({url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,posterUrl});
+  const show = (asset) => {
+    if(!asset) return null;
+    const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,posterUrl,
+      audioRole,visualMatch,visualNote}=asset;
+    return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
+      posterUrl,audioRole,visualMatch,visualNote};
+  };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
-    ambience:show(assets.ambience), mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
+    ambience:show(assets.ambience), background:show(assets.background), discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
   };
 }
 
@@ -106,7 +111,7 @@ export function studioSnapshot() {
   const vault = new Map();
   for (const {assets} of projects) {
     if (!assets) continue;
-    for (const asset of [...assets.photos,...assets.alternates,...assets.clips,assets.call,assets.ambience]) vault.set(asset.url,asset);
+    for (const asset of [...assets.photos,...assets.alternates,...assets.clips,assets.call,assets.ambience,assets.background].filter(Boolean)) vault.set(asset.url,asset);
   }
   return {projects,brand,vault:[...vault.values()],settings:settingsStatus(),trends:trends()};
 }
@@ -126,7 +131,8 @@ function enqueue(project, action, input={}) {
 
 export async function createProject(input) {
   const plan=await resolvePrompt(input.prompt);
-  const project={...plan,trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new'};
+  const project={...plan,trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
+    renderAfterPrepare:input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   memory.projects.unshift(project);
   return enqueue(project,'prepare');
 }
@@ -137,7 +143,7 @@ export async function projectAction(id, action, input={}) {
     await openOutputFolder(project.export?.files);
     return {opened:true};
   }
-  if (action === 'retry') return enqueue(project,project.lastAction || 'prepare');
+  if (action === 'retry') return enqueue(project,project.lastAction || 'prepare',{openOutput:project.openAfterRender});
   if (action === 'reprepare') return enqueue(project,'prepare');
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
@@ -169,7 +175,7 @@ async function processJobs() {
         await mkdir(work,{recursive:true});
         emit(3,'Starting ' + status);
         if (job.action === 'prepare') {
-          if (!project.location) Object.assign(project,await resolvePrompt(project.prompt));
+          if (!project.kind && !project.species) Object.assign(project,await resolvePrompt(project.prompt));
           project.trend=trends();
           let percent = 5;
           const assetSettings = settings();
@@ -184,7 +190,7 @@ async function processJobs() {
           project.assets = {...assets,mixUrl:'/cache/' + project.id + '/preview.m4a',waveform:mix.waveform,waveformDurationSeconds:mix.waveformDurationSeconds};
           project.mixPath = mix.mixed;
           project.seo = seoFor(project,project.assets);
-          emit(77,'Making the photographic thumbnail');
+          emit(77,'Making the thumbnail');
           project.thumbnailUrl = await thumbnail(project,work);
         } else if (job.action === 'swap') {
           emit(25,'Changing the first verified photograph');
@@ -207,6 +213,10 @@ async function processJobs() {
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
         emit(100,job.action === 'render' ? 'Exported and verified on Desktop' : 'Ready to preview or export');
+        if(job.action==='prepare' && project.renderAfterPrepare){
+          project.renderAfterPrepare=false;
+          enqueue(project,'render',{openOutput:project.openAfterRender});
+        }
       } catch (error) {
         project.status = 'failed';
         project.error = sanitizeError(error);
