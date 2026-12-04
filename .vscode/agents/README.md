@@ -1,6 +1,6 @@
 # Studio workers
 
-The four role files in this folder are the shared worker specifications. VS Code discovers their native equivalents in .github/agents/*.agent.md. Cline loads .clinerules/; Continue loads .continue/rules/. The Continue local profile is .continue/assistants/studio-local.yaml. Select **Studio Local Workers** in Continue's configuration selector. This profile uses only Ollama at127.0.0.1:11434 and qwen3:4b-instruct; it contains no API key or hosted fallback.
+The four role files in this folder are the shared worker specifications. VS Code discovers their native equivalents in .github/agents/*.agent.md. Cline loads .clinerules/; Continue loads .continue/rules/. The Continue local profile is .continue/assistants/studio-local.yaml. Select **Studio Local Workers** in Continue's configuration selector. This profile uses only Ollama at 127.0.0.1:11434 and qwen3:4b-instruct; it contains no API key or hosted fallback.
 
 Start the local runtime with:
 
@@ -15,12 +15,12 @@ Folder-open model startup is optional: if the runtime or model is unavailable, i
 
 ## Installation evidence
 
-The portable CPU runtime installed on2026-12-04 is Ollama0.40.19. Its32 files passed ZIP CRC verification from the official release's HTTPS byte ranges, and all28 executable/DLL signatures validated. Per-file SHA-256 and signature receipts are in `%LOCALAPPDATA%/WesternWildlifeStudio/tools/ollama/cpu-install-manifest.json` and `cpu-signatures.json`. The full CUDA-containing archive hash was not verified; unused GPU files were omitted.
+The portable CPU runtime installed on 2026-12-04 is Ollama 0.40.19. Its 32 files passed ZIP CRC verification from the official release's HTTPS byte ranges, and all 28 executable/DLL signatures validated. Per-file SHA-256 and signature receipts are in `%LOCALAPPDATA%/WesternWildlifeStudio/tools/ollama/cpu-install-manifest.json` and `cpu-signatures.json`. The full CUDA-containing archive hash was not verified; unused GPU files were omitted.
 
-The initial qwen3:4b-instruct download did not complete: repeated blob transfers stalled or returned EOF, and an independent1MiB download test timed out after45seconds at approximately20KiB/s. Partial model files were retained for a later resume. The probe command above reports actual readiness; the runtime installation alone does not mean inference is available. When the connection can sustain the model download, resume and verify with:
+The initial qwen3:4b-instruct download did not complete: repeated blob transfers stalled or returned EOF, and an independent 1 MiB download test timed out after 45 seconds at approximately 20 KiB/s. Partial model files were retained for a later resume. The probe command above reports actual readiness; the runtime installation alone does not mean inference is available. When the connection can sustain the model download, resume and verify with:
 
 ```powershell
-.\\.venv\\Scripts\\python.exe scripts/start_local_model.py --pull --smoke
+.\.venv\Scripts\python.exe scripts/start_local_model.py --pull --smoke
 ```
 
 ## Provider policy
