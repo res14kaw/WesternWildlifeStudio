@@ -31,6 +31,15 @@ function safeUrl(value, host) {
   }
 }
 
+function cleanCommonsMedia(value) {
+  const url=safeUrl(value,'upload.wikimedia.org');
+  if(!url) return null;
+  for(const key of [...url.searchParams.keys()]){
+    if(key.startsWith('utm_'))url.searchParams.delete(key);
+  }
+  return url.href;
+}
+
 function matchesAll(tokenSet, sample) {
   return tokenSet.length > 0 && tokenSet.every(token => sample.has(token));
 }
@@ -127,7 +136,8 @@ async function commons(kind, query, profile, tools, options) {
     if (kind === 'photo' ? !/^image\/(?:jpeg|png|webp)$/.test(info.mime) : !/^video\/(?:mp4|webm|ogg)$/.test(info.mime)) return [];
     if (kind === 'clip' && info.duration && (info.duration < 2 || info.duration > 60)) return [];
     const source = info.descriptionurl;
-    if (!safeUrl(source,'commons.wikimedia.org') || !safeUrl(info.url,'upload.wikimedia.org')) return [];
+    const mediaUrl=cleanCommonsMedia(info.url);
+    if (!safeUrl(source,'commons.wikimedia.org') || !mediaUrl) return [];
     const license = commonsLicense(meta,source,openLicense);
     if (!license) return [];
     const label = plain(page.title?.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/_/g,' '));
@@ -135,7 +145,7 @@ async function commons(kind, query, profile, tools, options) {
     const artist = plain(meta.Artist?.value || meta.Credit?.value);
     const credit = /^oceanexplorergov$/i.test(artist) ? 'NOAA Ocean Exploration' : artist;
     const clipReference = (meta.Credit?.value ?? '').match(/(?:watch\?v=|youtu\.be\/)([a-z0-9_-]{11})/i)?.[1];
-    return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl:info.url,credit,label,description,
+    return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
       keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),
       width:info.width,height:info.height,bytes:info.size,duration:info.duration,
       ...(clipReference ? {equivalence:'commons-video-'+clipReference} : {}),
@@ -152,7 +162,8 @@ async function commons(kind, query, profile, tools, options) {
     const available = (page.videoinfo?.[0]?.derivatives ?? []).filter(item => dimensions(kind,item.width,item.height) &&
       safeUrl(item.src,'upload.wikimedia.org') && /^video\/(?:mp4|webm|ogg)/.test(item.type));
     const best = available.sort((a,b) => a.bandwidth - b.bandwidth)[0];
-    return src && best ? [{...src,mediaUrl:best.src,width:best.width,height:best.height}] : [];
+    return src && best ? [{...src,mediaUrl:cleanCommonsMedia(best.src),width:best.width,height:best.height,
+      bytes:Number.isFinite(best.bandwidth)&&Number.isFinite(src.duration)?Math.ceil(best.bandwidth*src.duration/8):undefined}] : [];
   });
   return [...direct,...smaller];
 }
@@ -272,8 +283,8 @@ async function pixabay(query, kind, key, profile, tools, options) {
 
 function rank(items) {
   const seen = new Set();
-  return [...items].sort((a,b)=>b.score-a.score).filter(item=>{
-    const id=item.equivalence || item.source || item.mediaUrl;
+  return [...items].sort((a,b)=>b.score-a.score||(a.bytes??Infinity)-(b.bytes??Infinity)).filter(item=>{
+    const id=item.mediaUrl;
     if (seen.has(id)) return false;
     seen.add(id);
     return true;
@@ -294,8 +305,13 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     const variants=profile.queries.slice(index,index+3).map(norm).filter(Boolean);
     groups.push(variants.length===1 ? variants[0] : '('+variants.map(value=>'('+value+')').join(' OR ')+')');
   }
-  const commonsJobs = groups.flatMap(query=>['photo','clip'].map(kind=>({provider:'Wikimedia Commons',kind,query,
-    find:()=>commons(kind,query,profile,tools,options)})));
+  const singleClipQuery=secondary.map(norm).sort((a,b)=>words(a).length-words(b).length || a.length-b.length)[0];
+  const commonsJob=(kind,query)=>({provider:'Wikimedia Commons',kind,query,find:()=>commons(kind,query,profile,tools,options)});
+  const commonsJobs = [
+    ...(groups[0]?[commonsJob('photo',groups[0])]:[]),
+    ...(singleClipQuery?[commonsJob('clip',singleClipQuery)]:[]),
+    ...groups.flatMap((query,index)=>index===0?[commonsJob('clip',query)]:['photo','clip'].map(kind=>commonsJob(kind,query))),
+  ];
   const jobs = [
     ...[primary,...secondary.slice(0,2)].map(query =>
       ({provider:'Openverse',kind:'photo',query,find:()=>openverse(query,profile,tools,options)})),
@@ -316,13 +332,10 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   };
   const collectCommons = async ()=>{
     const results = [];
-    for(const job of commonsJobs) if(job.query) results.push(await execute(job));
-    // A broad disjunction can miss a short, useful archival-footage term.
-    if(!discoveryDeadline.aborted && !results.some(row=>row.kind==='clip' && row.assets.length)) {
-      const query=secondary.map(norm).sort((a,b)=>words(a).length-words(b).length || a.length-b.length)[0];
-      if(query && !results.some(row=>row.kind==='clip' && row.query===query)) {
-        results.push(await execute({provider:'Wikimedia Commons',kind:'clip',query,
-          find:()=>commons('clip',query,profile,tools,options)}));
+    for(const job of commonsJobs){
+      if(discoveryDeadline.aborted)break;
+      if(job.query&&!results.some(row=>row.kind===job.kind&&row.query===job.query)){
+        results.push(await execute(job));
       }
     }
     return results;
@@ -331,8 +344,15 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   const found=[...wikimedia,...independent];
   const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets));
   const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets));
+  const verifyClip=async ()=>{
+    for(const candidate of clips.slice(0,3)){
+      const verified=await tools.validate([candidate],'clip',1);
+      if(verified.length)return verified;
+    }
+    return [];
+  };
   const [verifiedPhotos,verifiedClips] = await Promise.all([
-    tools.validate(photos.slice(0,12),'photo',4),tools.validate(clips.slice(0,6),'clip',1),
+    tools.validate(photos.slice(0,12),'photo',4),verifyClip(),
   ]);
   return {photos:verifiedPhotos,clips:verifiedClips,
     discovery:found.map(({provider,kind,query,assets,state})=>({provider,kind,query,possibleMatches:assets.length,state})),
