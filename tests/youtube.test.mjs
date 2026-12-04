@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdtemp,rm,rmdir,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {YOUTUBE_CALLBACK_URL,YOUTUBE_CHANNEL_ID,createYoutubeConnector} from '../src/lib/youtube.mjs';
+
+const syntheticClient = {installed:{
+  client_id:'synthetic.apps.googleusercontent.com',client_secret:'SYNTHETIC_TEST_ONLY',
+  auth_uri:'https://accounts.google.com/o/oauth2/auth',token_uri:'https://oauth2.googleapis.com/token',
+}};
+const scope='https://www.googleapis.com/auth/youtube.force-ssl';
+const videoId='abcDEF12_XY';
+const epoch=Date.parse('2026-12-04T12:00:00Z');
+const session='https://youtube.googleapis.com/upload/youtube/v3/videos?upload_id=fake';
+
+function mockGoogle(){
+  const records=new Map();
+  let inserts=0;
+  let putCalls=0;
+  let mediaSends=0;
+  let thumbnails=0;
+  let pauseTransfer=false;
+  let inspectPartial=false;
+  let denyThumbnail=false;
+  let channelId=YOUTUBE_CHANNEL_ID;
+  let uploadUri=session;
+  let resource;
+  const store={
+    read:async key=>structuredClone(records.get(key)??null),
+    write:async(key,value)=>records.set(key,structuredClone(value)),
+  };
+  const api=async(input,request)=>{
+    const url=new URL(input);
+    const target=url.pathname;
+    assert.equal(request.redirect,'manual');
+    if(url.hostname==='oauth2.googleapis.com'){
+      assert.match(request.body.get('code_verifier')??'',/^[A-Za-z0-9_-]{43,128}$/);
+      assert.equal(request.body.get('redirect_uri'),YOUTUBE_CALLBACK_URL);
+      return Response.json({access_token:'dummy-bearer',refresh_token:'dummy-refresh',expires_in:3600,scope});
+    }
+    assert.equal(request.headers.Authorization,'Bearer dummy-bearer');
+    if(target==='/youtube/v3/channels'){
+      return Response.json({items:[{id:channelId,snippet:{title:'Quiet Interval'},statistics:{subscriberCount:'9'}}]});
+    }
+    if(target==='/upload/youtube/v3/videos'&&request.method==='POST'){
+      inserts++;
+      const data=JSON.parse(request.body);
+      assert.equal(data.status.privacyStatus,'private');
+      assert.equal(data.status.selfDeclaredMadeForKids,false);
+      assert.equal(data.status.containsSyntheticMedia,false);
+      assert.match(data.snippet.description,/#Shorts/);
+      resource={...data,id:videoId,snippet:{...data.snippet,channelId},contentDetails:{hasCustomThumbnail:false},
+        processingDetails:{processingStatus:'succeeded'}};
+      return new Response(null,{headers:{location:uploadUri}});
+    }
+    if(target==='/upload/youtube/v3/videos'&&request.method==='PUT'){
+      assert.equal(url.href,session);
+      const index=putCalls++;
+      const range=request.headers['Content-Range'];
+      if(request.body.length)mediaSends++;
+      if(pauseTransfer)return new Response(null,{status:503});
+      if(inspectPartial){
+        assert.equal(range,'bytes */1024');
+        assert.equal(request.body.length,0);
+        return new Response(null,{status:308,headers:{range:'bytes=0-255'}});
+      }
+      if(index===0){
+        assert.equal(range,'bytes 0-1023/1024');
+        return new Response(null,{status:503});
+      }
+      if(index===1){
+        assert.equal(range,'bytes */1024');
+        assert.equal(request.body.length,0);
+        return new Response(null,{status:308,headers:{range:'bytes=0-255'}});
+      }
+      assert.equal(range,'bytes 256-1023/1024');
+      assert.equal(request.body.length,768);
+      return Response.json(resource,{status:201});
+    }
+    if(target==='/youtube/v3/videos'&&request.method==='PUT'){
+      const data=JSON.parse(request.body);
+      assert.equal(data.id,videoId);
+      resource.status={...resource.status,...data.status};
+      return Response.json(resource);
+    }
+    if(target==='/youtube/v3/videos')return Response.json({items:[resource]});
+    if(target==='/upload/youtube/v3/thumbnails/set'){
+      thumbnails++;
+      if(denyThumbnail)return Response.json({error:{errors:[{reason:'uploadRateLimitExceeded'}]}},{status:403});
+      assert.equal(url.searchParams.get('videoId'),videoId);
+      assert.equal(request.headers['Content-Type'],'image/png');
+      resource.contentDetails.hasCustomThumbnail=true;
+      return Response.json({items:[{}]});
+    }
+    throw Error('Unexpected connector request '+target);
+  };
+  return {store,api,inserts:()=>inserts,putCalls:()=>putCalls,mediaSends:()=>mediaSends,thumbnails:()=>thumbnails,
+    setChannel:id=>{channelId=id;},setUploadUri:uri=>{uploadUri=uri;},
+    setPause:on=>{pauseTransfer=on;},setInspectPartial:on=>{inspectPartial=on;},setDenyThumbnail:on=>{denyThumbnail=on;}};
+}
+
+async function connect(google){
+  const connector=createYoutubeConnector({fetch:google.api,store:google.store,now:()=>epoch,processingWaitMs:0,delay:async()=>{}});
+  await connector.importYoutubeClient(JSON.stringify(syntheticClient));
+  const {authorizationUrl}=await connector.beginYoutubeOAuth();
+  const link=new URL(authorizationUrl);
+  assert.equal(link.origin,'https://accounts.google.com');
+  assert.equal(link.searchParams.get('code_challenge_method'),'S256');
+  assert.equal(link.searchParams.get('scope'),scope);
+  assert.equal(link.searchParams.get('redirect_uri'),YOUTUBE_CALLBACK_URL);
+  const state=link.searchParams.get('state');
+  await assert.rejects(connector.finishYoutubeOAuth({state:'wrong-state',code:'stub-code'}),{code:'oauth_state'});
+  return {connector,permission:()=>connector.finishYoutubeOAuth({state,code:'stub-code'})};
+}
+
+async function fixture(run){
+  const directory=await mkdtemp(path.join(os.tmpdir(),'wws-youtube-test-'));
+  try{
+    const videoFile=path.join(directory,'video.mp4');
+    const thumbnailFile=path.join(directory,'thumbnail.png');
+    const data=Buffer.alloc(1024);
+    data.write('ftyp',4,'ascii');
+    await writeFile(videoFile,data);
+    await writeFile(thumbnailFile,Buffer.from('89504e470d0a1a0a0000000000000000','hex'));
+    const sha256=createHash('sha256').update(data).digest('hex');
+    return await run({projectId:'fixture',title:'Wildlife Short',description:'Recorded wildlife.',tags:['bird'],
+      format:'short',videoFile,thumbnailFile,sha256,selfDeclaredMadeForKids:false,containsSyntheticMedia:false});
+  }finally{
+    await rm(path.join(directory,'video.mp4'),{force:true});
+    await rm(path.join(directory,'thumbnail.png'),{force:true});
+    await rmdir(directory);
+  }
+}
+
+test('OAuth requires the right state and the exact Quiet Interval channel',async ()=>{
+  const google=mockGoogle();
+  google.setChannel('UCwrong-other-channel-id');
+  const {connector,permission}=await connect(google);
+  await assert.rejects(permission(),{code:'wrong_channel'});
+  const state=await connector.youtubeStatus();
+  assert.equal(state.state,'consent-required');
+  assert.equal(state.connected,false);
+  assert.equal(google.inserts(),0);
+});
+
+test('authorizes, resumes a partial upload, attaches a thumbnail, then schedules the existing ID once',async ()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  const status=await permission();
+  assert.equal(status.channel.id,YOUTUBE_CHANNEL_ID);
+  assert.equal(status.channel.subscriberCount,'9');
+  assert.equal(status.connected,true);
+  await fixture(async input=>{
+    await assert.rejects(connector.uploadYoutube({...input,visibility:'public'}),{code:'review_required'});
+    const saved=await connector.uploadYoutube(input);
+    assert.equal(saved.videoId,videoId);
+    assert.equal(saved.visibility,'private');
+    assert.equal(saved.thumbnailSaved,true);
+    assert.equal(saved.copyrightChecks,'open-studio');
+    assert.equal(google.inserts(),1);
+    assert.equal(google.putCalls(),3);
+    const publishAt=new Date(epoch+600000).toISOString();
+    const scheduled=await connector.uploadYoutube({...input,visibility:'scheduled',publishAt,approvedForRelease:true});
+    assert.equal(scheduled.visibility,'scheduled');
+    assert.equal(scheduled.privacyStatus,'private');
+    assert.equal(scheduled.publishAt,publishAt);
+    assert.equal(scheduled.visibilityConfirmed,true);
+    assert.equal(scheduled.videoId,saved.videoId);
+    assert.equal(google.inserts(),1);
+  });
+});
+
+test('rejects a wrong export hash and untrusted Google upload session addresses before transferring bytes',async ()=>{
+  const google=mockGoogle();
+  google.setUploadUri('https://media.invalid/upload/youtube/v3/videos?upload_id=illegal');
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    await assert.rejects(connector.uploadYoutube({...input,sha256:'e'.repeat(64)}),{code:'changed_file'});
+    assert.equal(google.inserts(),0);
+    await assert.rejects(connector.uploadYoutube(input),{code:'invalid_upload_session'});
+    assert.equal(google.putCalls(),0);
+  });
+});
+
+test('an interrupted earlier upload permits a status probe and blocks a second transfer',async ()=>{
+  const google=mockGoogle();
+  google.setPause(true);
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    await assert.rejects(connector.uploadYoutube(input),{code:'upload_interrupted'});
+    assert.equal(google.inserts(),1);
+    assert.equal(google.mediaSends(),1);
+    google.setPause(false);
+    google.setInspectPartial(true);
+    await assert.rejects(connector.uploadYoutube(input),{code:'incomplete_existing_upload'});
+    assert.equal(google.inserts(),1);
+    assert.equal(google.mediaSends(),1);
+  });
+});
+
+test('a denied thumbnail keeps the approved upload Private without repeating the image transfer',async ()=>{
+  const google=mockGoogle();
+  google.setDenyThumbnail(true);
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    const approved={...input,visibility:'public',approvedForRelease:true};
+    const first=await connector.uploadYoutube(approved);
+    assert.equal(first.visibility,'private');
+    assert.match(first.thumbnailIssue,/thumbnail upload limit/);
+    const second=await connector.uploadYoutube(approved);
+    assert.equal(second.visibility,'private');
+    assert.equal(second.videoId,first.videoId);
+    assert.equal(second.thumbnailIssue,first.thumbnailIssue);
+    assert.equal(google.inserts(),1);
+    assert.equal(google.thumbnails(),1);
+  });
+});
+
