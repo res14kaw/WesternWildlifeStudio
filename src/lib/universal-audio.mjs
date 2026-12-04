@@ -258,6 +258,46 @@ async function freesoundAudio(query, context, settings, {getJson, openLicense, p
   });
 }
 
+async function jamendoMusic(query, context, settings, {getJson, openLicense, plain}, deadline) {
+  // Jamendo's standard API terms allow free noncommercial access only.
+  const clientId = settings.jamendo;
+  if (!context.music || settings.jamendoCommercial !== true || !clientId) return [];
+  const data = await getJson('https://api.jamendo.com/v3.0/tracks/', {
+    client_id:clientId, search:query, format:'json', limit:6, ccnc:false, ccnd:false, ccsa:false,
+    content_id_free:true, vocalinstrumental:'instrumental', audiodlformat:'mp32',
+    include:'musicinfo', groupby:'artist_id', durationbetween:'12_600',
+  }, {attempts:1, deadline});
+  if (data.headers?.status !== 'success' || !Array.isArray(data.results)) return [];
+
+  return data.results.slice(0, 6).flatMap(item => {
+    const id = String(item.id ?? '');
+    const duration = Number(item.duration);
+    const musicInfo = item.musicinfo ?? {};
+    if (!/^\d{1,12}$/.test(id) || !Number.isFinite(duration) || duration < 12 || duration > 600 ||
+        item.audiodownload_allowed !== true || item.content_id_free !== true ||
+        musicInfo.vocalinstrumental !== 'instrumental') return [];
+    const license = openLicense(item.license_ccurl);
+    const ccReuse = /^https:\/\/creativecommons\.org\/(?:licenses\/by\/(?:[1-4]\.0|2\.5)(?:\/[a-z-]+)?|publicdomain\/zero\/1\.0)\/$/;
+    if (!license || !ccReuse.test(license.licenseUrl)) return [];
+    const artist = plain(item.artist_name);
+    const label = plain(item.name);
+    if (!artist || !label) return [];
+
+    let download;
+    try { download = new URL(item.audiodownload); }
+    catch { return []; }
+    if (download.protocol !== 'https:' || download.port || download.username || download.password ||
+        download.search || download.hash || !/^prod-[1-9][0-9]{0,3}\.storage\.jamendo\.com$/.test(download.hostname) ||
+        download.pathname !== '/download/track/' + id + '/mp32/') return [];
+
+    const tags = musicInfo.tags ?? {};
+    const description = ['Instrumental', ...['genres','instruments','vartags'].flatMap(key =>
+      Array.isArray(tags[key]) ? tags[key].slice(0, 10).map(plain) : [])].join(' ');
+    return [{...license, mediaUrl:download.href, source:'https://www.jamendo.com/track/' + id,
+      credit:artist + ' / Jamendo Music', label, description, provider:'Jamendo Music', location:'',
+      originalMusic:true, contentIdFreeReported:true}];
+  });
+}
 function flatten(settled) {
   return settled.flatMap(item => item.status === 'fulfilled' ? item.value : []);
 }
@@ -273,6 +313,7 @@ async function search(context, settings, helpers) {
     archiveAudio(specific, helpers, deadline),
     openverseAudio(broad, context, helpers, deadline),
     freesoundAudio(broad, context, settings, helpers, deadline),
+    jamendoMusic(broad, context, settings, helpers, deadline),
   ]));
 }
 
