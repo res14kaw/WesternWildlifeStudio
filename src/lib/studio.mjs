@@ -66,6 +66,12 @@ export function vaultSnapshot() {
   return {settings:settingsStatus(),providers:providerRegistry(),health:healthCache};
 }
 
+export async function checkProviderVault() {
+  if(!healthCheck) healthCheck=testProviderHealth(settings()).then(report=>{healthCache=report;}).finally(()=>{healthCheck=null;});
+  await healthCheck;
+  return vaultSnapshot();
+}
+
 export async function scanVault() {
   if(healthCheck) return healthCheck;
   healthCheck=testProviderHealth(settings()).then(result=>{

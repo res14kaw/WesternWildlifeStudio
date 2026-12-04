@@ -2,7 +2,8 @@ import {stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {Readable} from 'node:stream';
-import {createProject,enhance,projectAction,projectDownload,studioSnapshot,trends,updateSettings} from '../../../lib/studio.mjs';
+import {createProject,enhance,projectAction,projectDownload,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,checkProviderVault} from '../../../lib/studio.mjs';
+import {beginYoutubeOAuth,finishYoutubeOAuth,importYoutubeClient,youtubeStatus} from '../../../lib/youtube.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,11 +40,29 @@ async function assetResponse(request, segments) {
   return new Response(stream(),{headers});
 }
 
+async function oauthCallback(request) {
+  const query=new URL(request.url).searchParams;
+  let result='Google sign-in did not complete. Return to Western Wildlife Studio to reconnect.';
+  let status=400;
+  try{
+    await finishYoutubeOAuth({state:query.get('state'),code:query.get('code'),error:query.get('error')});
+    status=200;
+    result='Quiet Interval is connected. You can close this tab and return to Western Wildlife Studio.';
+  }catch(error){
+    if(typeof error?.message==='string') result=error.message;
+  }
+  return new Response(result,{status,headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store',
+    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
+}
+
 export async function GET(request, context) {
   if (!hosts.has(request.headers.get('host'))) return json({error:'This studio is local to this computer.'},403);
   const {segments = []} = await context.params;
   if (segments[0] === 'media') return assetResponse(request,segments.slice(1));
   if (segments.join('/') === 'health') return json({app:title,status:'ready'});
+  if (request.method==='GET' && segments.join('/')==='youtube/callback') return oauthCallback(request);
+  if (segments.join('/')==='youtube/status') return json(await youtubeStatus());
+  if (segments.join('/')==='vault') return json(vaultSnapshot());
   if (segments.join('/') === 'studio') return json(studioSnapshot());
   if (segments.join('/') === 'trends') return json(await trends());
   if (segments[0]==='projects' && segments[2]==='download' && segments.length===4) {
@@ -75,6 +94,11 @@ export async function POST(request, context) {
     const action = segments.join('/');
     const body = await request.json();
     if (action === 'projects') return json(await createProject(body),202);
+    if (action==='vault/check') return json(await checkProviderVault());
+    if (action==='youtube/client') return json(await importYoutubeClient(body.document));
+    if (action==='youtube/connect') return json(await beginYoutubeOAuth());
+    if (action==='youtube/status') return json(await youtubeStatus({refresh:true}));
+    if (segments[0]==='projects' && segments[2]==='youtube' && segments.length===3) return json(await startYoutubeUpload(segments[1],body),202);
     if (segments[0] === 'projects' && segments.length === 3) return json(await projectAction(segments[1],segments[2],body),202);
     if (action === 'settings') return json(updateSettings(body));
     if (action === 'trends') return json(await trends(true));
