@@ -17,6 +17,10 @@ __pycache__/
 *.pem
 *.key
 credentials*.json
+client_secrets.json
+client_secret*.json
+.youtube_token.json
+*.dpapi
 .vscode/audit-report.md
 .vscode/.audit-*
 .continue/*.local.*
