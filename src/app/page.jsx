@@ -6,7 +6,7 @@ import {
   Activity,ArrowDownToLine,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
-import {formatClock, roster, enhancementPrompt} from '../lib/wildlife.mjs';
+import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
 
 const Preview = dynamic(()=>import('../video/PlayerPreview.jsx'),{ssr:false,loading:()=> <p className="muted">Loading player…</p>});
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -167,7 +167,7 @@ function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading
       {!snapshot.projects.length && <p className="muted hint">Your prepared and exported projects appear here.</p>}
       {snapshot.projects.map(item=><button key={item.id} className={'project-row' + (selected?.id===item.id ? ' selected' : '')} aria-pressed={selected?.id===item.id} onClick={()=>onSelect(item.id)}>
         <div className="project-icon">{item.assets?.photos?.[0] ? <img src={item.assets.photos[0].url} alt=""/> : <Bird size={16} aria-hidden="true"/>}</div>
-        <div className="project-info"><strong>{item.species.common}</strong><span>{item.format==='short'?'Short':'Landscape'} · {formatClock(item.durationSeconds)}</span></div>
+        <div className="project-info"><strong>{projectSubject(item)}</strong><span>{item.format==='short'?'Short':'Landscape'} · {formatClock(item.durationSeconds)}</span></div>
         <span className={'dot ' + item.status} title={jobLabels[item.status]} aria-label={jobLabels[item.status]}/>
       </button>)}
     </div>}
@@ -202,15 +202,15 @@ function ProjectPlan({project,onTrends}) {
   const {assets,location,species,vibe,trend} = project;
   const requested = typeof location==='string' ? location : location?.label || location?.state || location?.region;
   const locationLabel = location?.requested === false || location?.inferred ? 'Planned backdrop' : 'Requested backdrop';
-  const habitat = location?.habitat || species.habitat;
+  const habitat = location?.habitat || species?.habitat || project.setting;
   const mood = typeof vibe === 'string' ? (vibeLabels[vibe] || vibe.replace(/[-_]/g,' ')) : vibe?.label;
   const primaryVisual = assets?.clips?.[0] || assets?.photos?.[0];
   const tags = [
-    [Bird,'Species',species.common],
-    [Trees,'Habitat',habitat],
-    [MapPin,locationLabel,requested || 'Species range'],
-    [Wind,'Treatment',mood || (project.format==='short'?'Field note':'Ambient soundscape')],
-  ];
+    [Bird,species?'Species':'Subject',projectSubject(project)],
+    [Trees,species?'Habitat':'Setting',habitat],
+    [MapPin,locationLabel,requested || (species?'Species range':null)],
+    [Wind,'Treatment',mood || (project.format==='short'?'Short':'Ambient soundscape')],
+  ].filter(([, ,value])=>Boolean(value));
 
   return <section className="project-plan" aria-label="Project plan and source locations">
     <dl className="plan-tags">{tags.map(([Icon,label,value])=><div className="plan-tag" key={label}><Icon size={16} aria-hidden="true"/><div><dt>{label}</dt><dd>{value}</dd></div></div>)}</dl>
@@ -218,9 +218,14 @@ function ProjectPlan({project,onTrends}) {
       <summary>Source locations</summary>
       <div className="source-table">
         <SourceLine label={assets.clips?.[0]?'Lead footage':'Lead photo'} asset={primaryVisual} icon={ImageIcon}/>
-        <SourceLine label="Animal recording" asset={assets.call} icon={AudioLines}/>
-        <SourceLine label="Ambience bed" asset={assets.ambience} icon={Wind}/>
+        <SourceLine label={species?'Animal recording':'Featured sound'} asset={assets.call} icon={AudioLines}/>
+        <SourceLine label={assets.ambience?.audioRole==='music'?'Music':'Ambience bed'} asset={assets.ambience} icon={Wind}/>
+        <SourceLine label="Background recording" asset={assets.background} icon={Wind}/> 
+        {primaryVisual?.visualNote && <p className="muted hint">{primaryVisual.visualNote}</p>}
       </div>
+    </details>}
+    {project.queries?.length>0 && <details className="project-sources"><summary>Search queries</summary>
+      <ul>{project.queries.map(query=><li key={query}>{query}</li>)}</ul>
     </details>}
     {trend?.status && <button className="text-button plan-trend" onClick={onTrends}><Activity size={14} aria-hidden="true"/>{trendLabels[trend.status] || 'Trend research'}<ChevronRight size={14} aria-hidden="true"/></button>}
   </section>;
@@ -251,7 +256,6 @@ export default function Studio() {
   const [error,setError] = useState('');
   const [flash,setFlash] = useState('');
   const [connected,setConnected] = useState(false);
-  const [allPresets,setAllPresets] = useState(false);
   const [trend,setTrend] = useState(null);
   const [trendLoading,setTrendLoading] = useState(true);
   const [trendError,setTrendError] = useState('');
@@ -302,9 +306,12 @@ export default function Studio() {
   function newProject() {setPrompt('');setNew(true);setError('');document.getElementById('prompt')?.focus();}
   async function prepare(event) {
     event.preventDefault();
-    await perform(async()=>{const item=await api('projects',{prompt});select(item.id);setTab('queue');await refresh();});
+    const renderAfterPrepare=event.nativeEvent.submitter?.value!=='preview';
+    await perform(async()=>{
+      const item=await api('projects',{prompt,renderAfterPrepare,openOutput:renderAfterPrepare});
+      select(item.id);setTab('queue');await refresh();
+    });
   }
-  function preset(name) {setPrompt('Make me a short of ' + name);document.getElementById('prompt')?.focus();}
   async function action(name, body = {}) {
     if (!project) return;
     await perform(async()=>{
@@ -362,13 +369,12 @@ export default function Studio() {
         trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}/>
       <div className="center">
         <section className="panel compose">
-          <h1>Build a wildlife video</h1>
+          <h1>Build a video</h1>
           <form onSubmit={prepare}>
-            <label htmlFor="prompt" className="sr-only">Wildlife video prompt</label>
-            <div className="prompt-box"><Sparkles size={19} aria-hidden="true"/><input id="prompt" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} placeholder="Make a hummingbird Short based in Ohio"/><button type="submit" className="button-primary" disabled={busy || !prompt.trim() || !connected}>Prepare <ChevronRight size={17} aria-hidden="true"/></button></div>
+            <label htmlFor="prompt" className="sr-only">Video prompt</label>
+            <div className="prompt-box"><Sparkles size={19} aria-hidden="true"/><input id="prompt" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} placeholder="Describe a subject, setting and format"/><button type="submit" value="render" className="button-primary" disabled={busy || !prompt.trim() || !connected}>Create video <ChevronRight size={17} aria-hidden="true"/></button></div>
+            <button type="submit" value="preview" className="text-button" disabled={busy || !prompt.trim() || !connected}>Prepare preview</button>
           </form>
-          <div className="preset-row">{roster.slice(0,allPresets?roster.length:5).map(item=><button key={item.slug} onClick={()=>preset(item.common)}>{item.common}</button>)}
-          <button className="preset-more" onClick={()=>setAllPresets(!allPresets)} aria-expanded={allPresets}>{allPresets?'Show fewer':'All presets'}</button></div>
           <div className="enhance-row">
             <button className="text-button" disabled={!prompt.trim()} onClick={freeEnhance} title="Copy the enhancement prompt and open ChatGPT for you to paste it"><Sparkles size={14} aria-hidden="true"/> Open ChatGPT &amp; copy prompt <ArrowUpRight size={13} aria-hidden="true"/></button>
             <button className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={14} aria-hidden="true"/>{hasFreeEnhancer?'Enhance with free-tier engines':'Refine locally'}</button>
@@ -384,17 +390,17 @@ export default function Studio() {
           <div className={'preview-canvas ' + previewAr}>
             {assets ? <div className="player-shell"><Preview key={project.id} project={project} assets={assets}/></div> :
               <div className="empty-preview"><span className="sight"><Bird size={44} strokeWidth={1.1} aria-hidden="true"/></span>
-              <h3>{project ? project.species.common : 'Your field preview'}</h3>
-              <p>{project ? project.message : 'Prepare a prompt to preview real wildlife media and field recordings.'}</p></div>}
+              <h3>{project ? projectSubject(project) : 'Your video preview'}</h3>
+              <p>{project ? project.message : 'Prepare a prompt to preview sourced visuals and audio.'}</p></div>}
           </div>
-          {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{assets ? 'Field audio and layered ambience' : (jobLabels[project.status] || 'Preparing')}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · 30 fps</span></div>}
+          {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{assets ? (assets.ambience?.audioRole==='music'?'Music and ambience':'Sourced audio') : (jobLabels[project.status] || 'Preparing')}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · 30 fps</span></div>}
           {project && <ProjectPlan project={project} onTrends={showTrends}/>}
         </section>
       </div>
       <aside className="panel delivery">
         <div className="section-head"><div className="preview-heading"><Clapperboard size={17} aria-hidden="true"/><h2>YouTube export</h2></div></div>
         <div className="thumbnail-box">
-          {project?.thumbnailUrl ? <img src={project.thumbnailUrl} alt={'Thumbnail featuring ' + project.species.common}/> :
+          {project?.thumbnailUrl ? <img src={project.thumbnailUrl} alt={'Thumbnail featuring ' + projectSubject(project)}/> :
             <div><ImageIcon size={27} strokeWidth={1.3} aria-hidden="true"/><span>Thumbnail preview</span></div>}
         </div>
         <div className="metadata-block">
