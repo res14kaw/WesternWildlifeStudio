@@ -75,7 +75,7 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
   const receipt=upload?.receipt;
   const active=busy || upload?.state==='uploading';
   const canRelease=receipt?.visibility==='private' && receipt?.visibilityConfirmed && !receipt.pendingProcessing &&
-    !receipt.thumbnailIssue && receipt.sha256===project.export?.sha256;
+    !receipt.thumbnailIssue && receipt.thumbnailSaved && receipt.sha256===project.export?.sha256;
 
   async function submit(event){
     event.preventDefault();
@@ -118,8 +118,8 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
     {upload?.message && <p aria-live="polite" className="muted hint">{upload.message}</p>}
     {receipt && <div className="youtube-actions">
       {receipt.studioUrl && <a className="text-button" href={receipt.studioUrl} target="_blank" rel="noreferrer">Review in Studio <ArrowUpRight size={13}/></a>}
-      {receipt.watchUrl && receipt.visibilityConfirmed && ['public','unlisted'].includes(receipt.visibility) &&
-        <a className="text-button" href={receipt.watchUrl} target="_blank" rel="noreferrer">Watch on YouTube <ArrowUpRight size={13}/></a>}
+      {receipt.url && receipt.visibilityConfirmed && ['public','unlisted'].includes(receipt.visibility) &&
+        <a className="text-button" href={receipt.url} target="_blank" rel="noreferrer">Watch on YouTube <ArrowUpRight size={13}/></a>}
       {receipt.publishAt && receipt.visibilityConfirmed && <span>{new Date(receipt.publishAt).toLocaleString()}</span>}
     </div>}
     {(error||receipt?.thumbnailIssue||receipt?.releaseIssue) && <p className="job-error" role="alert">{error||receipt.thumbnailIssue||receipt.releaseIssue}</p>}

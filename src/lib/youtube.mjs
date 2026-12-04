@@ -492,7 +492,8 @@ export function createYoutubeConnector({
     return {
       videoId:video.id,id:video.id,projectId:job.projectId,channelId:YOUTUBE_CHANNEL_ID,title:video.snippet?.title,
       sha256:job.sha256,visibility:publishAt&&privacy==='private'?'scheduled':privacy,
-      privacyStatus:privacy,publishAt,url:'https://www.youtube.com/watch?v='+video.id,studioUrl:'https://studio.youtube.com/video/'+video.id+'/edit',
+      privacyStatus:privacy,publishAt,visibilityConfirmed:['private','unlisted','public'].includes(privacy),
+      url:'https://www.youtube.com/watch?v='+video.id,studioUrl:'https://studio.youtube.com/video/'+video.id+'/edit',
       uploadStatus:video.status?.uploadStatus??null,processingStatus:video.processingDetails?.processingStatus??null,
       thumbnailSaved:video.contentDetails?.hasCustomThumbnail===true,thumbnailSha256:job.thumbnailSha256??null,
       copyrightChecks:'open-studio',verifiedAt:new Date(now()).toISOString(),...footer,

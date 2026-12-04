@@ -189,7 +189,7 @@ export async function startYoutubeUpload(id,input) {
   const releasing=input.visibility!=='private';
   if(releasing){
     const receipt=project.youtubeUpload?.receipt;
-    if(!receipt?.visibilityConfirmed || receipt.visibility!=='private' || receipt.pendingProcessing || receipt.thumbnailIssue ||
+    if(!receipt?.visibilityConfirmed || receipt.visibility!=='private' || receipt.pendingProcessing || receipt.thumbnailIssue || !receipt.thumbnailSaved ||
       receipt.sha256!==proof.sha256 || input.reviewed!==true)
       throw new Error('Stage the processed video as Private and complete the exact-file and Studio review first.');
   }
@@ -201,9 +201,11 @@ export async function startYoutubeUpload(id,input) {
   project.youtubeUpload={...audience,state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
   save();
   const onProgress=event=>{
-    const message=typeof event==='string'?event:event?.message || '';
-    if(message) project.youtubeUpload.message=message;
-    if(Number.isFinite(event?.percent)) project.youtubeUpload.percent=event.percent;
+    if(event?.phase==='uploading' && event.totalBytes>0) {
+      project.youtubeUpload.percent=Math.round(100*event.bytesSent/event.totalBytes);
+      project.youtubeUpload.message='Transferring the exact export to YouTube';
+    }
+    if(event?.phase==='processing') project.youtubeUpload.message='Waiting for YouTube processing';
   };
   void uploadYoutube({projectId:id,videoFile:proof.files.video,thumbnailFile:proof.files.thumbnail,sha256:proof.sha256,
     title:project.seo.title,description:project.seo.description,tags:project.seo.tags,format:project.format,
