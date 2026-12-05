@@ -557,7 +557,7 @@ export function createYoutubeConnector({
       const connection=await store.read('connection');
       const token=await access(connection);
       await inspectChannel(token);
-      file=await open(input.videoFile,'r');
+      file=await open(/*turbopackIgnore: true*/ input.videoFile,'r');
       const data=await file.stat();
       const header=Buffer.alloc(12);
       await file.read(header,0,header.length,0);
