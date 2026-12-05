@@ -98,6 +98,13 @@ function qualifies(candidate, profile) {
   return [{...candidate, score, visualMatch, ...(visualNote ? {visualNote} : {})}];
 }
 
+export function clipPresentation(clip) {
+  // The first two seconds of this original excerpt are mostly empty water.
+  return clip.equivalence==='commons-video-QGFh3UNvuCQ' && clip.duration>42 && clip.duration<44
+    ? {inPointSeconds:20,outPointSeconds:32.6,focusX:0.37,focusY:0.34}
+    : {};
+}
+
 function dimensions(kind, width, height) {
   if (![width, height].every(Number.isFinite)) return false;
   return kind === 'photo'
@@ -145,10 +152,7 @@ async function commons(kind, query, profile, tools, options) {
     const artist = plain(meta.Artist?.value || meta.Credit?.value);
     const credit = /^oceanexplorergov$/i.test(artist) ? 'NOAA Ocean Exploration' : artist;
     const clipReference = (meta.Credit?.value ?? '').match(/(?:watch\?v=|youtu\.be\/)([a-z0-9_-]{11})/i)?.[1];
-    // Inspection of this specific expedition recording identified its clean underwater scene.
-    const fieldExcerpt = clipReference==='QGFh3UNvuCQ' && info.duration>42 && info.duration<44
-      ? {inPointSeconds:18.2,outPointSeconds:32.6,focusX:0.33,focusY:0.31}
-      : {};
+    const fieldExcerpt=clipPresentation({equivalence:'commons-video-'+clipReference,duration:info.duration});
     return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
       keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),...fieldExcerpt,
       width:info.width,height:info.height,bytes:info.size,duration:info.duration,

@@ -7,7 +7,7 @@ import {access,copyFile,link,mkdir,mkdtemp,readdir,rename,rm,rmdir,writeFile} fr
 import os from 'node:os';
 import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
-import {projectSubject} from './wildlife.mjs';
+import {projectSubject,verifiedSubject} from './wildlife.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -40,7 +40,8 @@ async function serveBundle() {
 export function compositionId(project) {return project.format==='short'?'WildlifeShort':'WildlifeLoop';}
 
 function renderingProps(project) {
-  const {species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend}=project;
+  const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend}=project;
+  const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
     ...record,url:new URL(record.url,origin).href,
     ...(record.posterUrl?{posterUrl:new URL(record.posterUrl,origin).href}:{}),

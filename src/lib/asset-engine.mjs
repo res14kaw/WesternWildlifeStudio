@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {discoverUniversalVisuals} from './universal-visuals.mjs';
+import {clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 
 const exec = promisify(execFile);
@@ -1028,7 +1028,8 @@ async function prepareOpenAssets(project, settings, options, context) {
       const saved=JSON.parse(await readFile(file,'utf8'));
       if(Date.now()-saved.cachedAt < 24*60*60*1000){
         const [photos,clips,call,ambience,background]=await Promise.all([
-          helpers.validate(saved.photos,'photo',4),helpers.validate(saved.clips,'clip',2),
+          helpers.validate(saved.photos,'photo',4),
+          helpers.validate(saved.clips.map(clip=>({...clip,...clipPresentation(clip)})),'clip',2),
           saved.call?cacheAsset(saved.call,'call',context):null,
           cacheAsset(saved.ambience,'ambience',context),
           saved.background?cacheAsset(saved.background,'ambience',context):null,

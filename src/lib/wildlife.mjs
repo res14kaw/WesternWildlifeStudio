@@ -146,14 +146,21 @@ export function sourceLine(asset) {
   return asset.credit+location+' — '+asset.license+license+' — '+asset.source;
 }
 
+export function verifiedSubject(project,assets) {
+  const subject=projectSubject(project);
+  if(project.species || !assets) return subject;
+  const visuals=[...(assets.photos??[]),...(assets.clips??[])];
+  if(!visuals.length || visuals.some(asset=>asset.visualMatch==='documented-light-emission')) return subject;
+  const label=subject.replace(/\b(?:bioluminescent|bioluminescence)\b/gi,'').replace(/\s{2,}/g,' ').trim();
+  return label || subject;
+}
+
 function titleFor(project,assets) {
   const name=projectSubject(project);
   const location=project.location;
   if(!project.species || !assets.call) {
     const duration=project.format==='long' ? ' | '+formatClock(project.durationSeconds) : '';
-    const visuals=[...assets.photos,...(assets.clips??[])];
-    const documentedLight=visuals.some(asset=>asset.visualMatch==='documented-light-emission');
-    const label=!project.species && !documentedLight ? name.replace(/^Bioluminescen(?:t|ce)\s+/i,'') : name;
+    const label=verifiedSubject(project,assets);
     const suffix=!project.species && assets.ambience?.audioRole==='music' ? ' | Music' : ' | Soundscape';
     return label.slice(0,100-duration.length-suffix.length)+suffix+duration;
   }

@@ -5,6 +5,7 @@ import {Player} from '@remotion/player';
 import {durationInFramesFor, FPS, isLandscape, WildlifePreview} from './compositions.jsx';
 import {clipsFor, colors, photosFor, sans} from './visuals.jsx';
 import {displayPeaks,waveformDurationFor} from './waveform.mjs';
+import {verifiedSubject} from '../lib/wildlife.mjs';
 
 function clock(frame) {
   const seconds = Math.floor(frame / FPS);
@@ -67,7 +68,10 @@ function AudioScrubber({player, peaks, durationInFrames, onFrameChange}) {
 }
 
 export default function PlayerPreview({project, assets, onFrameChange, seekRef}) {
-  const inputProps = useMemo(() => ({project, assets}), [project, assets]);
+  const inputProps = useMemo(() => ({
+    project: !project || project.species ? project : {...project,subject:verifiedSubject(project,assets)},
+    assets
+  }), [project, assets]);
   const [player, setPlayer] = useState(null);
   const landscape = isLandscape(project);
   const durationInFrames = durationInFramesFor(project);
@@ -84,7 +88,7 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
     return () => { seekRef.current = null; };
   }, [seekRef, player, durationInFrames]);
 
-  if (!project?.species || !(photosFor(assets).length || clipsFor(assets).length)) return null;
+  if (!(project?.species || project?.subject) || !(photosFor(assets).length || clipsFor(assets).length)) return null;
   const playerKey = `${project.id ?? project.species?.slug ?? project.species?.common ?? project.subject}-${project.format}`;
   return (
     <div className="wildlife-player" style={{width: landscape ? '100%' : 'min(100%, 324px)', marginInline: 'auto'}}>
