@@ -86,12 +86,12 @@ async function bedLoop(ambience, dir, background=false) {
   const overlap = Math.min(1.15, length / 5);
   // These generated outputs have fixed names; a dynamic filename makes the
   // production file tracer treat every project file as a possible input.
-  const output = background ? path.join(dir,'background-loop.flac') : path.join(dir,'ambience-loop.flac');
+  const output = background ? path.join(dir,'background-loop.wav') : path.join(dir,'ambience-loop.wav');
   const graph = 'aresample=48000,aformat=channel_layouts=stereo,asplit[main][head];'
     + '[main]atrim=start=' + seconds(overlap) + ':end=' + seconds(length) + ',asetpts=PTS-STARTPTS[m];'
     + '[head]atrim=end=' + seconds(overlap) + ',asetpts=PTS-STARTPTS[h];'
     + '[m][h]acrossfade=d=' + seconds(overlap) + ':c1=tri:c2=tri[out]';
-  await run(binaries().ffmpeg, [...ffargs,'-i',ambience.path,'-filter_complex',graph,'-map','[out]','-c:a','flac',output]);
+  await run(binaries().ffmpeg, [...ffargs,'-i',ambience.path,'-filter_complex',graph,'-map','[out]','-c:a','pcm_s24le',output]);
   return output;
 }
 
