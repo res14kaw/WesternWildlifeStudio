@@ -28,8 +28,8 @@ if($listener){
     if($identity.app -ne 'Western Wildlife Studio' -or $ownerProcess.Name -ne 'node.exe'){
         throw 'Port 3456 is in use by another program.'
     }
-    if($snapshot.projects | Where-Object status -in 'queued','preparing','rendering','swapping'){
-        throw 'Allow the active export to finish before rebuilding.'
+    if($snapshot.projects | Where-Object { $_.status -in 'queued','preparing','rendering','swapping' -or $_.youtubeUpload.state -eq 'uploading' }){
+        throw 'Allow the active export or YouTube transfer to finish before rebuilding.'
     }
     Stop-Process -Id $listener.OwningProcess -ErrorAction Stop
     Wait-Process -Id $listener.OwningProcess -Timeout 10 -ErrorAction SilentlyContinue

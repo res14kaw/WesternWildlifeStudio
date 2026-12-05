@@ -3,7 +3,11 @@ import {enhancementPrompt, resolvePrompt} from './wildlife.mjs';
 async function post(endpoint,headers,body) {
   const reply=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...headers},
     body:JSON.stringify(body),signal:AbortSignal.timeout(7000)});
-  if (!reply.ok) throw new Error('Provider unavailable (HTTP '+reply.status+').');
+  if (!reply.ok) {
+    const error=new Error('Provider request failed.');
+    error.status=reply.status;
+    throw error;
+  }
   return reply.json();
 }
 
@@ -49,25 +53,45 @@ function makeLocalBrief(project) {
   return 'Make a '+timing+' about '+project.species.common+scope+(project.season?' in '+project.season:'');
 }
 
+function providerFailure(name,error) {
+  const status=Number(error?.status);
+  if(Number.isInteger(status) && status>=400 && status<=599){
+    const detail=status===429?'Provider rate or project quota limit.':status===401||status===403
+      ?'Provider rejected the key or project permissions.':status===404?'Provider model or endpoint not available for this project.'
+        :'Provider rejected the request.';
+    return {provider:name,code:'provider-http',httpStatus:status,detail};
+  }
+  if(error?.name==='AbortError' || error?.name==='TimeoutError') return {provider:name,code:'timeout',detail:'Provider timed out.'};
+  return {provider:name,code:'unavailable',detail:'Provider did not return a usable response.'};
+}
+
 export async function refineBrief(prompt,settings,explicitProvider) {
   const project=await resolvePrompt(prompt);
-  const task=enhancementPrompt(project.prompt);
-  const order=explicitProvider && Object.hasOwn(provider,explicitProvider)?[explicitProvider]:['openRouter','groq','gemini','pollinations'];
-  if(explicitProvider==='openAI' && !settings.openAI) throw new Error('Add an OpenAI API key in settings before using the OpenAI API.');
+  const baseline=makeLocalBrief(project);
+  const task=enhancementPrompt(project.prompt)+'\n\nA phrasing that preserves the intended format and details: '+baseline;
+  const order=explicitProvider ? (Object.hasOwn(provider,explicitProvider)?[explicitProvider]:[]) : ['openRouter','groq','gemini','pollinations'];
+  const attempts=[];
   for(const name of order) {
     const key=settings[name];
-    if(!key) continue;
-    try {
-      const result=(await provider[name](key,task))?.trim();
-      if(!result || result.length>600) continue;
-      const rewritten=await resolvePrompt(result);
-      const sameSubject=project.species ? rewritten.species?.scientific===project.species.scientific
-        : !rewritten.species && rewritten.subject?.toLowerCase()===project.subject?.toLowerCase()
-          && rewritten.setting?.toLowerCase()===project.setting?.toLowerCase() && rewritten.audioKind===project.audioKind;
-      const same=sameSubject && rewritten.durationSeconds===project.durationSeconds && rewritten.format===project.format &&
-        rewritten.location?.label===project.location?.label && rewritten.vibe===project.vibe && rewritten.season===project.season;
-      if(same) return {prompt:result,provider:name};
-    } catch {}
+    if(!key){
+      if(explicitProvider) attempts.push({provider:name,code:'key-needed',detail:'No key is configured for this provider.'});
+      continue;
+    }
+    let result;
+    try{result=(await provider[name](key,task))?.trim();}
+    catch(error){attempts.push(providerFailure(name,error));continue;}
+    if(!result || result.length>600){
+      attempts.push({provider:name,code:'invalid-response',detail:'Provider returned empty text or exceeded the brief length limit.'});
+      continue;
+    }
+    const rewritten=await resolvePrompt(result).catch(()=>null);
+    const sameSubject=project.species ? rewritten?.species?.scientific===project.species.scientific
+      : rewritten && !rewritten.species && rewritten.subject?.toLowerCase()===project.subject?.toLowerCase()
+        && rewritten.setting?.toLowerCase()===project.setting?.toLowerCase() && rewritten.audioKind===project.audioKind;
+    const same=sameSubject && rewritten.durationSeconds===project.durationSeconds && rewritten.format===project.format &&
+      rewritten.location?.label===project.location?.label && rewritten.vibe===project.vibe && rewritten.season===project.season;
+    if(same) return {prompt:result,provider:name};
+    attempts.push({provider:name,code:'intent-changed',detail:'Provider replied, but its rewrite changed the interpreted subject, setting, format, length or style.'});
   }
-  return {prompt:makeLocalBrief(project),provider:'local'};
+  return {prompt:baseline,provider:'local',...(attempts.length?{fallback:attempts}:{} )};
 }

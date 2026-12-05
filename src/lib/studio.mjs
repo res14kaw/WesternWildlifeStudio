@@ -186,6 +186,8 @@ export async function startYoutubeUpload(id,input) {
   if(project.status!=='finished' || !proof?.files?.video || input.sha256!==proof.sha256)
     throw new Error('Select the current exact final export.');
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
+  if(typeof input.selfDeclaredMadeForKids!=='boolean' || typeof input.containsSyntheticMedia!=='boolean')
+    throw new Error('Confirm both YouTube audience and synthetic media settings.');
   const releasing=input.visibility!=='private';
   if(releasing){
     const receipt=project.youtubeUpload?.receipt;
@@ -197,7 +199,7 @@ export async function startYoutubeUpload(id,input) {
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
   youtubeActive=true;
   const prior=project.youtubeUpload?.receipt;
-  const audience={madeForKids:input.selfDeclaredMadeForKids===true,synthetic:input.containsSyntheticMedia===true};
+  const audience={madeForKids:input.selfDeclaredMadeForKids,synthetic:input.containsSyntheticMedia};
   project.youtubeUpload={...audience,state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
   save();
   const onProgress=event=>{
@@ -209,11 +211,11 @@ export async function startYoutubeUpload(id,input) {
   };
   void uploadYoutube({projectId:id,videoFile:proof.files.video,thumbnailFile:proof.files.thumbnail,sha256:proof.sha256,
     title:project.seo.title,description:project.seo.description,tags:project.seo.tags,format:project.format,
-    selfDeclaredMadeForKids:input.madeForKids,containsSyntheticMedia:input.synthetic,visibility:input.visibility,
+    selfDeclaredMadeForKids:audience.madeForKids,containsSyntheticMedia:audience.synthetic,visibility:input.visibility,
     approvedForRelease:releasing && input.reviewed===true,publishAt:input.publishAt,onProgress,
   }).then(receipt=>{
     const flagged=receipt.pendingProcessing||receipt.thumbnailIssue||receipt.releaseIssue||receipt.existingRelease;
-    project.youtubeUpload={state:flagged?'review':'finished',receipt,message:receipt.thumbnailIssue||receipt.releaseIssue||
+    project.youtubeUpload={...audience,state:flagged?'review':'finished',receipt,message:receipt.thumbnailIssue||receipt.releaseIssue||
       (receipt.pendingProcessing?'YouTube is still processing this video. Check the same upload again.':receipt.existingRelease?'An existing YouTube release was verified.':'YouTube receipt saved.')};
   },error=>{
     project.youtubeUpload={...audience,state:'failed',receipt:prior,message:sanitizeError(error)};
