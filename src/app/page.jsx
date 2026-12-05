@@ -278,6 +278,7 @@ export default function Studio() {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const [flash,setFlash] = useState('');
+  const [refineStatus,setRefineStatus]=useState('');
   const [connected,setConnected] = useState(false);
   const [youtube,setYoutube] = useState(null);
   const [trend,setTrend] = useState(null);
@@ -290,7 +291,8 @@ export default function Studio() {
   const canRender = Boolean(assets && project.thumbnailUrl && !isActive);
   const seo = project?.seo;
   const previewAr = project?.format==='long' ? 'wide' : 'portrait';
-  const hasFreeEnhancer = ['groq','gemini','openRouter','pollinations'].some(key=>snapshot.settings?.[key]);
+  const freeEnhancers=['groq','gemini','openRouter','pollinations'].filter(key=>snapshot.settings?.[key]);
+  const selectedEnhancer=freeEnhancers.length===1?freeEnhancers[0]:undefined;
   const savedTrend = snapshot.trends;
   const shownTrend = trend && (!savedTrend || (trend.checkedAt===savedTrend.checkedAt && ['unavailable','stale'].includes(trend.status)))
     ? trend : savedTrend || trend;
@@ -356,10 +358,15 @@ export default function Studio() {
     window.open('https://chatgpt.com/','_blank','noopener,noreferrer');
   }
   function apiEnhance() {
+    setRefineStatus('');
     return perform(async()=>{
-      const data=await api('enhance',{prompt});
+      const data=await api('enhance',{prompt,provider:selectedEnhancer});
       setPrompt(data.prompt);
-      setFlash(data.provider ? 'Prompt ready · ' + data.provider : 'Prompt ready');
+      const fallback=data.fallback?.at(-1);
+      setRefineStatus(fallback
+        ? 'Local refinement. '+(fallback.provider==='gemini'?'Gemini':fallback.provider)+
+          (fallback.httpStatus?' HTTP '+fallback.httpStatus:'')+'. '+fallback.detail
+        : 'Prompt refined with '+(data.provider==='gemini'?'Gemini':data.provider || 'the local engine')+'.');
     });
   }
   function showTrends() {
@@ -403,8 +410,9 @@ export default function Studio() {
           </form>
           <div className="enhance-row">
             <button className="text-button" disabled={!prompt.trim()} onClick={freeEnhance} title="Copy the enhancement prompt and open ChatGPT for you to paste it"><Sparkles size={14} aria-hidden="true"/> Open ChatGPT &amp; copy prompt <ArrowUpRight size={13} aria-hidden="true"/></button>
-            <button className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={14} aria-hidden="true"/>{hasFreeEnhancer?'Enhance with free-tier engines':'Refine locally'}</button>
+            <button className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={14} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
           </div>
+          {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
         </section>
         <section className="panel preview-panel">
           <div className="section-head">
