@@ -1,8 +1,8 @@
 import {enhancementPrompt, resolvePrompt} from './wildlife.mjs';
 
-async function post(endpoint,headers,body) {
+async function post(endpoint,headers,body,timeoutMs=7000) {
   const reply=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...headers},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(7000)});
+    body:JSON.stringify(body),signal:AbortSignal.timeout(timeoutMs)});
   if (!reply.ok) {
     const error=new Error('Provider request failed.');
     error.status=reply.status;
@@ -25,7 +25,7 @@ const provider = {
   async gemini(key,input) {
     const result=await post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{'x-goog-api-key':key},{
       contents:[{parts:[{text:input}]}],generationConfig:{maxOutputTokens:260,temperature:0.2,thinkingConfig:{thinkingLevel:'MINIMAL'}},
-    });
+    },20000);
     return result.candidates?.[0]?.content?.parts?.find(part=>!part.thought && typeof part.text==='string')?.text;
   },
   async pollinations(key,input) {
@@ -93,5 +93,5 @@ export async function refineBrief(prompt,settings,explicitProvider) {
     if(same) return {prompt:result,provider:name};
     attempts.push({provider:name,code:'intent-changed',detail:'Provider replied, but its rewrite changed the interpreted subject, setting, format, length or style.'});
   }
-  return {prompt:baseline,provider:'local',...(attempts.length?{fallback:attempts}:{} )};
+  return {prompt:baseline,provider:'local',...(attempts.length?{fallback:attempts}:{})};
 }
