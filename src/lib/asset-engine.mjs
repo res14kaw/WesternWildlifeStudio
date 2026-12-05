@@ -738,7 +738,7 @@ async function buildAsset(source, kind, context, id) {
     }
   } catch { /* a missing or changed cache entry is repopulated from its verified source */ }
 
-  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl, {media: true, ...(kind === 'clip' ? {attempts: 1, deadline: context.clipDeadline, mediaTimeout: 20000} : {})}));
+  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl, {media: true, ...(kind === 'clip' ? {attempts: 1, deadline: context.clipDeadline, mediaTimeout: 65000} : {})}));
   const digest = sha256(bytes);
   if (source.expectedHash && digest !== source.expectedHash) throw new Error('Curated asset no longer matches its verified checksum');
   const file = id + fileExtension(bytes, kind);
@@ -1019,7 +1019,7 @@ function universalHelpers(context) {
 async function prepareOpenAssets(project, settings, options, context) {
   const helpers=universalHelpers(context);
   const cacheFolder=join(options.root ?? process.cwd(),'data','open-asset-selections');
-  const cacheKey=sha256(JSON.stringify([2,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
+  const cacheKey=sha256(JSON.stringify([3,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
     ...['pexels','pixabay','freesound','freesoundCommercial','jamendo','jamendoCommercial'].map(key=>Boolean(settings[key]))])).slice(0,24);
   const file=join(cacheFolder,cacheKey+'.json');
   await mkdir(cacheFolder,{recursive:true});

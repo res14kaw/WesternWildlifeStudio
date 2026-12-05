@@ -151,8 +151,11 @@ function titleFor(project,assets) {
   const location=project.location;
   if(!project.species || !assets.call) {
     const duration=project.format==='long' ? ' | '+formatClock(project.durationSeconds) : '';
+    const visuals=[...assets.photos,...(assets.clips??[])];
+    const documentedLight=visuals.some(asset=>asset.visualMatch==='documented-light-emission');
+    const label=!project.species && !documentedLight ? name.replace(/^Bioluminescen(?:t|ce)\s+/i,'') : name;
     const suffix=!project.species && assets.ambience?.audioRole==='music' ? ' | Music' : ' | Soundscape';
-    return name.slice(0,100-duration.length-suffix.length)+suffix+duration;
+    return label.slice(0,100-duration.length-suffix.length)+suffix+duration;
   }
   const inRequestedRegion=location?.requested && assets.call.location && termPattern(location.state || location.label).test(assets.call.location);
   if (project.format==='long') return project.title.slice(0,100);
