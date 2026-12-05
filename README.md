@@ -1,23 +1,31 @@
 # Western Wildlife Studio
 
-Open **Western Wildlife Studio** from the Desktop. It opens the app in Chrome at http://localhost:3456. Use the project folder in VS Code for editing and the **Wildlife Studio** tasks for building, previewing and running the Ohio verification.
+Open **Western Wildlife Studio** from the Desktop. The app runs on this computer at http://localhost:3456.
 
-1. Enter a brief such as **make a humming bird video short based in ohio** or **15 min relaxing grizzly bear sounds in montana**.
-2. Select **Prepare**. Review the selected species, habitat focus, actual recording location and picture sources. Use the waveform to seek. Swap the first photograph when an alternate is available.
-3. Select **Render & Open Output Folder**. The Desktop’s **Western Wildlife Exports** folder gets a new package with a verified H.264 MP4, PNG thumbnail, title, description, tags and a render receipt. The receipt includes the exact SHA-256, Remotion composition ID, source locations and technical checks.
+1. Describe a subject, setting, mood and format. Try **make a humming bird video short based in ohio**, **bioluminescent deep sea creatures ambient short**, or **thunderstorm over desert canyon 10 mins**.
+2. Choose **Create video** to search, assemble and export in one job, or **Prepare preview** to review the selected media first. The plan shows search queries and actual source locations.
+3. The Desktop’s **Western Wildlife Exports** folder gets an H.264 MP4, PNG thumbnail, YouTube title, description and tags. The receipt records the exact SHA-256, Remotion composition ID, sources and technical checks.
 
-The keyless production path uses the local intent parser, public taxonomy and media sources, real field recordings and original Remotion compositions. Source coverage and licenses vary by species. An Ohio habitat focus can use separately credited licensed media from another location. The export labels the actual locations. Listen to the exact final file before publication.
+Shorts run 30–58 seconds. Landscape sessions run 10–20 minutes and use a 90-second Remotion visual master over a continuous mastered soundtrack. Final exports are decoded and checked against the −14 LUFS target. The renderer uses detected hardware where supported.
 
-Shorts support 30–58 seconds. Landscape sessions support 10–20 minutes using the 90-second Remotion visual master and continuous mixed audio. The app uses hardware encoding when supported by Remotion and the installed runtime. It targets −14 LUFS and measures the final AAC track after rendering.
+The studio verifies commercial reuse terms, actual media and source credits before using assets. Exact species still go through the verified wildlife path. General prompts use a separate visual and sound search. When an isolated recording is missing, a labeled environmental soundtrack can carry the scene. The app pauses when it cannot verify a relevant licensed asset. Illustrative imagery is labeled. Review the actual final picture and sound before release.
 
-## Sources and optional services
+## Free API & Keys Vault
 
-- Wikimedia Commons, iNaturalist, Internet Archive, GBIF and verified NPS sources are queried without keys when public access allows.
-- Xeno-canto current recording searches use v3 and an optional key. Grade A and compatible licenses are required for selected Xeno-canto assets.
-- Pexels, Pixabay and Freesound accept optional keys under their provider terms. Freesound API use needs appropriate permission for commercial work.
-- **Refine brief** uses the local parser when a supported optional provider does not return a usable result. Optional keys support Groq GPT-OSS 20B, Gemini 3.5 Flash-Lite and OpenRouter’s Free Models Router. Use a free-tier project for Groq and Gemini. Pollinations requires a secret key and the app only attempts it if the model catalog advertises a zero-priced text model. Optional OpenAI API refinement is selected separately. **Open Free ChatGPT** opens a user-editable web prompt.
-- The Trends panel refreshes every eight hours while the app runs. Public YouTube feeds work without a key. The optional official Data API key expands the sample to recent search and video metadata. Private click-through rate, retention and edit timelines are unavailable from these sources.
+**Settings → Auto-locate & test keys** checks supported Windows environment variable names and the single .env in this project. The vault records provider health without showing secrets. Keys pasted into Settings are stored in the local ignored data folder. Existing environment values are used in place.
 
-## Developer commands
+- Wikimedia Commons, iNaturalist, Internet Archive, Openverse, NASA, GBIF, verified NPS sources and YouTube public feeds work without API keys when reachable. Wikipedia is a reference source.
+- Xeno-canto recording search uses version 3 and an optional key. Optional Pexels, Pixabay, Freesound and Jamendo support licensed asset discovery. Enable commercial-use permission for Freesound or Jamendo only when your API agreement grants it.
+- Optional AI keys support Groq GPT-OSS 20B, Gemini 3.5 Flash-Lite and the OpenRouter Free Models Router. The local engine handles unsupported responses and rate limits. Pollinations requires a secret key for generation. The studio queries its public model catalog and attempts text generation only when a model advertises zero pricing. The ChatGPT button copies an editable brief for a manual browser handoff.
+- The Trends panel refreshes public feeds while the app runs. An optional official YouTube Data API key expands public research. Click-through rate and retention remain Studio metrics.
 
-From this workspace use `scripts/Workspace.ps1 Start` for a production build and server on port 3456. `scripts/Workspace.ps1 Preview` runs Remotion Studio on port 3457. With the production server running, `scripts/Workspace.ps1 Verify` runs the Ohio hummingbird workflow through final decode and Desktop output validation. The same commands are available as VS Code tasks.
+## Connect and upload to Quiet Interval
+
+1. In **Settings → Quiet Interval YouTube**, open Google Cloud, select your project, enable **YouTube Data API v3**, and create or download a **Desktop app** OAuth client JSON.
+2. Choose the downloaded JSON in the studio, or start the **Watch Downloads for OAuth export** option before downloading. The watcher has a 15-minute window and reads only newly saved matching Desktop OAuth files. It leaves the original download in place.
+3. Complete the browser sign-in and explicitly allow access to the account that controls Quiet Interval. The studio verifies channel ID **UC0ylLr49b5EY8PB3Zy5uybg**. Windows DPAPI protects the local OAuth client and refresh token. Google controls expiry and revocation.
+4. On a finished export, select the audience and disclosure and **Upload privately to YouTube**. The studio records the ID, checks processing and confirms the saved thumbnail. Review the exact video and audio, rights and copyright status in YouTube Studio before selecting Public, Unlisted, or Scheduled. The connector reuses the staged video ID and checks the saved visibility and time.
+
+## Verify
+
+Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` for the production server, then `npm run verify:open` to render and verify both local example prompts. Run `npm test` for parser, waveform and simulated YouTube protocol checks. The Continuous Studio Auditor checks JavaScript, Ruff, Python and public API availability before backup. Credentials and exported assets stay outside Git.
