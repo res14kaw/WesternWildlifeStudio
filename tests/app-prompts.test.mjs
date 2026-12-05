@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {requestedLocation} from '../src/lib/geography.mjs';
-import {parsePrompt,resolvePrompt} from '../src/lib/wildlife.mjs';
+import {parsePrompt,resolvePrompt,verifiedSubject} from '../src/lib/wildlife.mjs';
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
 
 test('dynamic species keep geographic and biological words intact',async(t)=>{
@@ -77,6 +77,14 @@ test('local supported prompts and enhancement preserve the brief',async()=>{
   assert.equal(project.location.label,'Ohio');
   assert.equal(project.durationSeconds,42);
   assert.equal(project.vibe,'fast-fact');
+});
+
+test('approved picture evidence controls light-emission wording',()=>{
+  const project=parsePrompt('bioluminescent deep sea creatures ambient short');
+  assert.equal(verifiedSubject(project,{photos:[{visualMatch:'related-scene'}]}),'Deep Sea Creatures');
+  assert.equal(verifiedSubject(project,{clips:[{visualMatch:'documented-light-emission'}]}),
+    'Bioluminescent Deep Sea Creatures');
+  assert.equal(project.subject,'Bioluminescent Deep Sea Creatures','keep the original search intent');
 });
 
 test('explicit zero duration is rejected instead of replaced with a default',()=>{
