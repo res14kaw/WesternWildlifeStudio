@@ -4,6 +4,7 @@ import path from 'node:path';
 import {Readable} from 'node:stream';
 import {createProject,enhance,projectAction,projectDownload,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,checkProviderVault} from '../../../lib/studio.mjs';
 import {beginYoutubeOAuth,finishYoutubeOAuth,importYoutubeClient,youtubeStatus} from '../../../lib/youtube.mjs';
+import {watchForYoutubeDesktopExport,youtubeSetupStatus} from '../../../lib/youtube-setup.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,7 +62,7 @@ export async function GET(request, context) {
   if (segments[0] === 'media') return assetResponse(request,segments.slice(1));
   if (segments.join('/') === 'health') return json({app:title,status:'ready'});
   if (request.method==='GET' && segments.join('/')==='youtube/callback') return oauthCallback(request);
-  if (segments.join('/')==='youtube/status') return json(await youtubeStatus());
+  if (segments.join('/')==='youtube/status') return json({...await youtubeStatus(),...youtubeSetupStatus()});
   if (segments.join('/')==='vault') return json(vaultSnapshot());
   if (segments.join('/') === 'studio') return json(studioSnapshot());
   if (segments.join('/') === 'trends') return json(await trends());
@@ -97,6 +98,7 @@ export async function POST(request, context) {
     if (action==='vault/check') return json(await checkProviderVault());
     if (action==='youtube/client') return json(await importYoutubeClient(body.document));
     if (action==='youtube/connect') return json(await beginYoutubeOAuth());
+    if (action==='youtube/watch-downloads') return json({...await youtubeStatus(),...await watchForYoutubeDesktopExport()});
     if (action==='youtube/status') return json(await youtubeStatus({refresh:true}));
     if (segments[0]==='projects' && segments[2]==='youtube' && segments.length===3) return json(await startYoutubeUpload(segments[1],body),202);
     if (segments[0] === 'projects' && segments.length === 3) return json(await projectAction(segments[1],segments[2],body),202);

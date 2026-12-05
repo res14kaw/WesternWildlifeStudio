@@ -22,8 +22,9 @@ export function YoutubeSetup({api,connection,onChange}) {
   useEffect(()=>{
     const update=()=>{void api('youtube/status').then(onChange).catch(()=>{});};
     window.addEventListener('focus',update);
-    return ()=>window.removeEventListener('focus',update);
-  },[api,onChange]);
+    const timer=connection?.setupWatch==='watching'?setInterval(update,2400):null;
+    return ()=>{window.removeEventListener('focus',update);if(timer) clearInterval(timer);};
+  },[api,onChange,connection?.setupWatch]);
   async function run(work){
     setBusy(true);setError('');
     try{await work();}
@@ -49,6 +50,11 @@ export function YoutubeSetup({api,connection,onChange}) {
         <a className="text-button" href={cloud} target="_blank" rel="noreferrer">Enable YouTube Data API <ArrowUpRight size={13}/></a>
         <a className="text-button" href={credentials} target="_blank" rel="noreferrer">Google Cloud credentials <ArrowUpRight size={13}/></a>
       </div>
+      {!connection?.configured && <button type="button" className="subbutton" disabled={busy || connection?.setupWatch==='watching'}
+        onClick={()=>void run(async()=>{onChange(await api('youtube/watch-downloads',{}));})}>
+        {connection?.setupWatch==='watching'?'Watching for Google Desktop OAuth download':'Watch Downloads for OAuth export'}
+      </button>}
+      {connection?.setupWatch==='select-file' && <p>Choose the intended Desktop OAuth JSON below.</p>}
       <label className="youtube-field">Choose Google Desktop OAuth JSON
         <input type="file" accept=".json,application/json" onChange={importClient} disabled={busy}/>
       </label>
