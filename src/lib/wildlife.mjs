@@ -190,6 +190,8 @@ export function seoFor(project,assets) {
   const scenes=all.filter(asset=>asset.kind==='photo'||asset.kind==='clip');
   const visualLine=!project.species && scenes.length
     ? '\n\nVisual sources illustrate the scene: '+[...new Set(scenes.map(asset=>asset.label).filter(Boolean))].join('; ').slice(0,620)+'.'
+      +(scenes.some(asset=>asset.visualMatch==='related-scene') && !scenes.some(asset=>asset.visualMatch==='documented-light-emission') && /^bioluminescen/i.test(name)
+        ? ' The sources do not document visible light emission.' : '')
     : '';
   const topicTag=name.replace(/[^\p{L}\p{N}]/gu,'').slice(0,55);
   const description=intro+(isSpeciesRecording && project.species.note?'\n\n'+project.species.note:'')+locationText+visualLine
