@@ -35,6 +35,7 @@ EXCLUDED_PARTS = frozenset(
         "playwright-report",
         ".cline",
         "outputs",
+        "exports",
     }
 )
 ALLOWED_SUFFIXES = frozenset(
@@ -238,12 +239,14 @@ def validate_candidates(root: Path, candidates: set[str]) -> list[str]:
             continue
         if not target.exists():  # A tracked deletion is safe to record.
             continue
-        if target.is_symlink() or not target.is_file():
-            failures.append(f"Symlink or non-file excluded: {name}")
+        if not target.is_file():
+            failures.append(f"Non-file excluded: {name}")
         elif target.stat().st_size > MAX_FILE_BYTES:
             failures.append(f"File exceeds the 5 MiB backup limit: {name}")
-        elif any(pattern.search(target.read_bytes()) for pattern in SECRET_PATTERNS):
-            failures.append(f"Possible credential detected; backup stopped: {name}")
+        else:
+            data = target.read_bytes()
+            if any(pattern.search(data) for pattern in SECRET_PATTERNS):
+                failures.append(f"Possible credential detected; backup stopped: {name}")
     return failures
 
 

@@ -24,6 +24,8 @@ def test_runtime_state_never_changes_source_fingerprint(tmp_path):
         ".env",
         ".venv/config.py",
         "public/cache/image.json",
+        "exports/local-video/render receipt.json",
+        "exports/local-video/description.txt",
         ".vscode/audit-report.md",
         ".vscode/.audit-state.json",
     ]:
@@ -57,10 +59,13 @@ def test_candidate_validation_blocks_secrets_large_files_and_media(tmp_path):
     write(tmp_path, "src/key.py", 'value = "' + "gh" + "p_" + "A" * 36 + '"\n')
     write(tmp_path, "src/oauth.py", 'value = "' + "GOCSPX" + "-" + "B" * 20 + '"\n')
     write(tmp_path, "src/big.json", "x" * (backup.MAX_FILE_BYTES + 1))
+    local_receipt = "exports/local-video/render receipt.json"
+    write(tmp_path, local_receipt, "private export receipt")
     failures = backup.validate_candidates(
-        tmp_path, {"src/key.py", "src/oauth.py", "src/big.json", ".env", "clip.mp4"}
+        tmp_path, {"src/key.py", "src/oauth.py", "src/big.json", ".env", "clip.mp4", local_receipt}
     )
-    assert len(failures) == 5
+    assert len(failures) == 6
+    assert f"Excluded or unsupported backup path: {local_receipt}" in failures
     assert all("A" * 36 not in item and "B" * 20 not in item for item in failures)
 
 
