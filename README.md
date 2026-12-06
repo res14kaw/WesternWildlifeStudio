@@ -1,6 +1,6 @@
 # Western Wildlife Studio
 
-Install **Western Wildlife Studio** with its Windows MSI and open it from Start. The installed app loads its interface locally and uses a desktop worker. It does not need a permanent localhost server, Node.js, Chrome, or Python installed separately.
+Install **Western Wildlife Studio** with its Windows MSI and open it from Start. On a PC upgraded from the browser version, point any existing desktop shortcut to the installed executable under `%LOCALAPPDATA%\Programs\western-wildlife-studio`. The installed app loads its interface locally and uses a desktop worker. It does not need a permanent localhost server, Node.js, Chrome, or Python installed separately.
 
 If this Windows profile already has a Studio library under `%USERPROFILE%\WesternWildlifeStudio`, the desktop app opens it in place. Fresh installations use `%LOCALAPPDATA%\WesternWildlifeStudio\library`. Saved exports keep their existing paths. The YouTube connection uses the same Windows-protected store. Close the old browser-based Studio server before opening its library in the desktop app.
 
