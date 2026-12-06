@@ -216,6 +216,48 @@ test('rejects a wrong export hash and untrusted Google upload session addresses 
   });
 });
 
+test('corrupt saved upload records block duplicate initiation and preserve the registry',async ()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    for(const registry of [[],{[input.sha256]:null},{[input.sha256]:{sha256:input.sha256,size:'1024'}}]){
+      await google.store.write('uploads',registry);
+      await assert.rejects(connector.uploadYoutube(input),{code:'upload_state_invalid'});
+      assert.deepEqual(await google.store.read('uploads'),registry);
+    }
+    assert.equal(google.inserts(),0);
+    assert.equal(google.putCalls(),0);
+  });
+});
+
+test('a resumable session cannot include conflicting upload IDs',async ()=>{
+  const google=mockGoogle();
+  google.setUploadUri(session+'&upload_id=duplicate');
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    await assert.rejects(connector.uploadYoutube(input),{code:'invalid_upload_session'});
+    assert.equal(google.putCalls(),0);
+  });
+});
+
+test('a legacy interrupted record without exact metadata does not authorize another transfer',async ()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    const saved={projectId:input.projectId,sha256:input.sha256,channelId:YOUTUBE_CHANNEL_ID,title:input.title,size:1024,
+      sessionUrl:session,hasSent:true,selfDeclaredMadeForKids:false,containsSyntheticMedia:false};
+    const registry={[input.sha256]:saved};
+    await google.store.write('uploads',registry);
+    await assert.rejects(connector.uploadYoutube(input),{code:'legacy_upload_state'});
+    assert.deepEqual(await google.store.read('uploads'),registry);
+    assert.equal(google.inserts(),0);
+    assert.equal(google.putCalls(),0);
+  });
+});
+
 test('an interrupted earlier upload permits a status probe and blocks a second transfer',async ()=>{
   const google=mockGoogle();
   google.setPause(true);
@@ -223,6 +265,7 @@ test('an interrupted earlier upload permits a status probe and blocks a second t
   await permission();
   await fixture(async input=>{
     await assert.rejects(connector.uploadYoutube(input),{code:'upload_interrupted'});
+    await assert.rejects(connector.uploadYoutube({...input,description:'Changed'}),{code:'existing_upload'});
     assert.equal(google.inserts(),1);
     assert.equal(google.mediaSends(),1);
     google.setPause(false);

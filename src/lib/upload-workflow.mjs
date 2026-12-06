@@ -48,6 +48,9 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
     if(audit.passed&&(audit.sha256!==proof.sha256||audit.compositionId!==proof.compositionId)) {
       return {passed:false,checks:[{name:'Render identity',passed:false,detail:'Audit identity differs from the Studio export.'}]};
     }
+    if(audit.passed&&proof.narrationVerification===1&&audit.narrationVerification!==1) {
+      return {passed:false,checks:[{name:'Narration policy',passed:false,detail:'The export receipt lost its narration verification marker.'}]};
+    }
     return audit;
   } catch {
     return {passed:false,checks:[{name:'Media auditor',passed:false,detail:'The media auditor did not return a valid result.'}]};

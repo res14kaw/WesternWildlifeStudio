@@ -12,6 +12,11 @@ const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
 const duckDuckGoSearch = 'https://html.duckduckgo.com/html/';
 const infantPhotoReferences = ['File:Sleeping newborn infant.jpg','File:Mother and newborn baby, Moscow, Russia.jpg'];
+const cloudPhotoReferences = [
+  'File:Wea03310 - Flickr - NOAA Photo Library.jpg',
+  'File:Cumulonimbus Cloud over Africa (color).jpg',
+  'File:LeftoverThunderstormCondensationBits.jpg',
+];
 // This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
 const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
 const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|clipart|rendering|animation|reconstruction|collage|wallpaper|mockup|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
@@ -111,6 +116,8 @@ function queryProfile(intent, plain) {
       .replace(/\s+/g,' ').trim() || value;
   };
   const maleDeer=requiresMaleDeerMedia(intent);
+  const cloudFormation=/\b(?:cloud formation|how clouds? (?:form|come together|develop|are formed)|formation of clouds?)\b/i.test(
+    [rawSubject,intent.prompt].filter(Boolean).join(' '));
   const deerTaxon=maleDeer?deerTaxa.find(taxon=>taxon.match.test([intent.prompt,rawSubject].join(' '))):null;
   const subject = maleDeer?(deerTaxon?deerTaxon.label+' male':'Male deer'):asVisual(rawSubject);
   const eagleIsBird = words(subject).includes('eagle') && !nonBirdEagle.test(rawSubject+' '+setting+' '+(intent.prompt ?? ''));
@@ -132,7 +139,7 @@ function queryProfile(intent, plain) {
   const core = words(subject);
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
-  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,
+  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,
     maleDeer,deerTaxon,
     illustrated:intent.productionMode===UNIVERSAL_STUDIO,
     explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
@@ -778,7 +785,26 @@ async function limitedMap(values,limit,perform) {
   return results;
 }
 
-async function searchVisualBeat(group,index,profile,settings,tools,deadline) {
+const cloudConcept=/\b(?:cumulonimbus|cumulus|cirrus|lenticular|stratus|orographic|ground fog|water cycle)\b/i;
+
+function fallbackVisualQuery(group,profile) {
+  const specific=group.exact[0];
+  if(profile.cloudFormation) {
+    const concept=specific.match(cloudConcept)?.[0];
+    if(concept)return /fog|water cycle/.test(concept)?concept:concept+' cloud';
+    const meaningful=[...group.fallback].find(query=>query!=='cloud formation');
+    return meaningful??'weather clouds';
+  }
+  if(beatVocabulary(profile.subject).includes('kennedy')) {
+    if(/\bpt[- ]?109\b/.test(specific))return 'john f kennedy pt-109';
+    if(/\binauguration\b/.test(specific))return 'john f kennedy inauguration 1961';
+    if(/\bcuban missile crisis\b/.test(specific))return 'cuban missile crisis';
+    if(/\brice university\b/.test(specific))return 'kennedy rice university';
+  }
+  return [...group.fallback][0];
+}
+
+async function searchVisualBeat(group,index,profile,settings,tools,deadline,lookupCache) {
   const discovery=[];
   const candidates=[];
   const preference=group.preference;
@@ -787,22 +813,26 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline) {
   const pexelsKey=settings.pexels??settings.pexelsKey??settings.pexelsApiKey;
   const pixabayKey=settings.pixabay??settings.pixabayKey??settings.pixabayApiKey;
   const [primary,alternative]=group.exact;
-  const fallback=[...group.fallback][0];
+  const fallback=fallbackVisualQuery(group,profile);
   if(deadline.aborted)return {group,discovery:[{provider:'Wikimedia Commons',kind:preferredKind,query:primary,
     requestedSceneIds:group.sceneIds,state:'unavailable',failure:'timed out',possibleMatches:0,verifiedMatches:0}],candidates};
   async function collect(provider,kind,query,exact,find,{diagram=preference==='diagram',archival=true}={}) {
     if(!query||deadline.aborted)return;
     const specific={...profile,beatSearch:{query,preference,exact}};
-    const quality={lowResolutionRejected:0,qualityRejected:0};
-    const options={quality,deadline,attempts:1,archival,diagram};
     const row={provider,kind,query,requestedSceneIds:group.sceneIds};
+    const key=[provider,kind,query,exact,preference,diagram,archival].join('|');
+    if(!lookupCache.has(key)) {
+      const quality={lowResolutionRejected:0,qualityRejected:0};
+      const options={quality,deadline,attempts:1,archival,diagram};
+      lookupCache.set(key,find(specific,options).then(matches=>({matches,quality})));
+    }
     try {
-      const matches=await find(specific,options);
+      const {matches,quality}=await lookupCache.get(key);
       const record={...row,state:'searched',possibleMatches:matches.length,verifiedMatches:0,...quality};
       candidates.push(...matches.map(asset=>({kind,asset:{...asset,archival},record})));
       discovery.push(record);
     } catch(error) {
-      discovery.push({...row,state:'unavailable',possibleMatches:0,verifiedMatches:0,failure:providerFailure(error),...quality});
+      discovery.push({...row,state:'unavailable',possibleMatches:0,verifiedMatches:0,failure:providerFailure(error)});
     }
   }
   const commonsBeat=(kind,query,exact,diagram)=>collect('Wikimedia Commons',kind,query,exact,
@@ -827,7 +857,17 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline) {
   if(!candidates.length&&index<24&&pixabayKey) {
     await collect('Pixabay',preferredKind,primary,true,(specific,options)=>pixabay(primary,preferredKind,pixabayKey,specific,tools,options),{archival:false});
   }
-  if(!candidates.length&&fallback)await commonsBeat('photo',fallback,false);
+  if(!candidates.length&&fallback) {
+    if(fallback==='john f kennedy inauguration 1961'&&fallback!==primary&&checkArchive) {
+      await collect('Internet Archive','clip',fallback,false,
+        (specific,options)=>internetArchiveVisuals(fallback,'clip',specific,tools,options));
+    }
+    if(!candidates.length)await commonsBeat('photo',fallback,false);
+  }
+  if(!candidates.length&&fallback&&index<14&&profile.cloudFormation) {
+    await collect('NASA Image and Video Library','photo',fallback,false,
+      (specific,options)=>nasa(fallback,'photo',specific,tools,options),{diagram:false});
+  }
   if(!candidates.length&&fallback&&index<18) {
     await collect('Wikipedia PageImages','photo',fallback,false,
       (specific,options)=>wikipediaLeadImages(specific,tools,options,[fallback]));
@@ -845,10 +885,27 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline) {
   return {group,discovery,candidates:candidates.sort((a,b)=>b.asset.score-a.asset.score)};
 }
 
+async function referenceCloudPhotos(profile,tools) {
+  const deadline=AbortSignal.timeout(12_000);
+  const quality={lowResolutionRejected:0,qualityRejected:0};
+  let assets=[];
+  let failure;
+  try {
+    assets=await commons('photo','cloud',{
+      ...profile,beatSearch:{query:'cloud',preference:'archival_photo',exact:true},
+    },tools,{attempts:1,deadline,archival:true,quality},cloudPhotoReferences);
+  } catch(error) {
+    failure=providerFailure(error);
+  }
+  return verifyBroadcastRows([{provider:'Wikimedia Commons',query:'documented meteorological reference photographs',
+    assets,sceneIds:[],state:failure?'unavailable':'searched',failure,...quality}],'photo',tools,3,20_000);
+}
+
 async function discoverBeatVisuals(intent,settings,tools,profile,groups) {
   const deadline=AbortSignal.timeout(150_000);
   profile={...profile,genre:intent.generatedPlan?.genre??intent.generatedPlan?.theme??intent.format??''};
-  const searched=await limitedMap(groups,5,(group,index)=>searchVisualBeat(group,index,profile,settings,tools,deadline));
+  const lookupCache=new Map();
+  const searched=await limitedMap(groups,5,(group,index)=>searchVisualBeat(group,index,profile,settings,tools,deadline,lookupCache));
   const saved=new Map(),cache=new Map();
   const verificationDeadline=AbortSignal.timeout(85_000);
   const maximumDistinct=64;
@@ -882,6 +939,15 @@ async function discoverBeatVisuals(intent,settings,tools,profile,groups) {
   });
   const visuals=[...saved.values()];
   const discovery=searched.flatMap(result=>result.discovery);
+  if(profile.cloudFormation&&visuals.filter(item=>item.asset.visualMatch==='subject-matched').length<3) {
+    const references=await referenceCloudPhotos(profile,tools);
+    discovery.push(...references.discovery);
+    for(const asset of references.selected) {
+      const duplicate=visuals.find(visual=>(visual.asset.sha256??visual.asset.url)===(asset.sha256??asset.url));
+      if(duplicate) duplicate.asset.visualMatch='subject-matched';
+      else visuals.push({kind:'photo',asset:{...asset,sceneIds:[],visualNote:'Meteorological reference photograph.'}});
+    }
+  }
   // A document still needs real, usable pictures when very specific moments lack imagery.
   // General subject pictures are never represented as exact images of an uncovered beat.
   if(visuals.length<3) {

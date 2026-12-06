@@ -429,7 +429,7 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   const legacyDeer=isMaleDeerSubject(project.prompt)&&seconds===42;
   const authoredCuts=plan.researchChapters?0:Math.min(plan.scenes.length,Math.round(seconds/5));
   const count=Math.max(Math.ceil(seconds/7),Math.min(400,Math.floor(seconds/4),
-    Math.max(authoredCuts,Math.round(seconds/(legacyDeer?4:5.8)))));
+    Math.max(authoredCuts,Math.round(seconds/(legacyDeer?4.4:5.8)))));
   const genre=projectGenre(project,plan);
   const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
   const subject=text(project.primarySubject||project.subject||plan.title,78);
@@ -474,7 +474,7 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
     };
   });
   return {...visiblePlan,genre,theme:projectLook(genre,seed,avoidThemes),chapters:chapterPlan,scenes,
-    pacing:{minSceneSeconds:legacyDeer?3:4,maxSceneSeconds:legacyDeer?5:7,hookSceneId:scenes[0].sceneId},
+    pacing:{minSceneSeconds:4,maxSceneSeconds:7,hookSceneId:scenes[0].sceneId},
   };
 }
 

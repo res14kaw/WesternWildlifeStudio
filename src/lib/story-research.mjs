@@ -6,19 +6,19 @@ const skipSections=/^(?:see also|notes|sources|references|citations|bibliography
 const ignored=new Set(['about','after','brief','come','comes','documentary','explain','explaining','form','forms','forming','historical','history','how','really','together','video','what','why','works','work','president','please','the','and','with','for','from','are']);
 
 const cloudReference={title:'How Clouds Form, NOAA JetStream',url:'https://www.noaa.gov/jetstream/clouds/how-clouds-form'};
-const cloudTypes={title:'The Basic Ten, NOAA JetStream',url:'https://www.noaa.gov/jetstream/clouds/the-basic-ten'};
+const cloudTypes={title:'Ten Basic Clouds, NOAA JetStream',url:'https://www.noaa.gov/jetstream/clouds/ten-basic-clouds'};
 const biography={title:'Life of John F. Kennedy, JFK Presidential Library',url:'https://www.jfklibrary.org/learn/about-jfk/life-of-john-f-kennedy'};
-const crisis={title:'Cuban Missile Crisis, JFK Presidential Library',url:'https://www.jfklibrary.org/learn/about-jfk/jfk-in-history/cuban-missile-crisis'};
-const jfkSpeech={title:'Address at Rice University, JFK Presidential Library',url:'https://www.jfklibrary.org/archives/other-resources/john-f-kennedy-speeches/rice-university-19620912'};
+const crisis={title:'The Cuban Missile Crisis, U.S. Department of State Office of the Historian',url:'https://history.state.gov/milestones/1961-1968/cuban-missile-crisis/1000'};
+const jfkSpeech={title:'President John F. Kennedy at Rice University, NASA',url:'https://www.nasa.gov/image-article/president-john-f-kennedy-rice-university/'};
 
 const clouds={title:'How Clouds Form',genre:'science',wikiTitle:'Cloud',references:[cloudReference,cloudTypes],context:'cloud formation',chapters:[
   {title:'Water you cannot see',sections:/formation|moisture/i,beats:[
     ['A cloud can begin in clear air. The water is there before we can see it.','Cloud formation timelapse clear blue sky','video'],
-    ['Sunlight warms a lake. Some liquid water escapes into the air as invisible water vapor.','Water cycle evaporation diagram cloud lake','diagram'],
+    ['Sunlight warms the lake. Water evaporates from its surface as invisible vapor.','Water cycle evaporation diagram cloud lake','diagram'],
     ['Wind can carry that vapor away from the place where it entered the air.','Ocean cloud field from above','archival_photo'],
     ['A bend in a cloud can show a change in airflow, even when the wind itself is invisible.','Lenticular cloud airflow mountain','archival_photo'],
     ['A cloud becomes visible when enough water collects into droplets or grows into ice crystals.','Cloud droplets micrograph NOAA','diagram'],
-    ['Notice that a clear patch of sky can still hold moisture. Invisible does not mean dry.','Clear sky beside cumulus clouds','archival_photo'],
+    ['Even a clear patch of sky can contain moisture. Invisible does not mean dry.','Clear sky beside cumulus clouds','archival_photo'],
   ]},
   {title:'Rising air cools',sections:/cooling|formation/i,beats:[
     ['Air heated near the ground can rise, carrying some of that invisible vapor with it.','Convective cumulus cloud rising air diagram','diagram'],
@@ -34,21 +34,21 @@ const clouds={title:'How Clouds Form',genre:'science',wikiTitle:'Cloud',referenc
     ['One tiny droplet is hard to see. A huge collection of them scatters light across the sky.','Sunlight scattering white cumulus cloud','archival_photo'],
     ['At colder heights, a cloud can contain ice crystals as well as, or instead of, liquid droplets.','Cirrus ice crystal clouds blue sky','archival_photo'],
     ['Condensation keeps adding droplets where fresh moist air cools. Elsewhere, drops can evaporate again.','Cumulus cloud growth and evaporation timelapse','video'],
-    ['This is why a cloud can change shape so quickly as new parts form and older parts vanish.','Cumulus clouds development timelapse','video'],
+    ['A cloud changes shape as fresh droplets collect and older ones disappear.','Cumulus clouds development timelapse','video'],
   ]},
   {title:'Read the shape',sections:/classification|cumulus|cirrus|cumulonimbus/i,beats:[
     ['A row of puffy clouds can mark pockets of air rising from the warmed ground.','Fair weather cumulus clouds NOAA','archival_photo'],
     ['High cirrus clouds often look wispy. Their delicate streaks are largely made of ice crystals.','Cirrus clouds wispy ice clouds','archival_photo'],
     ['Broad layers form when a wide stretch of moist air cools. Think of a gray stratus sky.','Low stratus cloud layer gray overcast','archival_photo'],
     ['A towering cumulonimbus can spread outward at the top and form a distinctive anvil.','Cumulonimbus anvil thunderstorm cloud NOAA','archival_photo'],
-    ['The next time a cloud grows over a ridge, follow the lift, cooling, and condensation in order.','Cloud forming over mountain ridge timelapse','video'],
+    ['Watch a cloud over a ridge. First air lifts and cools. Then droplets form.','Cloud forming over mountain ridge timelapse','video'],
     ['From a thin wisp to a tower, cloud shape is a visible clue to what the air is doing.','Cloud genera cumulus cirrus stratus NOAA identification chart','diagram'],
   ]},
 ]};
 
 const kennedy={title:'John F. Kennedy: A Presidency in Brief',genre:'history',wikiTitle:'John F. Kennedy',references:[biography,crisis,jfkSpeech],context:'John F Kennedy archive',chapters:[
   {title:'Before the White House',sections:/early life|family|education|naval service|world war/i,beats:[
-    ['Before the presidency, John Fitzgerald Kennedy was born in Brookline, Massachusetts, in nineteen seventeen.','John F Kennedy Brookline birthplace family 1917','archival_photo'],
+    ['John F. Kennedy was born in Brookline, Massachusetts, in nineteen seventeen.','John F Kennedy Brookline birthplace family 1917','archival_photo'],
     ['He graduated from Harvard in nineteen forty, as the war was already underway in Europe.','John F Kennedy Harvard University 1940 portrait','archival_photo'],
     ['During World War Two, Kennedy commanded the patrol torpedo boat P T one oh nine in the Pacific.','John F Kennedy PT-109 crew Solomon Islands 1943','archival_photo'],
     ['After a collision sank the boat, Kennedy helped surviving crew members reach land and get rescued.','John F Kennedy Navy PT-109 Solomon Islands','archival_photo'],
@@ -61,13 +61,13 @@ const kennedy={title:'John F. Kennedy: A Presidency in Brief',genre:'history',wi
     ['Kennedy narrowly won the popular vote. The race was much closer than the map alone suggests.','United States presidential election 1960 results map Kennedy Nixon','diagram'],
     ['On January twentieth, nineteen sixty-one, Kennedy took the oath as the thirty-fifth president.','John F Kennedy inauguration January 20 1961 oath','archival_photo'],
     ['In his inaugural address, he tied the work of government to the responsibilities of citizens.','John F Kennedy inaugural address 1961 podium','video'],
-    ['Early in his term, Kennedy established the Peace Corps, sending American volunteers abroad to work with local communities.','John F Kennedy Peace Corps volunteers 1961 White House','archival_photo'],
+    ['Kennedy created the Peace Corps. Its volunteers served alongside communities abroad.','John F Kennedy Peace Corps volunteers 1961 White House','archival_photo'],
   ]},
   {title:'Cold War decisions',sections:/foreign policy|cuba|missile|berlin|soviet|test ban/i,beats:[
     ['In April nineteen sixty-one, the failed Bay of Pigs invasion sharpened tensions with Cuba.','John F Kennedy Bay of Pigs 1961 Kennedy Library','archival_photo'],
     ['In October nineteen sixty-two, American reconnaissance revealed Soviet missile sites under construction in Cuba.','Cuban Missile Crisis Soviet missile sites reconnaissance 1962','archival_photo'],
     ['Kennedy rejected an immediate air strike and announced a naval quarantine to block additional offensive weapons.','John F Kennedy Cuban Missile Crisis televised address 1962','video'],
-    ['The United States and the Soviet Union continued communicating while naval forces and missiles were on alert.','Kennedy ExComm meeting Cuban Missile Crisis October 1962','archival_photo'],
+    ['The United States and the Soviet Union kept talking as their forces stood ready.','Kennedy ExComm meeting Cuban Missile Crisis October 1962','archival_photo'],
     ['Soviet leaders agreed to remove the missiles. The United States publicly pledged not to invade Cuba.','Cuban Missile Crisis map October 1962','diagram'],
     ['A separate private understanding concerned the removal of American Jupiter missiles from Turkey.','Jupiter missile Turkey Cuban Missile Crisis archival photograph','archival_photo'],
   ]},
@@ -75,7 +75,7 @@ const kennedy={title:'John F. Kennedy: A Presidency in Brief',genre:'history',wi
     ['In May nineteen sixty-one, Kennedy asked Congress to support a crewed Moon landing before the decade ended.','John F Kennedy Congress moon landing goal May 25 1961','archival_photo'],
     ['At Rice University in nineteen sixty-two, he explained why his administration had chosen that difficult goal.','John F Kennedy Rice University moon speech September 1962','video'],
     ['The program required new rockets, spacecraft, and coordinated work from thousands of people.','NASA Saturn rocket Apollo program assembly archival','archival_photo'],
-    ['Kennedy did not live to see it. Apollo Eleven reached the Moon in July nineteen sixty-nine.','Apollo 11 Moon lunar surface NASA 1969','archival_photo'],
+    ['Kennedy did not live to see Apollo Eleven reach the Moon in nineteen sixty-nine.','Apollo 11 Moon lunar surface NASA 1969','archival_photo'],
   ]},
   {title:'Civil rights and legacy',sections:/domestic policy|civil rights|legacy/i,beats:[
     ['The civil rights movement pushed the administration to act against segregation and unequal treatment.','March on Washington 1963 civil rights movement','archival_photo'],

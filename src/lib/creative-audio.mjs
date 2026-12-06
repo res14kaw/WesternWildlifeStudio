@@ -171,6 +171,7 @@ async function createNarration(project,plan,work,voice,timeline) {
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
   const preset=voicePreset(project,plan,voice);
   const provider=await synthesizeNarration(cues,work,preset);
+  if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts);
   const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
   const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;
   await processCues(cues,async cue=>{
@@ -188,6 +189,11 @@ async function createNarration(project,plan,work,voice,timeline) {
   await alignLocalSpeech(cues.filter(cue=>cue.timingSource==='estimated'||cue.tempo>1),work);
   const sceneTimings=timeline.build(drafts);
   for(const cue of cues) cue.offset=sceneTimings[cue.index].voiceStartMs;
+  if(!timeline.legacy&&plan.scenes.some(scene=>scene.chapterId)) {
+    const fps=framesPerSecond(project);
+    plan.scenes=plan.scenes.map((scene,index)=>({...scene,
+      durationSeconds:(sceneTimings[index].endFrame-sceneTimings[index].startFrame)/fps}));
+  }
   return {...empty,...provider,cues,sceneTimings,tempo:Math.max(...cues.map(cue=>cue.tempo))};
 }
 

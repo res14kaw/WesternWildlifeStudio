@@ -234,7 +234,7 @@ def verify_encoded_narration(
     if (
         type(cues) is not list
         or type(scenes) is not list
-        or not 1 <= len(cues) == len(scenes) == voice["verifiedCues"] <= 600
+        or not 1 <= len(cues) == len(scenes) <= 600
         or voice["file"] != "narration.wav"
         or audio["narration"] is not True
         or voice["provider"]
@@ -259,13 +259,25 @@ def verify_encoded_narration(
     encoded = speech_pcm(ffmpeg, video, "mov")
     scores = []
     previous_end = 0.0
-    for cue in cues:
+    for scene, cue in zip(scenes, cues, strict=True):
+        planned = next(
+            (
+                scene[field]
+                for field in ("narrationText", "narration", "caption", "heading")
+                if scene.get(field) is not None
+            ),
+            "",
+        )
+        if not str(planned).strip() and cue.get("voiceDurationMs") == 0:
+            continue
         start = positive_duration(cue["voiceStartMs"])
         length = positive_duration(cue["voiceDurationMs"])
         if start < previous_end or start + length > duration * 1000 + 2 or length > 120_000:
             raise ValueError("A speech cue is outside the render timeline.")
         scores.append(spoken_cue_score(reference, encoded, start, length))
         previous_end = start + length
+    if not scores or len(scores) != voice["verifiedCues"]:
+        raise ValueError("The reported number of narrated beats is incorrect.")
     return len(scores), min(scores)
 
 
@@ -477,6 +489,7 @@ def audit_media(
         else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
     )
     if identity.startswith("Universal") and proof.get("narrationVerification") == 1:
+        result["narrationVerification"] = 1
         if proof.get("generatedMedia", {}).get("plan", {}).get("narration") is not False:
             try:
                 speech_cues, correlation = verify_encoded_narration(

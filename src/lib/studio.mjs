@@ -223,7 +223,8 @@ export async function projectAction(id, action, input={}) {
     const lastAction=project.lastAction || 'prepare';
     if(input.reviewFirst===true && lastAction==='prepare' && !active.has(project.status)) project.renderAfterPrepare=false;
     return enqueue(project,lastAction,{
-      openOutput:input.reviewFirst!==true && project.openAfterRender,refreshAssets:lastAction==='prepare',
+      openOutput:input.reviewFirst!==true && project.openAfterRender,
+      refreshAssets:lastAction==='prepare'&&input.refreshAssets!==false,
     });
   }
   if (action === 'reprepare') {
@@ -471,7 +472,6 @@ async function prepareProduction(project, work, job, emit, evidence) {
   if(generatedPlan.fictional&&project.sourceMode!=='recorded'&&productionChoice(project.prompt,project.sourceMode)!=='recorded') {
     project.requiresSubjectVisuals=false;
   }
-  evidence.genre=generatedPlan.genre;
   evidence.theme=generatedPlan.theme?.id;
   evidence.search.subjectAssets=[];
   const strictDeer=project.requiresSubjectVisuals&&isMaleDeerSubject(project.prompt);

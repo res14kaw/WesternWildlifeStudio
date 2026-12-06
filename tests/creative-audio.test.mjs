@@ -38,6 +38,18 @@ test('broadcast slots preserve exact 60fps cuts, including a visual-only beat', 
   assert.throws(()=>planNarrationTimeline(project,[{durationSeconds:30}],60),/3–5 second cuts/);
 });
 
+test('measured speech expands a dense beat without moving chapter boundaries',()=>{
+  const project={productionMode:'universal_studio',format:'long',durationSeconds:24};
+  const scenes=[6,6,6,6].map((durationSeconds,index)=>({durationSeconds,chapterId:index<2?'a':'b'}));
+  const raw=[7740,4900,5320,5610].map(durationMs=>({durationMs}));
+  const timeline=planNarrationTimeline(project,scenes,60,raw);
+  assert.equal(timeline.slots[1].endFrame,720);
+  assert.equal(timeline.slots[2].startFrame,720);
+  assert.equal(timeline.slots[3].endFrame,1440);
+  assert.ok(timeline.slots[0].endFrame>390 && timeline.slots[0].endFrame<=420);
+  assert.ok(Math.max(...raw.map(({durationMs},index)=>durationMs/timeline.slots[index].budgetMs))<1.30);
+});
+
 test('uses valid source timestamps and identifies missing or non-monotonic boundaries', () => {
   const data=[{text:'Here',startMs:120,endMs:325},{text:'now',startMs:430,endMs:605}];
   assert.deepEqual(captionWords('Here now',data,800),{words:data,aligned:true});

@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
-import {mkdir, open, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {constants as fs} from 'node:fs';
+import {copyFile, mkdir, open, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {runPythonYoutubeUpload} from './youtube-python.mjs';
@@ -37,6 +38,15 @@ function fail(message, code='invalid_request') {
   return new YoutubeConnectorError(message,{code});
 }
 
+function uploadStateProblem() {
+  return fail('The saved YouTube upload state needs reconciliation in Studio before another transfer.','upload_state_invalid');
+}
+
+function uploadRegistry(value) {
+  if(!value||typeof value!=='object'||Array.isArray(value)) throw uploadStateProblem();
+  return value;
+}
+
 function endpoint(base, method, params) {
   const url = new URL(method,base);
   for(const [key,value] of Object.entries(params ?? {})) url.searchParams.set(key,String(value));
@@ -45,7 +55,8 @@ function endpoint(base, method, params) {
 
 function protect(data, action) {
   if(process.platform!=='win32') return Promise.reject(fail('YouTube token storage requires your Windows user account.','dpapi_unavailable'));
-  const exe=path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+  const windows=process.env.SystemRoot||process.env.WINDIR;
+  const exe=windows?path.join(windows,'System32','WindowsPowerShell','v1.0','powershell.exe'):'powershell.exe';
   const script=[
     "$ErrorActionPreference='Stop'",
     'Add-Type -AssemblyName System.Security',
@@ -81,11 +92,23 @@ function windowsStore(directory){
   };
   return {
     async read(name){
+      const file=fileFor(name);
       let ciphertext;
-      try{ciphertext=await readFile(fileFor(name));}
+      try{ciphertext=await readFile(file);}
       catch(error){if(error.code==='ENOENT')return null;throw error;}
       if(ciphertext.length>2*1024*1024) throw fail('The encrypted YouTube store exceeded its size limit.','dpapi_unavailable');
-      return JSON.parse((await protect(ciphertext,'Unprotect')).toString('utf8'));
+      const clear=await protect(ciphertext,'Unprotect');
+      try{
+        const value=JSON.parse(clear.toString('utf8'));
+        return name==='uploads'?uploadRegistry(value):value;
+      }catch(error){
+        if(!(error instanceof SyntaxError)&&error.code!=='upload_state_invalid') throw error;
+        if(name!=='uploads') throw fail('The encrypted YouTube connection could not be read.','dpapi_unavailable');
+        // Keep both encrypted records: removing the live marker would make a retry look like a first upload.
+        try{await copyFile(file,file+'.corrupt.dpapi',fs.COPYFILE_EXCL);}
+        catch(archiveError){if(archiveError.code!=='EEXIST') throw uploadStateProblem();}
+        throw uploadStateProblem();
+      }
     },
     async write(name,value){
       const file=fileFor(name);
@@ -187,13 +210,29 @@ function metadataFor(input) {
 }
 
 function allowedSession(value) {
+  if(typeof value!=='string'||!value.length||value.length>8192||/[^!-~]|#/.test(value)){
+    throw fail('YouTube returned an unexpected resumable upload address.','invalid_upload_session');
+  }
   try{
     const url=new URL(value);
     const allowed=['youtube.googleapis.com','www.googleapis.com'].includes(url.hostname);
+    const ids=url.searchParams.getAll('upload_id');
     if(url.protocol==='https:'&&allowed&&!url.port&&!url.username&&!url.password&&
-       url.pathname==='/upload/youtube/v3/videos'&&url.searchParams.has('upload_id')) return url.href;
-  }catch{ /* reported below */ }
+       url.pathname==='/upload/youtube/v3/videos'&&ids.length===1&&/^[A-Za-z0-9._~-]+$/.test(ids[0])) return url.href;
+  }catch(error){if(!(error instanceof TypeError)) throw error;}
   throw fail('YouTube returned an unexpected resumable upload address.','invalid_upload_session');
+}
+
+function savedUpload(queue,sha256) {
+  if(!Object.hasOwn(queue,sha256)) return null;
+  const job=queue[sha256];
+  if(!job||typeof job!=='object'||Array.isArray(job)||job.sha256!==sha256||
+      typeof job.projectId!=='string'||!job.projectId||typeof job.title!=='string'||!job.title||
+      !Number.isSafeInteger(job.size)||job.size<32||
+      (job.metadataDigest!==undefined&&(typeof job.metadataDigest!=='string'||!SHA256.test(job.metadataDigest)))||
+      (job.videoId!==undefined&&(typeof job.videoId!=='string'||!VIDEO_ID.test(job.videoId)))) throw uploadStateProblem();
+  if(!job.videoId) allowedSession(job.sessionUrl);
+  return job;
 }
 
 async function imageFor(file) {
@@ -531,8 +570,8 @@ export function createYoutubeConnector({
     if(!projectId||!SHA256.test(sha256??'')||!VIDEO_ID.test(receipt?.videoId??'')||receipt.channelId!==YOUTUBE_CHANNEL_ID){
       throw fail('This project has no verifiable YouTube receipt.','missing_upload_receipt');
     }
-    const uploads=await store.read('uploads');
-    const job=uploads?.[sha256];
+    const uploads=uploadRegistry((await store.read('uploads'))??{});
+    const job=savedUpload(uploads,sha256);
     if(job?.projectId!==projectId||job.videoId!==receipt.videoId||job.channelId!==YOUTUBE_CHANNEL_ID){
       throw fail('The receipt does not match this project’s saved YouTube upload. Open the video in Studio.','missing_upload_receipt');
     }
@@ -616,8 +655,8 @@ export function createYoutubeConnector({
         throw fail('The exported MP4 does not match its render receipt.','changed_file');
       }
       const thumbnail=await imageFor(input.thumbnailFile);
-      const queue=await store.read('uploads') ?? {};
-      let job=queue[sha256];
+      const queue=uploadRegistry((await store.read('uploads'))??{});
+      let job=savedUpload(queue,sha256);
       const persist=()=>store.write('uploads',{...queue,[sha256]:job});
       if(input.existingVideoId&&(job?.videoId!==input.existingVideoId||job.projectId!==input.projectId)){
         throw fail('The existing video could not be matched to the saved transfer. Open it in Studio instead of retrying the upload.','missing_upload_receipt');
@@ -628,14 +667,17 @@ export function createYoutubeConnector({
       if(job?.metadataDigest && job.metadataDigest!==metadataDigest){
         throw fail('Keep the exact metadata of the saved upload when retrying this file.','existing_upload');
       }
+      if(job&&!job.videoId&&!job.metadataDigest){
+        throw fail('This interrupted upload predates exact metadata records. Check the existing transfer in Studio before sending another copy.','legacy_upload_state');
+      }
       if(autonomous&&job&&(job.projectId!==input.projectId||(!job.videoId&&job.transferEngine!=='python'))){
         throw fail('This file has a different saved upload job. Review it in Studio.','existing_upload');
       }
       if(!job){
         const sessionUrl=await initiate(metadata,token,data.size);
         job={projectId:input.projectId,sha256,title:metadata.snippet.title,channelId:YOUTUBE_CHANNEL_ID,size:data.size,sessionUrl,
-          selfDeclaredMadeForKids:metadata.status.selfDeclaredMadeForKids,containsSyntheticMedia:metadata.status.containsSyntheticMedia};
-        if(autonomous) Object.assign(job,{transferEngine:'python',metadataDigest});
+          metadataDigest,selfDeclaredMadeForKids:metadata.status.selfDeclaredMadeForKids,containsSyntheticMedia:metadata.status.containsSyntheticMedia};
+        if(autonomous) job.transferEngine='python';
         await persist();
       }
       if(job.selfDeclaredMadeForKids!==metadata.status.selfDeclaredMadeForKids||job.containsSyntheticMedia!==metadata.status.containsSyntheticMedia){
