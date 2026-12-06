@@ -10,6 +10,7 @@ import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
 import {localVisualPath,subjectVisualShots} from '../video/subject-media.mjs';
+import {broadcastRenderChunks} from '../video/broadcast-scenes.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -61,8 +62,8 @@ function renderingProps(project) {
   const {generatedPlan,generatedAudio}=project.assets;
   const boundPlan=requiresSubjectVisuals?{
     ...generatedPlan,
-    scenes:subjectVisualShots(project,{...project.assets,photos,clips}).map(({asset,clip},index)=>({
-      ...generatedPlan.scenes[index],subjectVisual:{asset,clip},
+    scenes:subjectVisualShots(project,{...project.assets,photos,clips}).map((subjectVisual,index)=>({
+      ...generatedPlan.scenes[index],subjectVisual,
     })),
   }:generatedPlan;
   const generated=boundPlan?{generatedPlan:boundPlan,generatedAudio}:{};
@@ -84,14 +85,18 @@ async function verifySubjectVisualFiles(props) {
       throw error;
     });
     if(!info.isFile()||info.size!==asset.bytes) throw unavailable();
-    const digest=createHash('sha256');
-    for await(const chunk of createReadStream(/*turbopackIgnore: true*/ file)) digest.update(chunk);
-    if(digest.digest('hex')!==asset.sha256) throw unavailable();
+    if(await fileDigest(file)!==asset.sha256) throw unavailable();
   }));
 }
 
+async function fileDigest(file) {
+  const digest=createHash('sha256');
+  for await(const chunk of createReadStream(/*turbopackIgnore: true*/ file)) digest.update(chunk);
+  return digest.digest('hex');
+}
+
 function revision(project,props=renderingProps(project)) {
-  const template=project.productionMode==='universal_studio'?broadcastProfile:
+  const template=project.productionMode==='universal_studio'?broadcastProfile+'-chapter-cinema':
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
@@ -111,6 +116,7 @@ export async function thumbnail(project,work) {
   const serveUrl=await serveBundle();
   const render=options(props);
   const composition=await selectComposition({serveUrl,id:'WildlifeThumbnail',...render});
+  if(composition.width!==1280||composition.height!==720) throw new Error('The thumbnail composition must be 1280×720.');
   await renderStill({serveUrl,composition,...render,imageFormat:'png',output:temp});
   await rename(temp,target);
   return '/cache/'+project.id+'/'+path.basename(target);
@@ -215,32 +221,73 @@ async function visualMaster(project,work,emit) {
   }
 }
 
+async function renderBroadcastChunks({chunks,common,audio,output,work,fps,emit}) {
+  const scratch=await mkdtemp(path.join(work,'chapters-'));
+  const files=chunks.map((_,index)=>'chapter-'+String(index+1).padStart(3,'0')+'.mp4');
+  const list=path.join(scratch,'chapters.ffconcat');
+  try {
+    for (const [index,chunk] of chunks.entries()) {
+      const outputLocation=path.join(scratch,files[index]);
+      const count=chunk.end-chunk.start;
+      await renderMedia({...common,muted:true,outputLocation,frameRange:[chunk.start,chunk.end-1],
+        onProgress:({progress})=>emit(12+Math.round((chunk.start+progress*count)*75/common.composition.durationInFrames),
+          'Rendering chapter segment '+(index+1)+' of '+chunks.length+(chunk.title?' · '+chunk.title:'')),
+      });
+      const info=await probe(outputLocation);
+      const [video]=info.streams;
+      if(info.streams.length!==1||video.codec_name!=='h264'||video.width!==common.composition.width||video.height!==common.composition.height||
+          video.r_frame_rate!==fps+'/1'||Number(video.nb_frames)!==count||Math.abs(Number(video.duration)-count/fps)>.001) {
+        throw new Error('Remotion chapter segment '+(index+1)+' did not match its exact frame range.');
+      }
+    }
+    const playlist=chunks.flatMap((chunk,index)=>[
+      'file '+files[index],
+      'duration '+((chunk.end-chunk.start)/fps).toFixed(6),
+    ]);
+    await writeFile(list,['ffconcat version 1.0',...playlist,''].join('\n'),'utf8');
+    emit(88,'Joining the Remotion chapters with the continuous soundtrack');
+    await run(binaries().ffmpeg,['-hide_banner','-nostdin','-v','error','-xerror','-y','-f','concat','-safe','1','-i',list,'-i',audio,
+      '-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-ar','48000','-ac','2',
+      '-t',String(common.composition.durationInFrames/fps),'-movflags','+faststart',output],{timeout:720000});
+  } finally {
+    await Promise.all([list,...files.map(name=>path.join(scratch,name))].map(file=>rm(file,{force:true}).catch(()=>{})));
+    await rmdir(scratch).catch(()=>{});
+  }
+}
+
 async function renderBroadcast(project,work,emit) {
   if (!project.assets.generatedPlan?.scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
   const props=renderingProps(project);
   await verifySubjectVisualFiles(props);
   const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
-  const programName='program-'+revision(project,props)+'.flac';
-  await copyFile(audio,path.join(root,'public/cache',project.id,programName));
-  props.assets.programUrl=origin+'/cache/'+project.id+'/'+programName;
+  const fps=framesPerSecond(project);
+  const frameCount=Math.round(project.durationSeconds*fps);
+  const chunks=broadcastRenderChunks(props.assets.generatedPlan.scenes,props.assets.generatedAudio?.sceneTimings,frameCount,fps);
+  if(!chunks.length) {
+    const programName='program-'+revision(project,props)+'.flac';
+    await copyFile(audio,path.join(root,'public/cache',project.id,programName));
+    props.assets.programUrl=origin+'/cache/'+project.id+'/'+programName;
+  }
   const serveUrl=await serveBundle();
   const render=options(props);
   const id=compositionId(project);
   const composition=await selectComposition({serveUrl,id,...render});
-  const fps=framesPerSecond(project);
   const [width,height]=project.format==='short'?[1080,1920]:[1920,1080];
   if(composition.id!==id||composition.fps!==fps||composition.width!==width||composition.height!==height||
-      composition.durationInFrames!==Math.round(project.durationSeconds*fps)) {
-    throw new Error('The Remotion composition does not match the 1080p60 broadcast timeline.');
+      composition.durationInFrames!==frameCount) {
+    throw new Error('The Remotion composition does not match the 1080p'+fps+' broadcast timeline.');
   }
   const output=path.join(work,'export.mp4');
-  await renderMedia({serveUrl,composition,...render,outputLocation:output,
+  const common={serveUrl,composition,...render,
     codec:'h264',crf:18,pixelFormat:'yuv420p',colorSpace:'bt709',audioCodec:'aac',audioBitrate:'192k',sampleRate:48000,
     hardwareAcceleration:'disable',imageFormat:'jpeg',jpegQuality:92,x264Preset:'fast',
     concurrency:Math.min(3,Math.max(1,Math.floor(os.availableParallelism()/3))),
-    onProgress:({progress})=>emit(12+Math.round(progress*77),'Rendering the 1080p60 Remotion master'),
+  };
+  if(chunks.length) await renderBroadcastChunks({chunks,common,audio,output,work,fps,emit});
+  else await renderMedia({...common,outputLocation:output,
+    onProgress:({progress})=>emit(12+Math.round(progress*77),'Rendering the 1080p'+fps+' Remotion master'),
   });
-  return output;
+  return {output,chunks};
 }
 
 function folderName(project) {
@@ -250,20 +297,28 @@ function folderName(project) {
   return species+kind+' - '+date;
 }
 
-function folderFiles(directory) {
-  const names={video:'video.mp4',thumbnail:'thumbnail.png',title:'title.txt',description:'description.txt',tags:'tags.txt',metadata:'YouTube upload copy.txt',receipt:'render receipt.json'};
+function folderFiles(directory,hasNarration) {
+  const names={video:'video.mp4',thumbnail:'thumbnail.png',title:'title.txt',description:'description.txt',tags:'tags.txt',metadata:'YouTube upload copy.txt',receipt:'render receipt.json',
+    ...(hasNarration?{narration:'narration.wav'}:{})};
   return {directory,...Object.fromEntries(Object.entries(names).map(([key,name])=>[key,path.join(directory,name)]))};
 }
 
-async function saveBundle(temporary,target,project,verification) {
+async function saveBundle(temporary,target,project,verification,narration) {
   const pending=await mkdtemp(path.join(target,'.export-'));
-  const drafts=folderFiles(pending);
+  const drafts=folderFiles(pending,Boolean(narration));
   let destination;
   try {
     const thumb=path.join(root,'public',project.thumbnailUrl.slice(1));
     if(thumb.toLowerCase().endsWith('.png')) await copyFile(thumb,drafts.thumbnail);
     else await run(binaries().ffmpeg,['-hide_banner','-v','error','-y','-i',thumb,'-frames:v','1','-threads','1',drafts.thumbnail]);
     await copyFile(temporary,drafts.video);
+    if(narration) {
+      await copyFile(narration,drafts.narration);
+      const {size:bytes}=await stat(/*turbopackIgnore: true*/ drafts.narration);
+      verification.generatedMedia.audio={...verification.generatedMedia.audio,voiceover:{
+        ...verification.generatedMedia.audio.voiceover,bytes,file:path.basename(drafts.narration),sha256:await fileDigest(drafts.narration),
+      }};
+    }
     await Promise.all([
       writeFile(drafts.title,project.seo.title+'\n','utf8'),
       writeFile(drafts.description,project.seo.description+'\n','utf8'),
@@ -273,7 +328,7 @@ async function saveBundle(temporary,target,project,verification) {
     const base=folderName(project);
     destination=path.join(target,base);
     for(let n=2;existsSync(/*turbopackIgnore: true*/ destination);n++) destination=path.join(target,base+' ('+n+')');
-    const files=folderFiles(destination);
+    const files=folderFiles(destination,Boolean(narration));
     const result={...verification,files};
     await writeFile(drafts.receipt,JSON.stringify(result,null,2)+'\n','utf8');
     await rename(pending,destination);
@@ -301,7 +356,8 @@ export async function exportProject(project,work,emit) {
   const start=Date.now();
   const isBroadcast=project.productionMode==='universal_studio';
   const visual=isBroadcast?null:await visualMaster(project,work,emit);
-  const temp=isBroadcast?await renderBroadcast(project,work,emit):path.join(work,'export.mp4');
+  const broadcast=isBroadcast?await renderBroadcast(project,work,emit):null;
+  const temp=broadcast?.output??path.join(work,'export.mp4');
   if(!isBroadcast){
     emit(79,'Combining the soundtrack and H.264 video');
     const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
@@ -313,16 +369,18 @@ export async function exportProject(project,work,emit) {
   await mkdir(target,{recursive:true});
   const verification={
     ...verified,compositionId:compositionId(project),
-    ...(isBroadcast?{renderProfile:broadcastProfile,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(isBroadcast?{renderProfile:broadcastProfile,narrationVerification:1,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(broadcast?.chunks.length?{renderChunks:broadcast.chunks.map(({start,end,chapter,title})=>({startFrame:start,endFrameExclusive:end,chapter,title}))}:{}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast&&project.requiresSubjectVisuals?renderingProps(project).assets.generatedPlan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
-      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds})=>
-        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds})),
+      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds})=>
+        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',
   };
-  return saveBundle(temp,target,project,verification);
+  const narration=isBroadcast&&project.assets.generatedAudio?.voiceover?path.join(work,'narration-track.wav'):null;
+  return saveBundle(temp,target,project,verification,narration);
 }

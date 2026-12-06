@@ -46,11 +46,14 @@ async function neuralSpeech(cues,work,preset,provider) {
     ?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge)
     :process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
   const manifest=path.join(work,name+'-narration.json');
-  await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,scenes:cues.map(({text})=>text)}),'utf8');
+  const chapters=edge&&cues.some(cue=>cue.chapterId)?cues.map(cue=>cue.chapterId??null):undefined;
+  await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,
+    scenes:cues.map(({text})=>text),chapters}),'utf8');
   try {
     for(const [index,cue] of cues.entries()) {
       cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
       delete cue.words;
+      delete cue.sourceRange;
       await rm(cue.destination,{force:true});
     }
     const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts',name+'_narration.py'),manifest],{
@@ -60,7 +63,19 @@ async function neuralSpeech(cues,work,preset,provider) {
     const marks=JSON.parse(stdout);
     if(!Array.isArray(marks)||marks.length!==cues.length) return {problem:'speech timing response was incomplete'};
     for(const [index,cue] of cues.entries()) {
-      cue.words=marks[index];
+      const entry=marks[index];
+      if(!chapters) {
+        cue.words=entry;
+        continue;
+      }
+      if(!/^edge-(?:chapter-)?\d+\.mp3$/.test(entry?.file)||!Array.isArray(entry.words)) {
+        return {problem:'speech timing response contained an invalid audio file'};
+      }
+      cue.destination=path.join(work,entry.file);
+      cue.words=entry.words;
+      if(Number.isFinite(entry.startMs)&&Number.isFinite(entry.endMs)&&entry.startMs>=0&&entry.endMs>entry.startMs) {
+        cue.sourceRange={start:entry.startMs/1000,duration:(entry.endMs-entry.startMs)/1000};
+      }
     }
     return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
       timingSource:edge?'edge-word-boundary':'kokoro-token-alignment'};
@@ -75,6 +90,7 @@ async function offlineSpeech(cues, work, preset) {
   for(const cue of cues) {
     cue.destination=path.join(work,'offline-'+cue.index+(mac?'.aiff':'.wav'));
     delete cue.words;
+    delete cue.sourceRange;
     await rm(cue.destination,{force:true});
   }
   try {
@@ -144,6 +160,7 @@ export async function normalizedSpeech(cue,work,tempo=1) {
   const output=path.join(work,(adjusted?'paced-':'pcm-')+cue.index+'.raw');
   await run(binaries().ffmpeg,[...speechDecodeArgs,
     ...(adjusted?['-f','s16le','-ar',String(speechRate),'-ac','1']:[]),'-i',adjusted?cue.pcm:cue.destination,
+    ...(!adjusted&&cue.sourceRange?['-ss',String(cue.sourceRange.start),'-t',String(cue.sourceRange.duration)]:[]),
     ...(adjusted?['-af','atempo='+tempo.toFixed(6)]:[]),'-ar',String(speechRate),'-ac','1','-f','s16le',output],
   {timeout:12000});
   const verified=inspectSpeechPcm(await readFile(output));

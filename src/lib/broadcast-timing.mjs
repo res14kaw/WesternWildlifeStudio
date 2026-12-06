@@ -14,9 +14,11 @@ export function planNarrationTimeline(project,scenes,fps) {
         timingSource:cues[index].timingSource??'none'}));
     }};
   }
-  if(!declared.every(duration=>Number.isFinite(duration)&&duration>=3&&duration<=5)||
+  const minimum=scenes.some(scene=>scene.chapterId)?4:3;
+  const maximum=minimum===4?7:5;
+  if(!declared.every(duration=>Number.isFinite(duration)&&duration>=minimum&&duration<=maximum)||
       Math.abs(declared.reduce((sum,duration)=>sum+duration,0)-seconds)>.5/fps) {
-    throw new Error('Narrated micro-scenes must cover the program in 3–5 second cuts.');
+    throw new Error(`Narrated scenes must cover the program in ${minimum}–${maximum} second cuts.`);
   }
   let elapsed=0;
   const slots=declared.map(duration=>{

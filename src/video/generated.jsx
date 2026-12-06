@@ -8,6 +8,7 @@ import {AbsoluteFill, Easing, Img, interpolate, Sequence, spring, useCurrentFram
 import {useMemo} from 'react';
 import {BrandMark, BroadcastGrade, BroadcastMedia, clipWindow, clipsFor, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
 import {subjectVisualShots} from './subject-media.mjs';
+import {broadcastSceneSpans,sceneChapter} from './broadcast-scenes.mjs';
 
 const palettes = {
   editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
@@ -15,6 +16,28 @@ const palettes = {
   cinematic: {bg:'#161727', stage:'#252637', line:'#444863', accent:'#d1b8ff', text:'#fff4f7', soft:'#cccadc'},
   archival: {bg:'#201c19', stage:'#382d26', line:'#6c5441', accent:'#f3c688', text:'#fbf0d8', soft:'#e1c9ae'},
 };
+
+const broadcastLooks={
+  archival:{...palettes.archival,heading:'Cambria, Georgia, serif',body:'Arial, sans-serif',grain:true},
+  explanatory:{...palettes.explanatory,heading:'"Segoe UI", Arial, sans-serif',body:sans},
+  cinematic:{...palettes.cinematic,heading:serif,body:'"Segoe UI", Arial, sans-serif'},
+  nature:{bg:'#0e1917',stage:'#1d3029',line:'#395044',accent:'#ffd283',text:'#fff8e7',soft:'#c6d4ca',heading:serif,body:sans},
+  playful:{bg:'#1e1b28',stage:'#35243c',line:'#5e4160',accent:'#ffd17a',text:'#fff8e6',soft:'#f0d9f3',heading:'"Trebuchet MS", sans-serif',body:'"Segoe UI", Arial, sans-serif'},
+  editorial:{...palettes.editorial,heading:serif,body:sans},
+};
+
+function broadcastLook(plan) {
+  const style=[plan.theme?.label??plan.theme,plan.genre,plan.style].join(' ');
+  const selected=[[/archiv|histor/i,'archival'],[/playful|kid|child/i,'playful'],[/nature|wildlife/i,'nature'],[/science|explain/i,'explanatory']]
+    .find(([pattern])=>pattern.test(style))?.[1]??plan.style;
+  const fallback=broadcastLooks[selected]??broadcastLooks.editorial;
+  const custom=plan.theme?.palette;
+  const fonts=plan.theme?.fonts;
+  if(!custom) return fallback;
+  return {...fallback,bg:custom.bg??fallback.bg,stage:custom.stage??fallback.stage,soft:custom.muted??fallback.soft,
+    line:custom.accent2??fallback.line,text:custom.text??fallback.text,accent:custom.accent??fallback.accent,
+    heading:fonts?.heading??fallback.heading,body:fonts?.body??fallback.body};
+}
 
 const motifs = [
   [/\b(?:comet|moon|orbit|planet|mars|saturn|jupiter|gravity|eclipse|asteroid|galaxy|solar system)\w*\b/i, Orbit],
@@ -319,13 +342,17 @@ function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, timing
   );
 }
 
-function broadcastAsset(assets, scene, sceneSeconds) {
+function broadcastAsset(assets, scene, sceneSeconds, previous) {
   const matches=(asset)=>asset.sceneId===scene.sceneId||asset.sceneIds?.includes(scene.sceneId);
   const unassigned=(asset)=>!asset.sceneId&&!asset.sceneIds?.length;
   const clips=clipsFor(assets).filter(asset=>clipWindow(asset).seconds>=sceneSeconds*.55+.12);
   const photos=photosFor(assets);
-  const clip=clips.find(matches) || (scene.beatType==='hook'?clips.find(unassigned):null);
-  return clip?{asset:clip,clip:true}:{asset:photos.find(matches) || (scene.beatType==='hook'||!scene.sceneId?photos.find(unassigned):null),clip:false};
+  const footage=clips.map(asset=>({asset,clip:true}));
+  const stills=photos.map(asset=>({asset,clip:false}));
+  const pool=scene.mediaPreference==='archival_photo'||scene.mediaPreference==='diagram'?[...stills,...footage]:[...footage,...stills];
+  const available=pool.filter(({asset})=>(asset.sha256??asset.url)!==previous);
+  return available.find(({asset})=>matches(asset)) ??
+    (scene.mediaPreference!=='diagram'?available.find(({asset})=>unassigned(asset)):null) ?? {};
 }
 
 function BroadcastCaptions({scene,timing,elapsedMs,palette,useEstimatedWords}) {
@@ -345,23 +372,27 @@ function BroadcastCaptions({scene,timing,elapsedMs,palette,useEstimatedWords}) {
   }}>{index?' ':''}{text.trim()}</span>);
 }
 
-function BroadcastShot({project,scene,assets,subjectVisual,elapsed,span,thumbnail,hold,plan,palette,title}) {
+function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,plan,palette,title,chapterStart}) {
   const {fps,width,height}=useVideoConfig();
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
   const smooth=Easing.bezier(.3,.22,.38,.96)(phase);
-  const {asset,clip}=subjectVisual??broadcastAsset(assets,scene,span/fps);
-  const camera=scene.cameraMotion;
+  const {asset,clip,contextual}=shot;
+  const camera=scene.cameraMove??scene.cameraMotion;
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*4;
   const zoom=camera==='pull-back'?1.095-smooth*.075:camera==='hold'?1.015:1.02+smooth*.065;
-  const motion=`translate3d(${x}%, 0, 0) scale(${zoom})`;
-  const heading=thumbnail?project.coverTitle||title:scene.heading;
+  const y=camera==='hold'?0:(smooth-.5)*1.6;
+  const motion=`translate3d(${x}%, ${y}%, 0) scale(${zoom})`;
+  const backgroundMotion=`translate3d(${-x*.63}%, ${-y*.4}%, 0) scale(${1.15+smooth*.03})`;
+  const chapterTitle=chapterStart?scene.chapterTitle:null;
+  const chapterCard=chapterTitle&&elapsed<fps*1.65;
+  const heading=thumbnail?project.coverTitle||title:chapterCard?chapterTitle:scene.heading;
   const coverInset=project.coverSide==='right'?'27% 5% 10% 57%':'29% 42% 10% 5%';
-  const photoNote=asset?(clip?'Source footage':'Source photo'):plan.fictional?'Animated fiction':'Illustration';
+  const photoNote=contextual?'Editorial context':asset?(clip?'Source footage':'Source photo'):plan.fictional?'Animated fiction':'Illustration';
   const safe=portrait?76:thumbnail?64:105;
-  const story=scene.beatType==='hook'||scene.beatType==='climax';
+  const fact=String(scene.factCallout??scene.fact??'').trim().slice(0,110);
   return <AbsoluteFill style={{overflow:'hidden',background:palette.bg,color:palette.text}}>
-    {asset?<BroadcastMedia asset={asset} clip={clip} sceneSeconds={span/fps} motion={motion} still={thumbnail} hold={hold} />:
+    {asset?<BroadcastMedia asset={asset} clip={clip} sceneSeconds={span/fps} motion={motion} backgroundMotion={backgroundMotion} still={thumbnail} hold={hold} />:
       <>
         <AbsoluteFill style={{background:`radial-gradient(ellipse at ${45+smooth*13}% 37%,${palette.stage},${palette.bg} 69%)`}} />
         <AbsoluteFill style={{
@@ -370,21 +401,32 @@ function BroadcastShot({project,scene,assets,subjectVisual,elapsed,span,thumbnai
         }}><PanelArtwork scene={scene} title={title} phase={phase} sequenceProgress={phase} palette={palette} /></AbsoluteFill>
       </>
     }
-    <BroadcastGrade phase={phase} />
+    <BroadcastGrade phase={phase} archival={palette.grain} />
     <div style={{position:'absolute',left:safe,top:portrait?126:thumbnail?46:58}}>
       <BrandMark size={portrait?37:39} name={project.watermark} initial={project.watermark?.[0]} />
     </div>
     {thumbnail?<div style={{position:'absolute',inset:coverInset,display:'flex',alignItems:'end',
       background:asset?'radial-gradient(ellipse at 0 90%, #08131fba, transparent 90%)':undefined}}>
-      <div style={{...headingStyle(heading,true,true),textShadow:'0 4px 34px #04080b',lineHeight:1.02}}>{heading}</div>
+      <div style={{...headingStyle(heading,true,true),fontFamily:palette.heading,textShadow:'0 4px 34px #04080b',lineHeight:1.02}}>{heading}</div>
     </div>:<>
-      <div style={{position:'absolute',left:safe,top:portrait?231:190,right:portrait?170:'34%'}}>
+      <div style={{position:'absolute',left:safe,top:portrait?231:190,right:portrait?170:'34%',
+        ...(chapterCard?{width:'fit-content',maxWidth:portrait?'75%':'57%',padding:'16px 24px',
+          borderLeft:`4px solid ${palette.accent}`,backgroundColor:'#09111dd9',
+          opacity:interpolate(elapsed,[0,fps*.22,fps*1.42,fps*1.65],[.75,1,1,.7],easing)}:{}),
+      }}>
         {heading&&<div style={{
-          fontFamily:serif,fontWeight:700,fontSize:portrait?(heading.length>28?76:105):(heading.length>33?76:102),
+          fontFamily:palette.heading,fontWeight:700,fontSize:portrait?(heading.length>36?70:90):(heading.length>40?68:93),
           lineHeight:1.02,letterSpacing:'-.045em',textWrap:'balance',textShadow:'0 4px 34px #02070b',
         }}>{heading}</div>}
       </div>
-      <div style={{position:'absolute',left:safe,top:portrait?181:121}}><Eyebrow fontSize={story?21:20} color={palette.accent}>{photoNote}</Eyebrow></div>
+      <div style={{position:'absolute',left:safe,right:safe,top:portrait?181:121}}>
+        <Eyebrow fontSize={20} color={palette.accent}>{chapterCard?(contextual?'Chapter · Editorial context':'Chapter'):photoNote}</Eyebrow>
+      </div>
+      {fact&&<div style={{position:'absolute',left:safe,right:portrait?188:'34%',bottom:portrait?440:224,
+        opacity:interpolate(phase,[0,.19],[0,1],easing),maxWidth:1040,width:'fit-content',
+        padding:'12px 18px',borderLeft:`4px solid ${palette.accent}`,backgroundColor:'#0b1018e8',
+        color:palette.text,fontFamily:palette.body,fontSize:portrait?33:34,fontWeight:650,lineHeight:1.15,
+      }}>{fact}</div>}
     </>}
   </AbsoluteFill>;
 }
@@ -395,47 +437,51 @@ function BroadcastVideo({project,assets,thumbnail}) {
   const plan=assets.generatedPlan;
   const {scenes}=plan;
   const title=plan.title||project.subject||'';
-  const palette=palettes[plan.style]||palettes.editorial;
-  const strictShots=useMemo(()=>{
-    if(!project.requiresSubjectVisuals) return null;
-    return scenes.every(scene=>scene.subjectVisual)?scenes.map(scene=>scene.subjectVisual):subjectVisualShots(project,assets);
-  },[project,assets,scenes]);
-  const timings=assets.generatedAudio?.sceneTimings ?? [];
-  const timingTotal=timings.at(-1)?.endFrame;
-  const speed=timingTotal&&timings.length===scenes.length?durationInFrames/timingTotal:0;
-  const boundaries=(index)=>speed?Math.round(timings[index].startFrame*speed):Math.ceil(index*durationInFrames/scenes.length);
-  const ends=(index)=>speed?Math.round(timings[index].endFrame*speed):Math.ceil((index+1)*durationInFrames/scenes.length);
-  const timedIndex=speed?timings.findIndex(({endFrame})=>frame<Math.round(endFrame*speed)):-1;
-  const index=thumbnail?0:timedIndex>=0?timedIndex:Math.min(scenes.length-1,Math.floor(frame*scenes.length/durationInFrames));
-  const scene=scenes[index];
-  const start=thumbnail?0:boundaries(index);
-  const span=thumbnail?Math.max(fps*4,1):Math.max(1,ends(index)-start);
+  const palette=broadcastLook(plan);
+  const timings=assets.generatedAudio?.sceneTimings;
+  const programFrames=thumbnail?Math.max(scenes.length,Math.round(project.durationSeconds*fps)||scenes.length):durationInFrames;
+  const spans=useMemo(()=>broadcastSceneSpans(scenes,timings,programFrames),[scenes,timings,programFrames]);
+  const shots=useMemo(()=>{
+    if(project.requiresSubjectVisuals) {
+      return scenes.every(scene=>scene.subjectVisual)?scenes.map(scene=>scene.subjectVisual):subjectVisualShots(project,assets);
+    }
+    let previous;
+    return spans.map(({scene,start,end})=>{
+      const shot=broadcastAsset(assets,scene,(end-start)/fps,previous);
+      previous=shot.asset?.sha256??shot.asset?.url;
+      return shot;
+    });
+  },[project,assets,fps,scenes,spans]);
+  const index=thumbnail?0:spans.findIndex(({end})=>frame<end);
+  const {scene,start,end}=spans[index];
+  const span=thumbnail?fps*4:end-start;
   const elapsed=thumbnail?0:frame-start;
-  const transition=scene.transitionType;
+  const transition=scene.transition??scene.transitionType;
+  const chapterStart=sceneChapter(scene)!==sceneChapter(spans[index-1]?.scene??{});
   const enter=index>0&&transition!=='cut'
     ? Math.min(1,Math.max(0,spring({frame:elapsed,fps,durationInFrames:Math.round(fps*.27),
         config:{damping:22,stiffness:170,mass:.7,overshootClamping:true}}))) : 1;
   const slide=transition==='whip-pan'?`translateX(${(1-enter)*10}%)`:
     transition==='zoom-punch'?`scale(${1+(1-enter)*.09})`:undefined;
-  const speech=timings[index];
+  const speech=timings?.[index];
   const elapsedMs=frame*1000/fps;
-  const speaksNow=!strictShots||!speech||(speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70&&
+  const speaksNow=!speech||plan.narration===false||(speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70&&
     elapsedMs<=speech.voiceStartMs+speech.voiceDurationMs+180);
   const showSpeech=speaksNow&&(scene.narrationText||speech?.text||scene.caption);
+  const outgoing=spans[index-1];
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
-    {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={scenes[index-1]} assets={assets}
-      subjectVisual={strictShots?.[index-1]} elapsed={ends(index-1)-boundaries(index-1)}
-      span={ends(index-1)-boundaries(index-1)} thumbnail={false} hold plan={plan} palette={palette} title={title} />}
+    {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={outgoing.scene} shot={shots[index-1]}
+      elapsed={outgoing.end-outgoing.start} span={outgoing.end-outgoing.start} thumbnail={false} hold plan={plan} palette={palette} title={title} />}
     <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter,transform:slide}}>
-      <BroadcastShot project={project} scene={scene} assets={assets} elapsed={elapsed} span={span} thumbnail={thumbnail}
-        subjectVisual={strictShots?.[index]} plan={plan} palette={palette} title={title} />
+      <BroadcastShot project={project} scene={scene} shot={shots[index]} elapsed={elapsed} span={span} thumbnail={thumbnail}
+        plan={plan} palette={palette} title={title} chapterStart={chapterStart} />
     </Sequence>
     {!thumbnail&&showSpeech&&<div style={{
       position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,
       maxWidth:height>width?810:1340,width:'fit-content',boxSizing:'border-box',padding:'16px 22px',borderRadius:15,
-      background:'#0b1018e8',color:palette.text,fontFamily:sans,fontWeight:770,
+      background:'#0b1018e8',color:palette.text,fontFamily:palette.body,fontWeight:770,
       fontSize:height>width?50:52,lineHeight:1.15,textWrap:'pretty',
-    }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} useEstimatedWords={Boolean(strictShots)} /></div>}
+    }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} useEstimatedWords /></div>}
   </AbsoluteFill>;
 }
 

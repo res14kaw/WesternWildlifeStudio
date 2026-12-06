@@ -1,4 +1,6 @@
+import {createHash} from 'node:crypto';
 import {isMaleDeerSubject} from './production-mode.mjs';
+import {referenceGuide,researchStory,storyChapters} from './story-research.mjs';
 
 const styles = ['editorial', 'explanatory', 'cinematic', 'archival'];
 const kinds = ['opening', 'diagram', 'timeline', 'comparison', 'checklist', 'scene', 'summary'];
@@ -284,6 +286,14 @@ const cameras = ['push-in', 'pull-back', 'pan-left', 'pan-right', 'hold'];
 const transitions = ['cut', 'cross-dissolve', 'whip-pan', 'zoom-punch'];
 const effects = ['none', 'soft-hit', 'whoosh', 'rise'];
 const moods = ['curious', 'warm', 'playful', 'focused', 'tense', 'calm'];
+const looks = {
+  history:[['Archival Documentary','#161b1a','#35342a','#a99268','#d2b591','Georgia','Arial'],['Archive in Monochrome','#17191b','#343839','#abb7b6','#c8d5d4','Cambria','Arial']],
+  science:[['Modern Science Explainer','#101f26','#1f4052','#8bdfd3','#f4bd83','Georgia','Arial'],['Atmosphere Atlas','#101d2c','#293951','#a9d3f1','#bfa5e0','Cambria','Arial']],
+  kids:[['Playful Storybook','#22252b','#514051','#f7c15b','#fda787','Georgia','Arial'],['Paper Theater','#202a26','#3c5548','#eccc86','#f1a987','Trebuchet MS','Arial']],
+  nature:[['Cinematic Nature','#14241e','#344734','#c4d5a0','#dfb27c','Georgia','Arial'],['Twilight Field Notes','#182027','#3a4148','#d5bc94','#b9d1df','Cambria','Arial']],
+  editorial:[['Editorial Feature','#1e232c','#3e4554','#c4cce7','#ead3a6','Georgia','Arial'],['Studio Journal','#24252b','#454052','#e4c3a8','#d5ace0','Cambria','Arial']],
+};
+const genreMoods={history:['focused','calm','tense','curious','warm'],science:['curious','focused','warm'],kids:['playful','warm','curious'],nature:['calm','curious','warm'],editorial:['curious','focused','warm']};
 const stagedLooks = {
   opening:['the opening action in close-up', 'a tighter view of the opening detail', 'the immediate reaction'],
   diagram:['isolate one feature', 'trace the direction of change', 'show how the pieces connect'],
@@ -318,7 +328,7 @@ function anchorSlots(anchors, count) {
     index===0 || index===anchors.length-1 ? 0 : Math.max(1,wordsIn(anchor.caption).length/10));
   for(let index=anchors.length; index<count; index++){
     const next=assigned.reduce((leader,slots,position)=>
-      weights[position]/slots>weights[leader]/assigned[leader] ? position : leader,1);
+      weights[position]/slots>weights[leader]/assigned[leader] ? position : leader,assigned.length>2?1:0);
     assigned[next]++;
   }
   return assigned;
@@ -327,9 +337,10 @@ function anchorSlots(anchors, count) {
 function fitAnchors(anchors, count) {
   const fitted=anchors.slice();
   while(fitted.length>count){
-    const index=fitted.slice(1,-2).reduce((best,anchor,position)=>
-      wordsIn(anchor.caption+' '+fitted[position+2].caption).length<
-        wordsIn(fitted[best].caption+' '+fitted[best+1].caption).length ? position+1 : best,1);
+    const start=fitted.length>=4&&count>=2?1:0;
+    const indexes=Array.from({length:fitted.length-(start?3:1)},(_,position)=>position+start);
+    const index=indexes.reduce((best,position)=>wordsIn(fitted[position].caption+' '+fitted[position+1].caption).length<
+      wordsIn(fitted[best].caption+' '+fitted[best+1].caption).length?position:best,start);
     const first=fitted[index];
     const second=fitted[index+1];
     fitted.splice(index,2,{
@@ -340,48 +351,167 @@ function fitAnchors(anchors, count) {
   return fitted;
 }
 
-function broadcastPlan(project, plan, learnedTransition) {
-  const seconds=project.durationSeconds;
-  if(project.productionMode!=='universal_studio' || !Number.isInteger(seconds) || seconds<30) return plan;
-  const count=Math.min(Math.floor(seconds/3),Math.max(Math.round(seconds/4),plan.scenes.length));
-  const anchors=fitAnchors(plan.scenes,count);
-  const assigned=anchorSlots(anchors,count);
-  const subject=text(project.primarySubject || project.subject || plan.title,78);
-  const preferredTransition=transitions.includes(learnedTransition)?learnedTransition:undefined;
-  const mood=plan.style==='cinematic' ? (plan.fictional ? 'playful' : 'calm')
-    : plan.style==='explanatory' ? 'focused' : 'curious';
-  let cursor=0;
-  let time=0;
-  const scenes=anchors.flatMap((anchor,anchorIndex)=>{
+function projectGenre(project,plan) {
+  if(plan.genre) return plan.genre;
+  if(/\b(?:kids?|toddlers?|preschool|bedtime stor(?:y|ies)|storybook)\b/iu.test(project.prompt)||plan.fictional) return 'kids';
+  if(plan.style==='archival') return 'history';
+  if(plan.style==='explanatory') return 'science';
+  if(plan.style==='cinematic'||project.style==='field') return 'nature';
+  return 'editorial';
+}
+
+function projectLook(genre,seed,avoidThemes=[]) {
+  const variants=looks[genre];
+  const idFor=label=>label.toLowerCase().replaceAll(' ','-');
+  const available=variants.filter(([label])=>!avoidThemes.includes(idFor(label)));
+  const choices=available.length?available:variants;
+  const [label,bg,stage,accent,accent2,heading,body]=choices[seed%choices.length];
+  return {id:idFor(label),label,palette:{bg,stage,accent,accent2,text:'#fff8ee',muted:'#cdd2cf'},fonts:{heading,body}};
+}
+
+function standardChapters(plan,seconds) {
+  const size=plan.scenes.length;
+  const count=seconds>=480?Math.min(8,size):seconds>=90?Math.min(3,size):1;
+  return Array.from({length:count},(_,index)=>{
+    const anchors=plan.scenes.slice(Math.floor(index*size/count),Math.floor((index+1)*size/count));
+    return {title:count===1?plan.title:anchors[0].heading,anchors};
+  });
+}
+
+function chapterAssignments(chapters,count,prioritizeFacts) {
+  const assigned=chapters.map(()=>1);
+  const average=count/chapters.length;
+  for(let index=chapters.length;index<count;index++){
+    const available=({anchors},position)=>prioritizeFacts&&assigned[position]>=anchors.length?0:average/assigned[position];
+    const candidates=chapters.map(available);
+    const options=candidates.some(Boolean)?candidates:assigned.map(slots=>average/slots);
+    const next=options.indexOf(Math.max(...options));
+    assigned[next]++;
+  }
+  return assigned;
+}
+
+function sceneChapter(anchor,id,chapterTitle) {
+  return {...anchor,chapterId:id,chapterTitle};
+}
+
+function expandChapter(chapter,size,index,offset) {
+  const anchors=fitAnchors(chapter.anchors,size);
+  const assigned=anchorSlots(anchors,size);
+  const chapterId='chapter-'+String(index+1).padStart(2,'0');
+  return anchors.flatMap((anchor,anchorIndex)=>{
     const slots=assigned[anchorIndex];
     const parts=sentenceCuts(anchor.caption,slots);
     return Array.from({length:slots},(_,shot)=>{
-      const index=cursor++;
-      const endTime=Math.round((index+1)*seconds/count);
-      const durationSeconds=endTime-time;
-      time=endTime;
-      const beatType=index===0?'hook':index===count-1?'outro':index===Math.round(count*.73)?'climax':'body';
       const part=parts.findIndex((_,partIndex)=>shot===Math.floor(partIndex*slots/parts.length));
-      const narrationText=parts[part] ?? '';
-      const detail=anchor.visual.split(' · ').at(-1);
-      const alternate=stagedLooks[anchor.kind][(shot-1+anchorIndex)%3];
+      const alternate=stagedLooks[anchor.kind]?.[(shot-1+anchorIndex)%3]??'hold on the subject';
       const visual=shot===0?anchor.visual:text(anchor.visual+' · '+alternate,132);
-      const cameraMotion=anchor.cameraMotion ?? cameras[(index+Number(anchor.kind==='scene'))%cameras.length];
-      const transitionType=anchor.transitionType ?? (beatType==='body'?preferredTransition:undefined) ??
-        (beatType==='hook'?'cut':beatType==='climax'?'zoom-punch':
-        plan.style==='cinematic'?'cross-dissolve':index%4===2?'whip-pan':'cut');
-      const sfxCue=anchor.sfxCue ?? (beatType==='hook'?'soft-hit':beatType==='climax'?'rise':
-        transitionType==='whip-pan'&&shot===0?'whoosh':'none');
-      const actionQuery=[subject,text(detail,60)].join(' ');
-      return {...anchor,caption:narrationText,visual,sceneId:'scene-'+String(index+1).padStart(3,'0'),beatType,
-        narrationText,videoSearchQueries:queryList([...(anchor.videoSearchQueries??[]),actionQuery,subject+' footage',subject]),
-        imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),actionQuery,subject+' photo',subject]),
-        cameraMotion,transitionType,sfxCue,musicMood:anchor.musicMood ?? mood,durationSeconds,
-        sourceSceneIndex:anchorIndex,
-      };
+      return sceneChapter({...anchor,caption:parts[part]??'',visual,sourceSceneIndex:offset+anchorIndex},chapterId,chapter.title);
     });
   });
-  return {...plan,pacing:{minSceneSeconds:3,maxSceneSeconds:5,hookSceneId:scenes[0].sceneId},scenes};
+}
+
+function chooseAnchors(chapter,slots) {
+  if(chapter.anchors.length<=slots) return chapter;
+  const curated=chapter.anchors.filter(anchor=>!anchor.researchExcerpt);
+  if(curated.length>=slots) {
+    return {...chapter,anchors:Array.from({length:slots},(_,index)=>curated[Math.round(index*(curated.length-1)/Math.max(1,slots-1))])};
+  }
+  const references=chapter.anchors.filter(anchor=>anchor.researchExcerpt);
+  const room=slots-curated.length;
+  const sampled=Array.from({length:room},(_,index)=>references[Math.floor(index*references.length/room)]);
+  return {...chapter,anchors:[...curated,...sampled]};
+}
+
+function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
+  const seconds=project.durationSeconds;
+  if(project.productionMode!=='universal_studio'||!Number.isInteger(seconds)||seconds<4) return plan;
+  const legacyDeer=isMaleDeerSubject(project.prompt)&&seconds===42;
+  const authoredCuts=plan.researchChapters?0:Math.min(plan.scenes.length,Math.round(seconds/5));
+  const count=Math.max(Math.ceil(seconds/7),Math.min(400,Math.floor(seconds/4),
+    Math.max(authoredCuts,Math.round(seconds/(legacyDeer?4:5.8)))));
+  const genre=projectGenre(project,plan);
+  const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
+  const subject=text(project.primarySubject||project.subject||plan.title,78);
+  const preferredTransition=transitions.includes(learnedTransition)?learnedTransition:undefined;
+  const {researchChapters,...visiblePlan}=plan;
+  const chapters=(researchChapters??standardChapters(plan,seconds)).slice(0,count);
+  const assigned=chapterAssignments(chapters,count,Boolean(researchChapters));
+  let offset=0;
+  const sections=chapters.flatMap((chapter,index)=>{
+    const planned=researchChapters?chooseAnchors(chapter,assigned[index]):chapter;
+    const scenes=expandChapter(planned,assigned[index],index,offset);
+    offset+=planned.anchors.length;
+    return scenes;
+  });
+  const chapterPlan=[];
+  const scenes=sections.map((anchor,index)=>{
+    const startSeconds=Math.round(index*seconds/count);
+    const durationSeconds=Math.round((index+1)*seconds/count)-startSeconds;
+    const chapterStart=anchor.chapterId!==sections[index-1]?.chapterId;
+    if(chapterStart) chapterPlan.push({chapterId:anchor.chapterId,title:anchor.chapterTitle,startSeconds,durationSeconds:0});
+    chapterPlan.at(-1).durationSeconds+=durationSeconds;
+    const beatType=index===0?'hook':index===count-1?'outro':index===Math.min(count-2,Math.round(count*.73))?'climax':'body';
+    const detail=anchor.visual.split(' · ').at(-1);
+    const actionQuery=[subject,text(detail,75)].join(' ');
+    const specificQueries=anchor.exactVisualEntities?.length?anchor.exactVisualEntities:[actionQuery];
+    const exactVisualEntities=queryList([...specificQueries,...(anchor.videoSearchQueries??[])]);
+    const fallbackSearchTerms=queryList([...(anchor.fallbackSearchTerms??[]),...(anchor.imageFallbackQueries??[]),subject]);
+    const cameraMove=anchor.cameraMotion??cameras[(index+seed+Number(anchor.kind==='scene'))%cameras.length];
+    const transition=anchor.transitionType??(beatType==='body'?preferredTransition:undefined)??
+      (beatType==='hook'?'cut':beatType==='climax'?'zoom-punch':
+        chapterStart||['archival','cinematic'].includes(plan.style)&&index%2!==0?'cross-dissolve':(index+seed)%5===2?'whip-pan':'cut');
+    const sfxCue=anchor.sfxCue??(beatType==='hook'?'soft-hit':beatType==='climax'?'rise':
+      transition==='whip-pan'?'whoosh':'none');
+    const musicMoods=genreMoods[genre];
+    return {...anchor,sceneId:'scene-'+String(index+1).padStart(3,'0'),beatType,chapterStart,
+      narrationText:anchor.caption,exactVisualEntities,fallbackSearchTerms,
+      mediaPreference:anchor.mediaPreference??(anchor.kind==='diagram'?'diagram':genre==='history'?'archival_photo':'video'),
+      videoSearchQueries:queryList([...(anchor.videoSearchQueries??[]),...exactVisualEntities,subject+' footage',subject]),
+      imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),...exactVisualEntities,...fallbackSearchTerms,subject+' photo',subject]),
+      cameraMove,cameraMotion:cameraMove,transition,transitionType:transition,sfxCue,
+      musicMood:anchor.musicMood??musicMoods[(chapterPlan.length-1+seed)%musicMoods.length],durationSeconds,
+    };
+  });
+  return {...visiblePlan,genre,theme:projectLook(genre,seed,avoidThemes),chapters:chapterPlan,scenes,
+    pacing:{minSceneSeconds:legacyDeer?3:4,maxSceneSeconds:legacyDeer?5:7,hookSceneId:scenes[0].sceneId},
+  };
+}
+
+function factHeading(query,chapterTitle) {
+  if(!query||query.toLowerCase().includes('diagram')&&query.split(' ').length>10) return chapterTitle;
+  return text(initial(query.replace(/\b(?:archival|timelapse|development|diagram|illustration|photograph|NOAA|NASA)\b/giu,'')
+    .replace(/\s+/gu,' ').trim()),52)||chapterTitle;
+}
+
+function sourcedAnchors(chapter,context) {
+  return chapter.beats.map(([caption,query,preference,researchExcerpt=false])=>{
+    const heading=researchExcerpt?chapter.title:factHeading(query,chapter.title);
+    const kind=preference==='diagram'?'diagram':researchExcerpt?'timeline':'scene';
+    return {...scene(heading,caption,query,kind),caption,exactVisualEntities:[query],fallbackSearchTerms:[context],
+      mediaPreference:preference,researchExcerpt};
+  });
+}
+
+function sourcedPlan(project,baseline,guide,article) {
+  const seconds=project.durationSeconds;
+  const inferred=projectGenre(project,baseline);
+  const genre=inferred==='kids'?'kids':guide?.genre??inferred;
+  const chapters=storyChapters({guide,article,seconds,genre});
+  if(!chapters.length) return null;
+  const context=guide?.context??article.title;
+  const researchChapters=chapters.map(chapter=>({title:chapter.title,anchors:sourcedAnchors(chapter,context)}));
+  const uniqueNarration=researchChapters.reduce((total,chapter)=>total+chapter.anchors.length,0);
+  if(guide&&seconds>=480&&uniqueNarration<Math.ceil(seconds/7)) {
+    throw new Error('The available references for '+guide.title+' cannot support '+Math.round(seconds/60)+
+      ' minutes of distinct narration. Restore Wikimedia access or request a shorter runtime.');
+  }
+  if(!guide&&uniqueNarration<Math.max(3,Math.floor(seconds/12))) return null;
+  const references=[...(guide?.references??[]),...(article?.references??[article?.reference]).filter(Boolean)];
+  return {...baseline,title:guide?.title??baseline.title,genre,style:genre==='history'?'archival':
+    genre==='nature'?'cinematic':'explanatory',provider:article?'local-research':'local',references,researchChapters,
+    scenes:researchChapters.flatMap(({anchors})=>anchors),
+  };
 }
 
 const string = {type:'string'};
@@ -469,25 +599,33 @@ async function generateStoryboard(endpoint, payload, {headers = {}, timeout, ext
 }
 
 export async function createCreativePlan(project, {
-  geminiKey, useGemini = false, useOllama = true, fetchImpl = globalThis.fetch, transition,
+  geminiKey,useGemini=false,useOllama=true,useResearch=true,fetchImpl=globalThis.fetch,researchFetch=fetchImpl,transition,avoidThemes,
 } = {}) {
   const universal=project.productionMode==='universal_studio';
+  const finalize=plan=>broadcastPlan(project,plan,transition,avoidThemes);
   if(universal && project.requiresSubjectVisuals && isMaleDeerSubject(project.prompt)) {
-    return broadcastPlan(project,maleDeerGuide(),transition);
+    return finalize(maleDeerGuide());
   }
   // Keep these fixed explanations synchronized with the matching diagrams.
   if(universal && !userSteps(project.prompt).length){
-    if(standardAirplaneGuide.test(project.subject ?? '')) return broadcastPlan(project,airplaneGuide(),transition);
+    if(standardAirplaneGuide.test(project.subject ?? '')) return finalize(airplaneGuide());
     if(explanation.test(project.prompt) && paperAirplaneFlight.test(project.prompt) && asksAboutFlight.test(project.prompt)){
-      return broadcastPlan(project,airplaneGlide(),transition);
+      return finalize(airplaneGlide());
     }
     if(moonPhases.test(project.prompt) && explanation.test(project.prompt) &&
       !explicitFiction.test(project.prompt) && !/\b(?:eclipses?|tides?)\b/iu.test(project.prompt)){
-      return broadcastPlan(project,moonPhaseGuide(),transition);
+      return finalize(moonPhaseGuide());
     }
   }
 
   const baseline = localPlan(project);
+  if(universal&&!baseline.fictional&&!userSteps(project.prompt).length) {
+    const guide=referenceGuide(project.prompt);
+    const needsResearch=guide||!instructional.test(project.prompt)&&!comparison.test(project.prompt)&&!rankedList.test(project.prompt);
+    const article=useResearch&&needsResearch?await researchStory(project,guide,researchFetch):null;
+    const grounded=guide||article?sourcedPlan(project,baseline,guide,article):null;
+    if(grounded) return finalize(grounded);
+  }
   const scriptInstruction=universal?broadcastInstruction:instruction;
   const brief = JSON.stringify({
     brief:text(project.prompt, 600), subject:baseline.title, fictional:baseline.fictional, format:project.format,
@@ -506,7 +644,7 @@ export async function createCreativePlan(project, {
       extract:answer => answer.candidates?.[0]?.content?.parts
         ?.filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join(''),
     });
-    if (plan) return broadcastPlan(project,plan,transition);
+    if (plan) return finalize(plan);
   }
 
   if (useOllama) {
@@ -519,8 +657,8 @@ export async function createCreativePlan(project, {
       timeout:65000, fetchImpl, baseline, provider:'ollama', prompt:project.prompt, universal,
       extract:answer => answer.message?.content,
     });
-    if (plan) return broadcastPlan(project,plan,transition);
+    if (plan) return finalize(plan);
   }
 
-  return broadcastPlan(project,baseline,transition);
+  return finalize(baseline);
 }

@@ -185,6 +185,86 @@ test('the strict deer search reports safe per-provider HTTP failures when no vis
   assert.doesNotMatch(detail,/private api key/);
 });
 
+function publicFixturePhoto(label,description,{mime='image/jpeg',extra={}}={}) {
+  const title='File:'+label+(mime==='image/svg+xml'?'.svg':'.jpg');
+  const filename=encodeURIComponent(title.slice(5));
+  return {title,imageinfo:[{width:1200,height:900,mime,size:215_000,
+    url:'https://upload.wikimedia.org/wikipedia/commons/1/11/'+filename,
+    descriptionurl:'https://commons.wikimedia.org/wiki/'+encodeURI(title),
+    extmetadata:{LicenseUrl:{value:licenseUrl},Artist:{value:'Fixture photographer'},ImageDescription:{value:description}},...extra}]};
+}
+
+test('beat media groups shared entity requests and keeps exact, context and diagrams separate',async()=>{
+  const requests=[];
+  const providers=visualSources([],requests);
+  const original=providers.getJson;
+  providers.getJson=async(url,params)=>{
+    if(url!=='https://commons.wikimedia.org/w/api.php')return original(url,params);
+    requests.push({url,params});
+    const lookup=params.gsrsearch??'';
+    const pages=lookup.startsWith('cloud formation filetype:bitmap')?[
+      publicFixturePhoto('Molecular Cloud Formation','A stellar gas simulation of cloud formation.'),
+      publicFixturePhoto('Cloud formation at a weather front','Cloud formation in Earth’s atmosphere.'),
+    ]:lookup.startsWith('water cycle evaporation diagram filetype:drawing')?[
+      publicFixturePhoto('Aquarium Nitrogen Cycle','This aquarium chart is compared with water cycle evaporation.'),
+      publicFixturePhoto('Water cycle evaporation diagram','Evaporation and the water cycle',{mime:'image/svg+xml',extra:{thumbwidth:1920,thumbheight:1440,
+        thumburl:'https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/WaterCycle.svg/1920px-WaterCycle.svg.png'}}),
+    ]:lookup.startsWith('cumulus cloud filetype:bitmap')?[
+      publicFixturePhoto('Cumulus clouds above a field','A meteorological cumulus cloud over the open ground.'),
+    ]:[];
+    return {query:{pages}};
+  };
+  providers.validateVisual=async asset=>({asset:{...asset,sha256:asset.mediaUrl,url:'/cache/'+asset.mediaUrl.split('/').at(-1)}});
+  const scene=(sceneId,primary,fallback,mediaPreference)=>({sceneId,exactVisualEntities:[primary],fallbackSearchTerms:[fallback],mediaPreference});
+  const out=await discoverUniversalVisuals({productionMode:'universal_studio',prompt:'How clouds come together',subject:'Cloud formation',
+    generatedPlan:{genre:'science',scenes:[scene('first','Cloud formation','Cloud','archival_photo'),
+      scene('repeat','Cloud formation','Cloud','archival_photo'),scene('cycle','Water cycle evaporation diagram','Water cycle','diagram'),
+      scene('missing','Cumulus cloud condensation','Cumulus cloud','archival_photo')]}},{},providers);
+  assert.equal(requests.filter(({params})=>params.gsrsearch?.startsWith('cloud formation filetype:bitmap')).length,1);
+  assert.deepEqual(out.photos.map(item=>item.label).sort(),['Cloud formation at a weather front','Cumulus clouds above a field','Water cycle evaporation diagram']);
+  assert.deepEqual(out.photos.find(item=>item.label.startsWith('Cloud formation')).sceneIds,['first','repeat']);
+  const illustration=out.photos.find(item=>item.label.startsWith('Water cycle'));
+  assert.deepEqual(illustration.sceneIds,['cycle']);
+  assert.match(illustration.mediaUrl,/\.svg\.png$/);
+  const context=out.photos.find(item=>item.label.startsWith('Cumulus clouds'));
+  assert.deepEqual(context.contextSceneIds,['missing']);
+  assert.deepEqual(context.sceneIds,[]);
+  assert.equal(context.visualMatch,'related-scene');
+  assert.ok(out.discovery.find(row=>row.query==='cloud formation').verifiedMatches);
+});
+
+test('archival preferred footage needs verified public-domain metadata from a known collection',async()=>{
+  const requests=[];
+  const providers=visualSources([],requests);
+  const original=providers.getJson;
+  providers.getJson=async(url,params)=>{
+    if(url==='https://archive.org/advancedsearch.php') {
+      requests.push({url,params});
+      return {response:{docs:[{identifier:'good'},{identifier:'unverified'},{identifier:'restricted'}]}};
+    }
+    if(url.startsWith('https://archive.org/metadata/')) {
+      const item=url.split('/').at(-1);
+      return {metadata:{title:'John F Kennedy inauguration, 1961',description:'National Archives footage of the oath of office.',
+        creator:'National Archives',collection:['universal_newsreels'],date:'1961',rights:item==='unverified'?'':item==='restricted'?'All rights reserved':'Public domain'},
+        files:[{name:item+'.mp4',source:'original',size:1_280_000,width:640,height:360}]};
+    }
+    return original(url,params);
+  };
+  const validation=[];
+  providers.validateVisual=async asset=>{
+    validation.push(asset.mediaUrl);
+    return {asset:{...asset,sha256:asset.mediaUrl,duration:10,url:'/cache/archival.mp4'}};
+  };
+  const out=await discoverUniversalVisuals({productionMode:'universal_studio',prompt:'Historical film about JFK',subject:'John F Kennedy',
+    generatedPlan:{genre:'archival',scenes:[{sceneId:'oath',exactVisualEntities:['JFK inauguration 1961'],mediaPreference:'video'}]}},{},providers);
+  assert.deepEqual(validation,['https://archive.org/download/good/good.mp4']);
+  assert.equal(out.clips[0].provider,'Internet Archive');
+  assert.equal(out.clips[0].license,'Public domain');
+  assert.deepEqual(out.clips[0].sceneIds,['oath']);
+  assert.equal(broadcastVisualRejection(640,360,true),null);
+  assert.equal(broadcastVisualRejection(639,480,true),'low-resolution');
+});
+
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{
   const requests=[];
   const intent={

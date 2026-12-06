@@ -118,7 +118,7 @@ test('microbeat plans cover the entire short and landscape timeline with a disti
     ['Make a 20-minute original story about an owl that finds a bell in a forest',1200],
   ]){
     const project=parsePrompt(prompt);
-    const plan=await createCreativePlan(project,{useOllama:false});
+    const plan=await createCreativePlan(project,{useOllama:false,useResearch:false});
     assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),duration);
     assert.equal(plan.scenes[0].beatType,'hook');
     assert.equal(plan.scenes.at(-1).beatType,'outro');
@@ -127,7 +127,7 @@ test('microbeat plans cover the entire short and landscape timeline with a disti
     assert.ok(plan.scenes.some(scene=>scene.beatType==='climax'));
     assert.ok(new Set(plan.scenes.map(scene=>scene.cameraMotion)).size>1);
     for(const scene of plan.scenes){
-      assert.ok(scene.durationSeconds>=3&&scene.durationSeconds<=5);
+      assert.ok(scene.durationSeconds>=4&&scene.durationSeconds<=7);
       assert.ok(scene.videoSearchQueries.length>=2&&scene.imageFallbackQueries.length>=2);
       assert.equal(scene.narrationText,scene.caption);
       for(const field of ['cameraMotion','transitionType','sfxCue','musicMood']){
@@ -143,6 +143,50 @@ test('microbeat plans cover the entire short and landscape timeline with a disti
       assert.doesNotMatch(plan.scenes.at(-1).visual,/folding|center crease/i);
     }
   }
+});
+
+test('the researched cloud and JFK briefs preserve distinct factual spokes and frame-ready chapter metadata',async()=>{
+  for(const [prompt,genre,chapterCount,voiceFact,reference] of [
+    ['How clouds come together','science',4,/pressure around it falls|reaches saturation/,/noaa.gov/],
+    ['A 2-minute historical brief on President John F. Kennedy','history',5,/missile sites|naval quarantine/,/jfklibrary.org/],
+  ]) {
+    const project=parseOpenIntent(prompt);
+    const plan=await createCreativePlan(project,{useOllama:false,useResearch:false});
+    assert.equal(plan.genre,genre);
+    assert.equal(plan.chapters.length,chapterCount);
+    assert.equal(plan.chapters.reduce((sum,chapter)=>sum+chapter.durationSeconds,0),120);
+    assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),120);
+    assert.equal(new Set(plan.scenes.map(scene=>scene.exactVisualEntities[0])).size,plan.scenes.length);
+    assert.ok(plan.scenes.every(scene=>scene.narrationText&&scene.chapterId&&scene.chapterTitle&&scene.cameraMove&&scene.transition&&
+      scene.musicMood&&scene.mediaPreference&&scene.fallbackSearchTerms.length&&scene.durationSeconds>=4&&scene.durationSeconds<=7));
+    const script=plan.scenes.map(scene=>scene.narrationText).join(' ');
+    assert.match(script,voiceFact);
+    assert.ok(plan.references.some(item=>reference.test(item.url)));
+    const rotated=await createCreativePlan(project,{useOllama:false,useResearch:false,avoidThemes:[plan.theme.id]});
+    assert.notEqual(rotated.theme.id,plan.theme.id);
+  }
+});
+
+test('Wikipedia section facts extend a 15-minute historical storyboard without empty or repeated narrated beats',async()=>{
+  const sections=['Early life','Senate','Election','Cabinet','Test Ban','Cuban missile crisis','Domestic policy','Apollo','Civil rights'];
+  const extract=sections.map((title,chapterIndex)=>`== ${title} ==\n`+Array.from({length:23},(_,index)=>
+    `The historical record contains entry ${chapterIndex+1}${String(index).padStart(2,'0')} for a chapter about American history and the Kennedy presidency.`).join(' ')).join('\n');
+  const project=parseOpenIntent('A 15-minute brief on President John F. Kennedy');
+  const plan=await createCreativePlan(project,{useOllama:false,researchFetch:async url=>{
+    const request=new URL(url);
+    assert.equal(request.hostname,'en.wikipedia.org');
+    assert.equal(request.searchParams.get('exsectionformat'),'wiki');
+    assert.equal(request.searchParams.get('titles'),'John F. Kennedy');
+    return Response.json({query:{pages:[{title:'John F. Kennedy',pageid:123,lastrevid:567,extract}]}});
+  }});
+  assert.equal(plan.provider,'local-research');
+  assert.equal(plan.scenes.length,155);
+  assert.equal(plan.chapters.length,9);
+  assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),900);
+  assert.equal(new Set(plan.scenes.map(scene=>scene.narrationText)).size,155);
+  assert.ok(plan.scenes.every(scene=>scene.narrationText.trim()&&scene.durationSeconds>=4&&scene.durationSeconds<=7));
+  assert.ok(plan.scenes.map(scene=>scene.narrationText).join(' ').split(/\s+/u).length>=2100);
+  assert.ok(plan.references.some(item=>item.revisionUrl?.endsWith('oldid=567')&&item.license==='CC BY-SA 4.0'));
 });
 
 test('wildlife retains its existing scene plan and a supplied ranking preserves every entry',async()=>{

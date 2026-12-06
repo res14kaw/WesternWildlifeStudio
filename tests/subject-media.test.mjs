@@ -26,6 +26,17 @@ test('a short clip cannot make a required subject shot drop to graphics or run p
   assert.throws(()=>subjectVisualShots({durationSeconds:5},{...assets,photos:[]}),/No verified local subject/);
 });
 
+test('the exact-scene image wins over unrelated novelty and scoped fallback is editorial context',()=>{
+  const plan={scenes:['exact','context','exact','last'].map(scene)};
+  const exact=stag('a',{sceneIds:['exact']});
+  const context=stag('b',{contextSceneIds:['context'],visualMatch:'related-scene'});
+  const broad=stag('c');
+  const shots=subjectVisualShots({durationSeconds:20},{generatedPlan:plan,photos:[broad,exact,context]});
+  assert.deepEqual(shots.map(({asset})=>asset.sha256[0]),['a','b','a','c']);
+  assert.equal(shots[1].contextual,true);
+  assert.throws(()=>subjectVisualShots({durationSeconds:20},{generatedPlan:plan,photos:[context]}),/No verified local subject/);
+});
+
 test('an online URL, unverified subject, or invalid local cache path cannot satisfy required visuals',()=>{
   assert.equal(localVisualPath('http://127.0.0.1:3456/cache/deer/stag-a.jpg'),'deer/stag-a.jpg');
   for(const url of ['https://example.com/cache/deer/stag-a.jpg','/cache/../other.jpg','/cache/deer%2Fa.jpg','/cache/deer/error.html']) {

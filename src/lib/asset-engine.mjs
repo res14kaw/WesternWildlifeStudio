@@ -11,6 +11,7 @@ const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
 const timeout = 9000;
 const maxMediaBytes = 24 * 1024 * 1024;
+const maxArchiveVisualBytes = 64 * 1024 * 1024;
 const maxClipSeconds = 60;
 const yellowstone = 'https://www.nps.gov/yell/learn/photosmultimedia/';
 const npsRights = yellowstone + 'soundlibrary.htm';
@@ -703,10 +704,10 @@ async function probeAsset(path, kind, context) {
   ], {windowsHide: true, timeout: 12000, maxBuffer: 1024 * 1024, ...(context.broadcast?{signal:context.visualDeadline}: {})});
   const parsed = JSON.parse(stdout);
   const streams = parsed.streams ?? [];
-  const measured=context.broadcast?broadcastGeometry(streams,parsed,kind):null;
+  const measured=context.broadcast?broadcastGeometry(streams,parsed,kind,context.archivalVisual):null;
   if (kind === 'photo') {
     const photo = streams.find((stream) => stream.codec_type === 'video');
-    if (!photo || !highResolution(photo.width, photo.height) || photo.width * photo.height > 48_000_000) {
+    if (!photo || (!measured&&!highResolution(photo.width, photo.height)) || photo.width * photo.height > 48_000_000) {
       throw new Error('Image is below native 1920×1080-equivalent resolution or oversized');
     }
     await exec(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-i', path, '-frames:v', '1', '-f', 'null', '-'],
@@ -716,9 +717,10 @@ async function probeAsset(path, kind, context) {
   if (kind === 'clip') {
     const video = streams.find((stream) => stream.codec_type === 'video');
     const duration = Number(video?.duration ?? parsed.format?.duration);
-    if (!video || !highResolution(video.width,video.height) ||
-        video.width * video.height > 4096 * 2160 || !Number.isFinite(duration) || duration < 2 || duration > maxClipSeconds) {
-      throw new Error('Clip must be 2–60 seconds at native 1920×1080 to 4K resolution');
+    if (!video || (!measured&&!highResolution(video.width,video.height)) ||
+        video.width * video.height > 4096 * 2160 || !Number.isFinite(duration) || duration < 2 ||
+        duration > (context.archiveVisual?480:context.archivalVisual?180:maxClipSeconds)) {
+      throw new Error('Clip duration or resolution does not meet the visual quality profile.');
     }
     await exec(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-threads', '2', '-i', path,
       '-map', '0:v:0', ...(context.broadcast?[]:['-map','0:a:0?']), '-f', 'null', '-'],
@@ -733,13 +735,13 @@ async function probeAsset(path, kind, context) {
   return {duration};
 }
 
-function broadcastGeometry(streams,parsed,kind) {
+function broadcastGeometry(streams,parsed,kind,archivalVisual) {
   const picture=streams.find(stream=>stream.codec_type==='video');
   const displayRotation=Number(picture?.side_data_list?.find(item=>item.rotation!==undefined)?.rotation??picture?.tags?.rotate??0);
   const swap=Number.isFinite(displayRotation)&&Math.abs(displayRotation)%180===90;
   const width=swap?picture?.height:picture?.width;
   const height=swap?picture?.width:picture?.height;
-  const dimensionsProblem=broadcastVisualRejection(width,height);
+  const dimensionsProblem=broadcastVisualRejection(width,height,archivalVisual);
   const watermark=/\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i.test(
     [picture?.tags?.title,picture?.tags?.comment,parsed.format?.tags?.title,parsed.format?.tags?.comment].join(' '));
   const ratio=picture?.sample_aspect_ratio;
@@ -788,7 +790,8 @@ async function buildAsset(source, kind, context, id) {
   const downloadOptions = kind === 'clip'
     ? {attempts:1,deadline:context.clipDeadline,mediaTimeout:65000}
     : context.visualDeadline ? {attempts:1,deadline:context.visualDeadline} : {};
-  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl,{media:true,...downloadOptions}));
+  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl,{media:true,...downloadOptions}),
+    context.archiveVisual?maxArchiveVisualBytes:maxMediaBytes);
   if(bytes.length < (context.minimumVisualBytes??0)) throw new Error('The downloaded subject asset is smaller than 20 KB.');
   const digest = sha256(bytes);
   if (source.expectedHash && digest !== source.expectedHash) throw new Error('Curated asset no longer matches its verified checksum');
@@ -812,7 +815,8 @@ async function buildAsset(source, kind, context, id) {
 }
 
 async function cacheAsset(source, kind, context) {
-  const id = kind + '-' + (context.broadcast?'broadcast-v1-':'') + sha256(source.mediaUrl).slice(0, 24);
+  const profile=context.archiveVisual?'broadcast-archive-v1-':context.archivalVisual?'broadcast-archival-v1-':context.broadcast?'broadcast-v1-':'';
+  const id = kind + '-' + profile + sha256(source.mediaUrl).slice(0, 24);
   const key = join(context.directory, id);
   if (!inFlightChecks.has(key)) {
     const promise = buildAsset(source, kind, context, id).finally(() => inFlightChecks.delete(key));
@@ -1108,14 +1112,15 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
     validateVisual:async (candidate,kind,deadline)=>{
       if(!uniqueCandidates([candidate]).length) return {reason:'quality'};
       try {
-        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,minimumVisualBytes,visualDeadline:deadline,clipDeadline:deadline})};
+        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,archivalVisual:candidate.archival===true,archiveVisual:candidate.provider==='Internet Archive',
+          minimumVisualBytes,visualDeadline:deadline,clipDeadline:deadline})};
       } catch(error) {
         return {reason:deadline.aborted?'unmeasured':error.visualRejection??'quality',failure:error.providerFailure};
       }
     },
   });
   if(result.clips.length||result.photos.length) {
-    emit?.('Verified source credits and media for '+result.clips.length+' HD clips and '+result.photos.length+' photographs');
+    emit?.('Verified source credits and media for '+result.clips.length+' clips and '+result.photos.length+' photographs or diagrams');
   }
   return {...result,alternates:[]};
 }

@@ -1,12 +1,16 @@
 import {requestedLocationMatch} from './geography.mjs';
-import {inferProductionMode,maleDeerSubjectName} from './production-mode.mjs';
+import {inferProductionMode,maleDeerSubjectName,requestedProductionMode,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
-  thirty:30,forty:40,fifty:50,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,
+  thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,
+  one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,
 }));
-const durationPattern=/\b(\d+(?:\.\d+)?|(?:thirty|forty|fifty)[ -](?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\s*-?\s*(minutes?|mins?|m|seconds?|secs?|s)\b/giu;
-const shortFormat=/(?<![\p{L}-])(?:shorts?|reels?|vertical|9\s*:\s*16)(?![\p{L}-])/giu;
+const durationUnits='(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)';
+const multiples='(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)';
+const digits='(?:one|two|three|four|five|six|seven|eight|nine)';
+const durationPattern=new RegExp('\\b(\\d+(?:\\.\\d+)?|'+multiples+'[ -]'+digits+'|'+[...wordNumbers.keys()].join('|')+')\\s*-?\\s*('+durationUnits+')\\b','giu');
+const shortFormat=/(?<![\p{L}-])(?:shorts?|tiktok(?:s)?|reels?|vertical|9\s*:\s*16)(?![\p{L}-])/giu;
 const longFormat=/(?<![\p{L}-])(?:long[ -]form|horizontal|landscape video|16\s*:\s*9)(?![\p{L}-])/giu;
 const productionNouns=/\b(?:video(?:\s+clip)?(?!\s+games?\b)|documentary|footage|soundscape|ambience|ambient|asmr|relaxing|relaxation|cinematic|fast[ -]facts?)\b/giu;
 const sceneBoundary=/^(.+?)\s+(?:over|under|beside|near|against|during|beneath|above|outside|inside|across|among|amid|along|surrounding)\s+(.+)$/iu;
@@ -57,28 +61,35 @@ function durationAndStyle(raw, requestedFormat) {
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
   const amounts=[...clearFormats.matchAll(durationPattern)];
   const clock=!amounts.length?clearFormats.match(/\b(\d{1,2}):([0-5]\d)\b/u):null;
-  const stated=amounts.length?Math.round(amounts.reduce((total,match)=>total+numberValue(match[1])*(/^m/i.test(match[2])?60:1),0))
+  const stated=amounts.length?Math.round(amounts.reduce((total,match)=>total+numberValue(match[1])*(/^h/i.test(match[2])?3600:/^m/i.test(match[2])?60:1),0))
     :clock?Number(clock[1])*60+Number(clock[2]):null;
-  const cuesLong=amounts.some((match)=>/^m/i.test(match[2])) || stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
-  const inferred=hasShort?'short':hasLong || cuesLong?'long':'short';
-  const format=requestedFormat==='auto' ? inferred : requestedFormat;
-  const durationSeconds=stated??(format==='long'?900:42);
-  const [minimum,maximum]=format==='long'?[600,1200]:[30,58];
-  if(durationSeconds<minimum || durationSeconds>maximum) {
-    throw new Error(format==='long'?'Choose a long-form duration from 10 to 20 minutes.':'Choose a Shorts duration from 30 to 58 seconds.');
-  }
-  const vibe=/\b(?:asmr|ambient|ambience|soundscape)\b/iu.test(normalized)?'ambient'
-    :/\b(?:relax(?:ing|ation)?|calm(?:ing)?|soothing|sleep)\b/iu.test(normalized)?'relaxing'
-    :/\b(?:documentary|dramatic|cinematic)\b/iu.test(normalized)?'documentary'
-    :format==='long'?'ambient':'fast-fact';
+  const cuesLong=amounts.some((match)=>/^[mh]/i.test(match[2])) || stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
+  const explicitFormat=requestedFormat==='auto'?(hasShort?'short':hasLong?'long':null):requestedFormat;
   const untimed=clearFormats.replace(durationPattern,' ').replace(clock?.[0]??'',' ');
-  const brief=stated===null ? untimed : untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'');
-  return {format,durationSeconds,vibe,text:brief};
+  return {explicitFormat,cuesLong,stated,text:stated===null?untimed:untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'')};
+}
+
+function runtime(timing,raw,mode,deerFocus) {
+  const universal=mode===UNIVERSAL_STUDIO;
+  const deerPreset=universal&&deerFocus&&timing.stated===null;
+  const format=timing.explicitFormat??(universal&&!deerPreset||timing.cuesLong?'long':'short');
+  const durationSeconds=timing.stated??(universal&&!deerPreset?(format==='long'?120:60):format==='long'?900:42);
+  const [minimum,maximum]=universal?[4,format==='long'?2400:180]:format==='long'?[600,1200]:[30,58];
+  if(durationSeconds<minimum||durationSeconds>maximum) {
+    const allowed=universal?(format==='long'?'4 seconds to 40 minutes':'4 seconds to 3 minutes'):
+      format==='long'?'10 to 20 minutes':'30 to 58 seconds';
+    throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
+  }
+  const vibe=/\b(?:asmr|ambient|ambience|soundscape)\b/iu.test(raw)?'ambient'
+    :/\b(?:relax(?:ing|ation)?|calm(?:ing)?|soothing|sleep)\b/iu.test(raw)?'relaxing'
+    :/\b(?:documentary|dramatic|cinematic|historical|brief)\b/iu.test(raw)||universal&&format==='long'?'documentary'
+    :format==='long'?'ambient':'fast-fact';
+  return {format,durationSeconds,vibe};
 }
 
 function simplifyBrief(value) {
   const noCommand=value.replace(/^(?:\s*(?:please|kindly|hey|would you|could you|can you|I (?:need|want|would like)|(?:make|create|produce|render|generate|build|show) (?:me\s+)?|do\s+me)\s*[,;:]?\s*)+/iu,'')
-    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary)\s+(?:about|of|showing|on|featuring|with|using)\s+/iu,'')
+    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary|brief|guide|overview|explainer)\s+(?:about|of|showing|on|featuring|with|using)\s+/iu,'')
     .replace(/^\s*(?:with\s+)?(?:a|an|the)\s+/iu,'')
     .replace(/^\s*(?:of|about|featuring|showing|with|using)\s+/iu,'');
   return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080\s*[x×]\s*1920|720p|1920\s*[x×]\s*1080|4k|(?:30|60)\s*fps)\b/giu,' ')
@@ -167,14 +178,15 @@ function selectQueries({full,subject,setting,location,audioKind,audioContext,sty
   return {queries,visualQueries,audioQueries};
 }
 
-export function parseOpenIntent(prompt, requestedFormat='auto') {
+export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='auto') {
   if(typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) {
     throw new Error('Enter a video brief of up to 600 characters.');
   }
   if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
+  const mode=requestedProductionMode(requestedMode);
   const raw=prompt.trim();
-  const {format,durationSeconds,vibe,text}=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
-  const {scene,location}=getLocation(simplifyBrief(text));
+  const timing=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
+  const {scene,location}=getLocation(simplifyBrief(timing.text));
   if(!/\p{L}/u.test(scene) || /^(?:and|or|with|around|from|please|a|an|the)$/iu.test(scene)) {
     throw new Error('Add a subject, scene, or concept to the brief.');
   }
@@ -182,8 +194,8 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   const sceneTime=scene.match(timeOfDay)?.[0];
   const sceneWeather=scene.match(weather)?.[0];
   const scenicTerrain=deepOcean.test(scene)?'deep sea':scene.match(terrain)?.[0];
-  const style=instructional.test(scene)?'explanatory'
-    :/\b(?:archive|archival|history|vintage|retro|historic|historical)\b/iu.test(scene)?'archival'
+  const style=instructional.test(scene)||/\bhow .{1,80} (?:forms?|come together|works?)\b/iu.test(scene)?'explanatory'
+    :/\b(?:archive|archival|history|vintage|retro|historic|historical)\b/iu.test(raw)?'archival'
     :ocean.test(scene)||weather.test(scene)||terrain.test(scene)?'field':'editorial';
   const audioKind=music.test(scene) && !instructional.test(scene)?'music':'ambience';
   const audioContext=soundContext(scene);
@@ -200,8 +212,9 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   const queryPlan=selectQueries({full:scene,subject:primarySubject,setting,location,audioKind,audioContext,style});
   const intent = {
     prompt:raw,kind:'topic',subject:titleCase(deerFocus?scene.replace(/\blife\s+a\s+male deer\b/iu,'life of a male deer'):scene),
-    primarySubject,setting,location,format,durationSeconds,vibe,
+    primarySubject,setting,location,
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
   };
-  return {...intent,productionMode:inferProductionMode(intent)};
+  const productionMode=mode==='auto'?inferProductionMode(intent):mode;
+  return {...intent,...runtime(timing,raw,productionMode,deerFocus),productionMode};
 }

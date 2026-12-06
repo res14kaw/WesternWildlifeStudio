@@ -191,17 +191,20 @@ export function seoFor(project,assets) {
       const realMedia=[footage.length?'footage':null,photos.length?'photographs':null].filter(Boolean).join(' and ');
       const treatment=sourced?'with licensed '+realMedia:
         footage.length?'with licensed illustrative footage and original graphics':'with original graphics'+(photos.length?' and licensed photographs':'');
-      const outline=[...new Set(plan.scenes.map(scene=>scene.heading).filter(Boolean))].slice(0,8).join(' · ');
+      const chapters=Array.isArray(plan.chapters)&&plan.chapters.length>=3
+        ?plan.chapters.map(({startSeconds,title})=>formatClock(startSeconds)+' '+title).join('\n'):'';
+      const outline=chapters||[...new Set(plan.scenes.map(scene=>scene.heading).filter(Boolean))].slice(0,8).join(' · ');
       const sources=[['Footage credits',footage],['Photograph credits',photos]].flatMap(([heading,items])=>
         items.length?[heading+'\n'+[...new Set(items.map(sourceLine))].join('\n')]:[]);
       const shareAlike=[...footage,...photos].some(asset=>asset.shareAlike)?
         'Adaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
       const soundtrack=assets.generatedAudio?.narration?'Computer-generated narration and an original score.':'Original score.';
-      const references=sourced&&plan.references?.length?'Research\n'+plan.references.map(({title,url})=>title+' — '+url).join('\n'):'';
+      const references=plan.references?.length?'Research\n'+plan.references.map(({title,url,licenseUrl})=>
+        title+' — '+url+(licenseUrl?' · '+licenseUrl:'')).join('\n'):'';
       const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike,references].filter(Boolean).join('\n\n');
       return {title:project.metadataEdits?.title||(name+' | '+mediaType).slice(0,100),
         description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
-        tags:[name,mediaType.toLowerCase(),'Quiet Interval'],chapters:''};
+        tags:[name,mediaType.toLowerCase(),'Quiet Interval'],chapters};
     }
     const mode=plan.fictional?'Original fictional animation':'Original illustrated video';
     const audio=assets.generatedAudio?.narration?'Computer-generated narration and an original synthesized score.':'Original synthesized score.';

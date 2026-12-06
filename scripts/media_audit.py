@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from array import array
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,11 @@ COMPOSITIONS = {
 }
 FRAME_RATE = 30
 BROADCAST_FRAME_RATE = 60
-POLICY_VERSION = 2
+POLICY_VERSION = 3
 BLACK_HOLD_SECONDS = 0.5
 SILENCE_LEVEL_DB = -55
 MAX_TRUE_PEAK_DBTP = -0.1
+SPEECH_RATE = 4000
 
 
 def tool_path(name: str, root: Path, override: str | None = None) -> str | None:
@@ -95,16 +97,18 @@ def positive_duration(value: Any) -> float:
     return duration
 
 
-def load_identity(
-    receipt: Path,
-) -> tuple[str, str, int, int, int, float, int]:
+def load_receipt(receipt: Path) -> dict[str, Any]:
     with receipt.open("rb") as source:
-        data = source.read(1024 * 1024 + 1)
-    if len(data) > 1024 * 1024:
+        data = source.read(4 * 1024 * 1024 + 1)
+    if len(data) > 4 * 1024 * 1024:
         raise ValueError("receipt is too large")
     proof = json.loads(data, object_pairs_hook=unique_object)
     if not isinstance(proof, dict):
         raise ValueError("receipt must be an object")
+    return proof
+
+
+def render_identity(proof: dict[str, Any]) -> tuple[str, str, int, int, int, float, int]:
     identity = proof.get("compositionId")
     if not isinstance(identity, str) or identity not in COMPOSITIONS:
         raise ValueError("unknown composition")
@@ -136,6 +140,133 @@ def load_identity(
     ):
         raise ValueError("receipt has inconsistent identity or measurements")
     return declared_hash.lower(), identity, width, height, frames, length, fps
+
+
+def load_identity(receipt: Path) -> tuple[str, str, int, int, int, float, int]:
+    return render_identity(load_receipt(receipt))
+
+
+def speech_pcm(ffmpeg: str, filename: Path, container: str) -> array:
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            container,
+            "-i",
+            str(filename),
+            "-map",
+            "0:a:0",
+            "-af",
+            "highpass=f=150,lowpass=f=1700",
+            "-ac",
+            "1",
+            "-ar",
+            str(SPEECH_RATE),
+            "-f",
+            "s16le",
+            "-",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=120,
+        check=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    if proc.returncode or not proc.stdout or len(proc.stdout) % 2:
+        raise ValueError("The speech samples could not be decoded.")
+    samples = array("h", proc.stdout)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples
+
+
+def spoken_cue_score(stem: array, encoded: array, start_ms: float, duration_ms: float) -> float:
+    start = round((start_ms + min(100.0, duration_ms / 8)) * SPEECH_RATE / 1000)
+    length = min(round(duration_ms * SPEECH_RATE / 1000 * 0.76), 9600)
+    source = stem[start : start + length]
+    if len(source) < 600:
+        return 0.0
+    energy = sum(value * value for value in source)
+    if energy < 65**2 * len(source):
+        return 0.0
+    active_energy = varied_energy = 0
+    for offset in range(0, len(source) - 399, 400):
+        left = source[offset : offset + 398]
+        center = source[offset + 1 : offset + 399]
+        right = source[offset + 2 : offset + 400]
+        center_energy = sum(value * value for value in center)
+        if center_energy < 65**2 * len(center):
+            continue
+        sums = [a + b for a, b in zip(left, right, strict=True)]
+        neighboring = sum(value * value for value in sums)
+        projection = sum(a * b for a, b in zip(center, sums, strict=True))
+        active_energy += center_energy
+        if neighboring and 1 - projection**2 / (center_energy * neighboring) > 0.0004:
+            varied_energy += center_energy
+    if not active_energy or varied_energy < 0.22 * active_energy:
+        return 0.0
+    best = 0.0
+    for shift in (0, -1, 1, -2, 2, -4, 4, -8, 8):
+        offset = start + shift
+        comparison = encoded[offset : offset + len(source)]
+        mixed_energy = sum(value * value for value in comparison)
+        if len(comparison) != len(source) or mixed_energy < 65**2 * len(source):
+            continue
+        score = sum(a * b for a, b in zip(source, comparison, strict=True))
+        best = max(best, score / math.sqrt(energy * mixed_energy))
+    return best
+
+
+def verify_encoded_narration(
+    ffmpeg: str, video: Path, receipt: Path, proof: dict[str, Any], duration: float
+) -> tuple[int, float]:
+    generated = proof["generatedMedia"]
+    audio = generated["audio"]
+    voice = audio["voiceover"]
+    scenes = generated["plan"]["scenes"]
+    cues = audio["sceneTimings"]
+    if (
+        type(cues) is not list
+        or type(scenes) is not list
+        or not 1 <= len(cues) == len(scenes) == voice["verifiedCues"] <= 600
+        or voice["file"] != "narration.wav"
+        or audio["narration"] is not True
+        or voice["provider"]
+        not in {
+            "edge-tts",
+            "windows-sapi",
+            "macos-say",
+            "espeak-ng",
+            "kokoro",
+        }
+    ):
+        raise ValueError("The render did not record verified speech for every scene.")
+    stem = (receipt.resolve(strict=True).parent / "narration.wav").resolve(strict=True)
+    if (
+        stem.parent != receipt.resolve().parent
+        or stem == video
+        or not 10_000 < stem.stat().st_size == voice["bytes"] <= 350 * 1024 * 1024
+        or not hmac.compare_digest(sha256(stem), voice["sha256"])
+    ):
+        raise ValueError("The narration stem does not match the render receipt.")
+    reference = speech_pcm(ffmpeg, stem, "wav")
+    encoded = speech_pcm(ffmpeg, video, "mov")
+    scores = []
+    previous_end = 0.0
+    for cue in cues:
+        start = positive_duration(cue["voiceStartMs"])
+        length = positive_duration(cue["voiceDurationMs"])
+        if start < previous_end or start + length > duration * 1000 + 2 or length > 120_000:
+            raise ValueError("A speech cue is outside the render timeline.")
+        scores.append(spoken_cue_score(reference, encoded, start, length))
+        previous_end = start + length
+    return len(scores), min(scores)
 
 
 def inspect_streams(
@@ -264,7 +395,8 @@ def audit_media(
         video = video.resolve(strict=True)
         if video.suffix.lower() != ".mp4" or not video.is_file():
             raise ValueError("MP4 is required")
-        declared_hash, identity, width, height, frames, duration, fps = load_identity(receipt)
+        proof = load_receipt(receipt)
+        declared_hash, identity, width, height, frames, duration, fps = render_identity(proof)
         media_hash = sha256(video)
     except (OSError, OverflowError, RecursionError, ValueError, TypeError):
         check("Remotion receipt", False, "The MP4 or its Remotion render receipt is invalid.")
@@ -344,6 +476,34 @@ def audit_media(
         if longest_black <= BLACK_HOLD_SECONDS
         else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
     )
+    if identity.startswith("Universal") and proof.get("narrationVerification") == 1:
+        if proof.get("generatedMedia", {}).get("plan", {}).get("narration") is not False:
+            try:
+                speech_cues, correlation = verify_encoded_narration(
+                    ffmpeg, video, receipt, proof, duration
+                )
+            except (
+                AttributeError,
+                KeyError,
+                OSError,
+                OverflowError,
+                TypeError,
+                ValueError,
+                subprocess.TimeoutExpired,
+            ):
+                check(
+                    "Encoded narration",
+                    False,
+                    "The exact rendered speech track could not be verified.",
+                )
+            else:
+                check(
+                    "Encoded narration",
+                    correlation >= 0.58,
+                    f"Compared {speech_cues} spoken cues to the exact narration stem (minimum match {correlation:.2f}).",
+                )
+                result["verifiedSpeechCues"] = speech_cues
+                result["minimumSpeechMatch"] = round(correlation, 4)
     try:
         stable = hmac.compare_digest(media_hash, sha256(video))
     except OSError:

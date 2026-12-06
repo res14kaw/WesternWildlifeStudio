@@ -59,6 +59,22 @@ test('Male Deer and the original life-of prompt search for the animal and route 
   assert.equal(parseOpenIntent('Male deer field recording Short').productionMode,'wildlife_youtube');
 });
 
+test('universal topics use adaptive runtimes and preserve deliberate field-recording routes',()=>{
+  const cloud=parseOpenIntent('How clouds come together');
+  assert.deepEqual([cloud.productionMode,cloud.format,cloud.durationSeconds,cloud.style],['universal_studio','long',120,'explanatory']);
+  const brief=parseOpenIntent('A 2-minute historical brief on President John F. Kennedy');
+  assert.equal(brief.primarySubject,'President John F. Kennedy');
+  assert.deepEqual([brief.format,brief.durationSeconds,brief.style],['long',120,'archival']);
+  const documentary=parseOpenIntent('Fifteen-minute brief on President John F. Kennedy');
+  assert.equal(documentary.durationSeconds,900);
+  const vertical=parseOpenIntent('Make a sixty-second TikTok about dogs, cats, and mice');
+  assert.deepEqual([vertical.productionMode,vertical.format,vertical.durationSeconds],['universal_studio','short',60]);
+  const field=parseOpenIntent('A coyote field recording','short');
+  assert.deepEqual([field.productionMode,field.format,field.durationSeconds],['wildlife_youtube','short',42]);
+  assert.throws(()=>parseOpenIntent('A 4-minute vertical history of railroads'),/3 minutes/);
+  assert.throws(()=>parseOpenIntent('One hour about the history of train stations'),/40 minutes/);
+});
+
 test('dynamic species keep geographic and biological words intact',async(t)=>{
   const realFetch=globalThis.fetch;
   const lookups=[];

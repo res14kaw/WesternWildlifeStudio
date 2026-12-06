@@ -1,10 +1,12 @@
 import {isMaleDeerSubject,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const maxBytes = 24 * 1024 * 1024;
+const maxArchiveBytes = 64 * 1024 * 1024;
 const stockWatermark = /\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i;
 const wikimediaAgent = 'WesternWildlifeStudio/1.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)';
 const commonsApi = 'https://commons.wikimedia.org/w/api.php';
 const wikipediaApi = 'https://en.wikipedia.org/w/api.php';
+const archiveApi = 'https://archive.org/advancedsearch.php';
 const openverseApi = 'https://api.openverse.org/v1/images/';
 const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
@@ -12,7 +14,8 @@ const duckDuckGoSearch = 'https://html.duckduckgo.com/html/';
 const infantPhotoReferences = ['File:Sleeping newborn infant.jpg','File:Mother and newborn baby, Moscow, Russia.jpg'];
 // This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
 const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
-const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|illustration|clipart|diagram|rendering|animation|reconstruction|collage|wallpaper|mockup|map showing|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
+const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|clipart|rendering|animation|reconstruction|collage|wallpaper|mockup|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
+const documentaryDiagram=/\b(?:illustration|diagram|map showing)\b/i;
 const unsuitable = /\b(?:screenshot|nsfw|gore|injured animal|held in hand|mist.netting|banding demonstration)\b/i;
 const soundActions = /\b(?:babbling|cooing|chirping|hooting|howling|roaring|snoring)\b/gi;
 const babyTerms = /\b(?:bab(?:y|ies)|infants?|newborns?)\b/i;
@@ -141,10 +144,12 @@ function coreInfantSubject(subject) {
 
 function qualifies(candidate, profile) {
   const description = candidate.description ?? '';
+  const detail=candidate.label+' '+description;
   if (!candidate.label || !candidate.credit || !safeUrl(candidate.source) || !safeUrl(candidate.mediaUrl) ||
-      excluded.test(candidate.label + ' ' + description) || unsuitable.test(candidate.label + ' ' + description)) return [];
+      excluded.test(detail)||unsuitable.test(detail)||(profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
   const metadata = [lead,description,candidate.keywords].join(' ');
+  if(profile.beatSearch) return qualifyBeat(candidate,profile,candidate.label+' '+description.slice(0,480),metadata);
   if(profile.maleDeer) {
     const deer=norm(metadata);
     const location=norm(profile.location);
@@ -219,16 +224,16 @@ function dimensions(kind, width, height) {
     : width >= 1920 && height >= 1080 && width * height <= 4096 * 2160;
 }
 
-export function broadcastVisualRejection(width,height) {
+export function broadcastVisualRejection(width,height,archival=false) {
   if(![width,height].every(value=>Number.isInteger(value)&&value>0)) return 'invalid-dimensions';
-  if(Math.min(width,height)<1080||Math.max(width,height)<1920) return 'low-resolution';
+  if(archival?(width<640||height<360):(Math.min(width,height)<1080||Math.max(width,height)<1920)) return 'low-resolution';
   if(Math.max(width,height)/Math.min(width,height)>2.4) return 'aspect-ratio';
   return null;
 }
 
 function eligibleDimensions(kind,width,height,options) {
   if(!options.quality) return dimensions(kind,width,height);
-  const reason=broadcastVisualRejection(width,height) ??
+  const reason=broadcastVisualRejection(width,height,options.archival) ??
     (width*height>(kind==='clip'?4096*2160:48_000_000)?'oversized':null);
   if(reason==='low-resolution') options.quality.lowResolutionRejected++;
   if(reason&&reason!=='low-resolution') options.quality.qualityRejected++;
@@ -261,27 +266,31 @@ function commonsPlace(description) {
 
 async function commons(kind, query, profile, tools, options, referenceTitles) {
   const {getJson, plain, openLicense} = tools;
-  const hdFilter=options.quality?' filew:>1079 fileh:>1079 fileres:>1439':'';
+  const hdFilter=options.quality?(options.archival?' filew:>639 fileh:>359':' filew:>1079 fileh:>1079 fileres:>1439'):'';
+  const fileType=kind==='clip'?'video':options.diagram?'drawing':'bitmap';
   const selection = referenceTitles ? {titles:referenceTitles.join('|')} : {
-    generator:'search',gsrnamespace:6,gsrlimit:18,gsrsearch:query+' filetype:'+(kind === 'photo' ? 'bitmap' : 'video')+hdFilter,
+    generator:'search',gsrnamespace:6,gsrlimit:options.archival?12:18,gsrsearch:query+' filetype:'+fileType+hdFilter,
   };
-  const photoSize = kind === 'photo' && (profile.isBaby||profile.maleDeer) ? {iiurlwidth:1920} : {};
+  const photoSize = kind === 'photo' && (profile.isBaby||profile.maleDeer||options.archival) ? {iiurlwidth:1920} : {};
   const body = await getJson(commonsApi,{
     action:'query',format:'json',formatversion:2,redirects:1,...selection,...photoSize,prop:'imageinfo',
     iiprop:'url|size|mime|extmetadata',
-    iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories',
+    iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories|DateTimeOriginal',
   },{...options,headers:{'user-agent':wikimediaAgent}});
   if(body.error) throw Object.assign(new Error('Commons rejected the media query.'),{providerReason:'invalid API response'});
   const selected = [...(body.query?.pages ?? [])].sort((a,b)=>(a.index ?? 99)-(b.index ?? 99)).flatMap(page => {
     const info = page.imageinfo?.[0], meta = info?.extmetadata;
     if (!meta || meta.Restrictions?.value || !eligibleDimensions(kind,info.width,info.height,options)) return [];
-    if (kind === 'photo' ? !/^image\/(?:jpeg|png|webp)$/.test(info.mime) : !/^video\/(?:mp4|webm|ogg)$/.test(info.mime)) return [];
+    const rasterizedDiagram=options.diagram&&info.mime==='image/svg+xml';
+    if(kind==='photo'?!rasterizedDiagram&&!/^image\/(?:jpeg|png|webp)$/.test(info.mime):!/^video\/(?:mp4|webm|ogg)$/.test(info.mime)) return [];
     if (kind === 'clip' && info.duration && (info.duration < 2 || info.duration > 60)) return [];
     const source = info.descriptionurl;
-    const thumbnail = kind === 'photo' && photoSize.iiurlwidth && dimensions(kind,info.thumbwidth,info.thumbheight)
+    const thumbnail = kind === 'photo' && photoSize.iiurlwidth &&
+      (options.archival?!broadcastVisualRejection(info.thumbwidth,info.thumbheight,true):dimensions(kind,info.thumbwidth,info.thumbheight))
       ? cleanCommonsMedia(info.thumburl) : null;
     // Keep ordinary dereferenceable originals. Use a derivative for files above the download cap.
-    const useThumbnail=Boolean(thumbnail&&(!profile.maleDeer||info.size>maxBytes));
+    if(rasterizedDiagram&&(!thumbnail||!/\.png$/i.test(new URL(thumbnail).pathname)))return [];
+    const useThumbnail=Boolean(thumbnail&&(rasterizedDiagram||info.size>maxBytes||!options.archival&&!profile.maleDeer));
     const mediaUrl=useThumbnail?thumbnail:cleanCommonsMedia(info.url);
     if (!safeUrl(source,'commons.wikimedia.org') || !mediaUrl) return [];
     const license = commonsLicense(meta,source,openLicense);
@@ -294,7 +303,8 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
     const clipReference = (meta.Credit?.value ?? '').match(/(?:watch\?v=|youtu\.be\/)([a-z0-9_-]{11})/i)?.[1];
     const fieldExcerpt=clipPresentation({equivalence:'commons-video-'+clipReference,duration:info.duration});
     return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
-      keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),...fieldExcerpt,
+      keywords:plain([meta.Categories?.value,meta.DateTimeOriginal?.value].filter(Boolean).join(' ')),fileTitle:page.title,
+      location:commonsPlace(description),...fieldExcerpt,
       width:useThumbnail?info.thumbwidth:info.width,height:useThumbnail?info.thumbheight:info.height,
       bytes:useThumbnail?undefined:info.size,duration:info.duration,
       ...(clipReference ? {equivalence:'commons-video-'+clipReference} : {}),
@@ -317,25 +327,27 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
   return [...direct,...smaller];
 }
 
-async function wikipediaLeadImages(profile,tools,options) {
-  const titles=profile.maleDeer
+async function wikipediaLeadImages(profile,tools,options,wikipediaTitles) {
+  const titles=wikipediaTitles??(profile.maleDeer
     ? (profile.deerTaxon?[profile.deerTaxon.label]:['Deer','White-tailed deer','Mule deer','Red deer'])
-    : [profile.subject];
+    : [profile.subject]);
   const body=await tools.getJson(wikipediaApi,{
     action:'query',format:'json',formatversion:2,redirects:1,titles:titles.join('|'),
-    prop:'pageimages',piprop:'name',pilicense:'free',pilimit:titles.length,
+    prop:options.archival?'pageimages|images':'pageimages',piprop:'name',pilicense:'free',pilimit:titles.length,
+    ...(options.archival?{imlimit:14}:{}),
   },{...options,headers:{'user-agent':wikimediaAgent}});
   if(body.error) throw Object.assign(new Error('Wikipedia rejected the page-image query.'),{providerReason:'invalid API response'});
-  const files=[...new Set((body.query?.pages??[]).map(page=>page.pageimage).filter(file=>
-    typeof file==='string'&&/^[^|#<>\\]{1,210}\.(?:jpe?g|png|webp)$/i.test(file))
-    .map(file=>'File:'+file.replace(/_/g,' ')))];
+  const files=[...new Set((body.query?.pages??[]).flatMap(page=>[page.pageimage,
+    ...(page.images??[]).map(file=>file.title?.replace(/^File:/i,''))]).filter(file=>typeof file==='string'&&
+    (/^[^|#<>\\]{1,210}\.(?:jpe?g|png|webp)$/i.test(file)||options.diagram&&/^[^|#<>\\]{1,210}\.svg$/i.test(file)))
+    .map(file=>'File:'+file.replace(/_/g,' ')))].slice(0,15);
   return files.length?commons('photo',profile.subject,profile,tools,options,files):[];
 }
 
 async function openverse(query, profile, tools, options) {
   const {getJson, plain, openLicense} = tools;
   const body = await getJson(openverseApi,{
-    q:query,page_size:16,license:'cc0,by,by-sa,pdm',category:'photograph',size:'large',mature:'false',
+    q:query,page_size:16,license:'cc0,by,by-sa,pdm',...(options.diagram?{}:{category:'photograph'}),size:'large',mature:'false',
   },options);
   return (body.results ?? []).flatMap(item => {
     const license = openLicense(item.license_url);
@@ -414,7 +426,7 @@ async function pexels(query, kind, key, profile, tools, options) {
   const {getJson,plain}=tools;
   const broadcast=Boolean(options.quality);
   const data = await getJson(kind==='photo'?'https://api.pexels.com/v1/search':
-    (broadcast?'https://api.pexels.com/v1/videos/search':'https://api.pexels.com/videos/search'),
+    (broadcast&&!options.archival?'https://api.pexels.com/v1/videos/search':'https://api.pexels.com/videos/search'),
     {query,per_page:10,...(kind==='clip'?{min_width:broadcast?1080:1920,min_height:1080,max_duration:60}:{size:'large'})},
     {...options,headers:{Authorization:key}});
   return (kind==='photo'?data.photos:data.videos)?.flatMap(item => {
@@ -471,6 +483,93 @@ function rank(items) {
   });
 }
 
+const visualQueryNoise = /\b(?:video|clips?|footage|timelapse|time lapse|archival|photos?|photographs?|images?|pictures?|diagrams?|illustrations?|b roll|visuals?|animation|educational|scientific|real|color|archival|at|on|of|by|as|and|for|the)\b/g;
+const archiveCustodian = /\b(?:national archives|us government|united states government|john f\.? kennedy presidential library|nara|fedflix|usgovfilms|universal ?newsreels?)\b/i;
+const restrictedArchive = /\b(?:all rights reserved|used by permission|third party copyright|noncommercial|non commercial|not public domain|copyrighted material)\b/i;
+const astroCloud=/\b(?:stellar|star formation|galactic|nebulae?|molecular cloud|interstellar|astrophysics|simulated star)\b/i;
+const machineVapor=/\b(?:aircraft|f 14|tomcat|fly by|fighter jet|vapor cones?|vapour cones?|shock cones?|supersonic|aircraft carrier|launch pad|exhaust|rocket|space shuttle)\b/i;
+const otherCycles=/\b(?:nitrogen cycle|carbon cycle|aquarium|cell cycle|life cycle|oxygen cycle|phosphorus cycle)\b/i;
+
+function beatVocabulary(value) {
+  return words(norm(value).replace(/\b(?:john (?:f|fitzgerald) kennedy|jfk)\b/g,'kennedy')
+    .replace(/\b(?:inaugur\w*|sworn into office|sworn in|oath of office)\b/g,'inauguration').replace(/\bevaporat\w*\b/g,'evaporation')
+    .replace(/\bcondens\w*\b/g,'condensation').replace(visualQueryNoise,' '));
+}
+
+function qualifyBeat(candidate,profile,lead,metadata) {
+  if(profile.beatSearch.preference!=='diagram'&&/\b(?:diagram|illustration|reconstruction|stock footage of)\b/i.test(lead))return [];
+  const query=profile.beatSearch.query;
+  const context=norm(profile.subject+' '+query);
+  const frame=norm(lead);
+  const label=norm(candidate.label.replace(/([a-z])([A-Z])/g,'$1 $2'));
+  if(/\b(?:water cycle|hydrologic\w* cycle)\b/i.test(query)&&
+     !/\b(?:water cycle|hydrologic\w* cycle|cycl\w* de l eau|water cycling)\b/i.test(label))return [];
+  if(/\b(?:clouds?|cumulus|cumulonimbus|orographic|water cycle)\b/i.test(context)&&
+      (astroCloud.test(frame)&&!astroCloud.test(context)||machineVapor.test(label)&&!machineVapor.test(context)||
+       otherCycles.test(label)&&!otherCycles.test(context)))return [];
+  if(/\b(?:kennedy|jfk)\b/i.test(context)&&/\bkennedy|jfk\b/i.test(query)) {
+    if(/^president (?:lyndon|dwight|richard|robert|jimmy|ronald|gerald)\b/.test(frame))return [];
+    if(/\binaugur\w*\b/i.test(query)&&/\b(?:inaugural balls?|inaugural parade|inaugural luncheon|commemorative stamps?|envelopes?|memorial plaques?)\b/i.test(candidate.label))return [];
+  }
+  if(profile.beatSearch.preference==='diagram'&&/[-–](?:\s*)(?:br|pt|fr|ru|es|sv|zh|de|ja|it)$/i.test(candidate.label))return [];
+  const tokens=beatVocabulary(query);
+  const evidence=new Set(beatVocabulary(metadata));
+  const prominent=new Set(beatVocabulary(lead));
+  const anchor=tokens.filter(token=>!/^\d+$/.test(token));
+  const numbers=tokens.filter(token=>/^\d{4}$/.test(token));
+  if(!anchor.length||!anchor.every(token=>evidence.has(token))||!numbers.every(number=>evidence.has(number))||
+      anchor.filter(token=>prominent.has(token)).length<Math.min(anchor.length,2))return [];
+  const exact=profile.beatSearch.exact;
+  const score=65+anchor.filter(token=>prominent.has(token)).length*5+Number(!candidate.shareAlike)*8+
+    anchor.filter(token=>beatVocabulary(candidate.label).includes(token)).length*12+
+    Number(Math.max(candidate.width,candidate.height)>=1920)*5+Number(exact)*15;
+  return [{...candidate,archival:true,score,visualMatch:exact?'subject-matched':'related-scene',
+    ...(exact?{}:{visualNote:'Illustrative context. This source does not establish the exact event described in the narration.'})}];
+}
+
+async function internetArchiveVisuals(query,kind,profile,tools,options) {
+  const safeTerms=beatVocabulary(query).filter(term=>/^[\p{L}\p{N}]+$/u.test(term)).slice(0,8);
+  if(safeTerms.length<2)return [];
+  const advanced=await tools.getJson(archiveApi,{
+    q:'mediatype:'+(kind==='clip'?'movies':'image')+' AND (collection:universal_newsreels OR collection:FedFlix OR '+
+      'collection:usgovfilms OR collection:nationalarchives OR collection:johnfkennedylibrary) AND '+
+      safeTerms.map(term=>term==='inauguration'?'("inaugural" OR "inauguration" OR "sworn in")':'"'+term+'"').join(' AND '),
+    fl:'identifier,title',output:'json',rows:6,page:1,
+  },options);
+  const items=await Promise.allSettled((advanced.response?.docs??[]).slice(0,5).map(async item=>{
+    if(!/^[a-z0-9_.-]{2,100}$/i.test(item.identifier))return [];
+    const identifier=encodeURIComponent(item.identifier);
+    const record=await tools.getJson('https://archive.org/metadata/'+identifier,{},options);
+    const {metadata={},files=[]}=record;
+    const label=tools.plain(metadata.title);
+    const description=tools.plain(metadata.description);
+    const credit=tools.plain(metadata.creator);
+    const rights=tools.plain(metadata.rights);
+    const subject=tools.plain(metadata.subject);
+    const institution=norm([credit,metadata.collection,metadata.publisher,metadata.contributor,rights].join(' '));
+    const source='https://archive.org/details/'+identifier;
+    const declared=tools.openLicense([metadata.licenseurl].flat()[0]);
+    const explicitPD=/^public domain(?: in the united states)?\.?$/i.test(rights);
+    if(!credit||[true,'true'].includes(metadata.accessrestricteditem)||restrictedArchive.test(rights+' '+description)||
+        !archiveCustodian.test(institution)||!((declared&&/^(?:Public Domain Mark|CC0)/.test(declared.license))||explicitPD))return [];
+    const license=declared&&/^(?:Public Domain Mark|CC0)/.test(declared.license)?declared:
+      {license:'Public domain',licenseUrl:source,shareAlike:false};
+    // The preserved issue starts with titles. This checked interval shows Kennedy at the podium.
+    const excerpt=item.identifier==='UniversalNewsreelVolume34Issue801-23-1961'&&kind==='clip'
+      ? {inPointSeconds:174,outPointSeconds:185,focusX:.45,focusY:.56}:{};
+    return files.filter(file=>typeof file.name==='string'&&!/[\\/]/.test(file.name)&&![true,'true'].includes(file.private)&&
+      Number(file.size)>1024&&Number(file.size)<=maxArchiveBytes&&
+      (kind==='clip'?/\.(?:mp4|webm)$/i:/\.(?:jpe?g|png|webp)$/i).test(file.name))
+      .sort((first,second)=>Number(first.source!=='original')-Number(second.source!=='original')||Number(first.size)-Number(second.size))
+      .slice(0,3).flatMap(file=>qualifies({...license,source,credit,label,description,
+        keywords:[subject,metadata.date].join(' '),provider:'Internet Archive',location:tools.plain(metadata.coverage),
+        mediaUrl:'https://archive.org/download/'+identifier+'/'+encodeURIComponent(file.name),bytes:Number(file.size),
+        width:Number(file.width)||undefined,height:Number(file.height)||undefined,...excerpt},profile));
+  }));
+  if(items.length&&items.every(item=>item.status==='rejected'))throw items[0].reason;
+  return items.flatMap(item=>item.status==='fulfilled'?item.value:[]);
+}
+
 function linkedCommonsTitles(html) {
   const titles = new Set();
   for (const [,rawHref] of html.matchAll(/\bhref=["']([^"']+)["']/gi)) {
@@ -492,8 +591,9 @@ function linkedCommonsTitles(html) {
   return [...titles];
 }
 
-async function duckDuckGoCommons(query, profile, tools) {
-  const options={attempts:1,deadline:AbortSignal.timeout(5500)};
+async function duckDuckGoCommons(query, profile, tools, providerOptions={}) {
+  const options={...providerOptions,attempts:1,deadline:AbortSignal.any([AbortSignal.timeout(5500),
+    ...(providerOptions.deadline?[providerOptions.deadline]:[])])};
   const html=await tools.getText(duckDuckGoSearch,{
     q:'site:commons.wikimedia.org/wiki/File: '+query,kp:1,
   },options);
@@ -645,9 +745,164 @@ async function discoverBroadcastVisuals(intent,settings,tools,profile) {
   return {photos:photos.selected,clips:clips.selected,discovery:[...clips.discovery,...photos.discovery]};
 }
 
+function visualBeatGroups(intent) {
+  const groups=new Map();
+  for(const scene of intent.generatedPlan?.scenes??[]) {
+    if(!scene.sceneId||!Array.isArray(scene.exactVisualEntities))continue;
+    const exact=scene.exactVisualEntities.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
+      .map(value=>norm(value).slice(0,125)).slice(0,4);
+    if(!exact.length)continue;
+    const preference=['video','archival_photo','diagram'].includes(scene.mediaPreference)?scene.mediaPreference:'archival_photo';
+    const key=preference+'|'+exact[0];
+    const group=groups.get(key)??{exact,fallback:new Set(),sceneIds:[],preference};
+    const fallback=Array.isArray(scene.fallbackSearchTerms)?scene.fallbackSearchTerms:[];
+    for(const term of fallback.slice(0,3)) {
+      if(typeof term==='string'&&beatVocabulary(term).length&&!exact.includes(norm(term)))group.fallback.add(norm(term).slice(0,125));
+    }
+    group.sceneIds.push(scene.sceneId);
+    groups.set(key,group);
+  }
+  return [...groups.values()];
+}
+
+async function limitedMap(values,limit,perform) {
+  const results=new Array(values.length);
+  let next=0;
+  async function run() {
+    while(next<values.length) {
+      const index=next++;
+      results[index]=await perform(values[index],index);
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(limit,values.length)},run));
+  return results;
+}
+
+async function searchVisualBeat(group,index,profile,settings,tools,deadline) {
+  const discovery=[];
+  const candidates=[];
+  const preference=group.preference;
+  const preferredKind=preference==='video'?'clip':'photo';
+  const secondKind=preferredKind==='clip'?'photo':'clip';
+  const pexelsKey=settings.pexels??settings.pexelsKey??settings.pexelsApiKey;
+  const pixabayKey=settings.pixabay??settings.pixabayKey??settings.pixabayApiKey;
+  const [primary,alternative]=group.exact;
+  const fallback=[...group.fallback][0];
+  if(deadline.aborted)return {group,discovery:[{provider:'Wikimedia Commons',kind:preferredKind,query:primary,
+    requestedSceneIds:group.sceneIds,state:'unavailable',failure:'timed out',possibleMatches:0,verifiedMatches:0}],candidates};
+  async function collect(provider,kind,query,exact,find,{diagram=preference==='diagram',archival=true}={}) {
+    if(!query||deadline.aborted)return;
+    const specific={...profile,beatSearch:{query,preference,exact}};
+    const quality={lowResolutionRejected:0,qualityRejected:0};
+    const options={quality,deadline,attempts:1,archival,diagram};
+    const row={provider,kind,query,requestedSceneIds:group.sceneIds};
+    try {
+      const matches=await find(specific,options);
+      const record={...row,state:'searched',possibleMatches:matches.length,verifiedMatches:0,...quality};
+      candidates.push(...matches.map(asset=>({kind,asset:{...asset,archival},record})));
+      discovery.push(record);
+    } catch(error) {
+      discovery.push({...row,state:'unavailable',possibleMatches:0,verifiedMatches:0,failure:providerFailure(error),...quality});
+    }
+  }
+  const commonsBeat=(kind,query,exact,diagram)=>collect('Wikimedia Commons',kind,query,exact,
+    (specific,options)=>commons(kind,query,specific,tools,options),{diagram});
+  const checkArchive=index<16&&/archival|history|documentary/i.test(profile.genre??'')&&preference!=='diagram';
+  const collectArchive=()=>collect('Internet Archive',preferredKind,primary,true,
+    (specific,options)=>internetArchiveVisuals(primary,preferredKind,specific,tools,options));
+  // All unique beats get an independent precise Commons search. Additional providers are
+  // spent on unmatched beats and capped for long plans rather than fanned out 150 times.
+  await commonsBeat(preferredKind,primary,true);
+  if(!candidates.length&&alternative)await commonsBeat(preferredKind,alternative,true);
+  if(!candidates.length&&checkArchive&&preferredKind==='clip')await collectArchive();
+  if(!candidates.length)await commonsBeat(preference==='diagram'?'photo':secondKind,primary,true,false);
+  if(!candidates.length&&checkArchive&&preferredKind==='photo')await collectArchive();
+  if(!candidates.length&&index<24) {
+    await collect('Wikipedia PageImages','photo',primary,true,
+      (specific,options)=>wikipediaLeadImages(specific,tools,options,[primary,alternative].filter(Boolean)));
+  }
+  if(!candidates.length&&index<24&&pexelsKey) {
+    await collect('Pexels',preferredKind,primary,true,(specific,options)=>pexels(primary,preferredKind,pexelsKey,specific,tools,options),{archival:false});
+  }
+  if(!candidates.length&&index<24&&pixabayKey) {
+    await collect('Pixabay',preferredKind,primary,true,(specific,options)=>pixabay(primary,preferredKind,pixabayKey,specific,tools,options),{archival:false});
+  }
+  if(!candidates.length&&fallback)await commonsBeat('photo',fallback,false);
+  if(!candidates.length&&fallback&&index<18) {
+    await collect('Wikipedia PageImages','photo',fallback,false,
+      (specific,options)=>wikipediaLeadImages(specific,tools,options,[fallback]));
+  }
+  if(!candidates.length&&index<12) {
+    await collect('Openverse','photo',fallback??primary,!fallback,(specific,options)=>openverse(fallback??primary,specific,tools,options));
+  }
+  if(!candidates.length&&index<4&&tools.getText) {
+    await collect('DuckDuckGo Commons discovery','photo',fallback??primary,!fallback,async(specific,options)=>{
+      const search=await duckDuckGoCommons(fallback??primary,specific,tools,options);
+      if(search.state==='unavailable')throw new Error('Search unavailable');
+      return search.assets;
+    });
+  }
+  return {group,discovery,candidates:candidates.sort((a,b)=>b.asset.score-a.asset.score)};
+}
+
+async function discoverBeatVisuals(intent,settings,tools,profile,groups) {
+  const deadline=AbortSignal.timeout(150_000);
+  profile={...profile,genre:intent.generatedPlan?.genre??intent.generatedPlan?.theme??intent.format??''};
+  const searched=await limitedMap(groups,5,(group,index)=>searchVisualBeat(group,index,profile,settings,tools,deadline));
+  const saved=new Map(),cache=new Map();
+  const verificationDeadline=AbortSignal.timeout(85_000);
+  const maximumDistinct=64;
+  let newDownloads=0;
+  await limitedMap(searched,4,async ({group,candidates})=>{
+    for(const {kind,asset:candidate,record} of candidates.slice(0,3)) {
+      const key=candidate.mediaUrl;
+      if(!cache.has(key)) {
+        if(newDownloads>=maximumDistinct||verificationDeadline.aborted)continue;
+        newDownloads++;
+        const promise=tools.validateVisual?tools.validateVisual(candidate,kind,verificationDeadline):
+          tools.validate([candidate],kind,1).then(([asset])=>({asset}));
+        cache.set(key,promise);
+      }
+      const validation=await cache.get(key);
+      if(!validation.asset) {
+        if(validation.failure)record.downloadFailures=[...new Set([...(record.downloadFailures??[]),validation.failure])];
+        continue;
+      }
+      record.verifiedMatches++;
+      const asset=validation.asset;
+      const exact=candidate.visualMatch==='subject-matched';
+      const id=asset.sha256??candidate.mediaUrl;
+      const prior=saved.get(id);
+      const sceneIds=[...new Set([...(prior?.asset.sceneIds??[]),...(exact?group.sceneIds:[])])];
+      const contextSceneIds=[...new Set([...(prior?.asset.contextSceneIds??[]),...(!exact?group.sceneIds:[])])];
+      saved.set(id,{kind,asset:{...(prior?.asset??asset),sceneIds,contextSceneIds,
+        ...(sceneIds.length?{visualMatch:'subject-matched',visualNote:''}:{visualMatch:'related-scene'})}});
+      break;
+    }
+  });
+  const visuals=[...saved.values()];
+  const discovery=searched.flatMap(result=>result.discovery);
+  // A document still needs real, usable pictures when very specific moments lack imagery.
+  // General subject pictures are never represented as exact images of an uncovered beat.
+  if(visuals.length<3) {
+    const context=await discoverBroadcastVisuals(intent,settings,tools,profile);
+    discovery.push(...context.discovery);
+    for(const kind of ['photo','clip']) {
+      for(const asset of context[kind==='photo'?'photos':'clips']) {
+        if(!visuals.some(visual=>(visual.asset.sha256??visual.asset.url)===(asset.sha256??asset.url)))visuals.push({kind,asset:{...asset,sceneIds:[]}});
+      }
+    }
+  }
+  return {photos:visuals.filter(item=>item.kind==='photo').map(item=>item.asset),
+    clips:visuals.filter(item=>item.kind==='clip').map(item=>item.asset),discovery};
+}
+
 export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   const profile = queryProfile(intent,tools.plain);
-  if(intent.productionMode===UNIVERSAL_STUDIO) return discoverBroadcastVisuals(intent,settings,tools,profile);
+  if(intent.productionMode===UNIVERSAL_STUDIO) {
+    const groups=profile.maleDeer?[]:visualBeatGroups(intent);
+    return groups.length?discoverBeatVisuals(intent,settings,tools,profile,groups):discoverBroadcastVisuals(intent,settings,tools,profile);
+  }
   const [primary = profile.subject] = profile.queries;
   const secondary = profile.queries.filter(query=>query !== primary).slice(0,6);
   const pexelsKey = settings.pexels ?? settings.pexelsKey ?? settings.pexelsApiKey;

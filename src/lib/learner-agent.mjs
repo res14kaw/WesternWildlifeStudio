@@ -10,7 +10,7 @@ const modelVoice=/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]{2,60}Neural$/;
 const queues=new Map();
 const privateText=/(?:https?:\/\/|[\w+.-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Z]:[\\/]|(?:api[ _-]?key|secret|password|access[ _-]?token)\s*[:=]|\b(?:GOCSPX-|AIza|ya29\.|ghp_|sk_|sk-[A-Za-z]|Bearer\s+)|[A-Za-z0-9_-]{72,})/i;
 const idPattern=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,120}$/;
-const voiceProviders=new Set(['edge-tts','kokoro','windows-sapi','espeak-ng']);
+const voiceProviders=new Set(['edge-tts','kokoro','windows-sapi','macos-say','espeak-ng']);
 const visualTransitions=new Set(['cut','cross-dissolve','whip-pan','zoom-punch']);
 const qaStates=new Set(['pending','pass','fail']);
 const runStates=new Set(['started','prepared','finished','failed','interrupted']);
@@ -51,6 +51,9 @@ function route(project) {
 export function learnerCategory(project) {
   const prompt=[project.prompt,project.subject].filter(Boolean).join(' ');
   if(route(project)===WILDLIFE_YOUTUBE) return project.species?'field-species':'nature-ambience';
+  if(/\b(?:president|historical|biography|inauguration|historical documentary)\b/i.test(prompt)) return 'history';
+  if(/\b(?:science|experiment|clouds?|photosynthesis|astronomy)\b/i.test(prompt)) return 'science';
+  if(/\b(?:kids|children|childrens|toddlers|preschool)\b/i.test(prompt)) return 'kids';
   if(/\b(?:comedy|funny|humorous|jokes?|skits?|laugh(?:s|ing|ter)?)\b/i.test(prompt)) return 'comedy';
   if(/\b(?:how to|tutorial|walkthrough|step-by-step|recipe|demonstrat(?:e|ion))\b/i.test(prompt)) return 'tutorial';
   if(/\b(?:explain\w*|how (?:does|do)|why|history of|what (?:is|are)|comparison)\b/i.test(prompt)) return 'explainer';
@@ -83,9 +86,16 @@ function searchEvidence(search) {
   const hitQueries=completed.filter(row=>row.verifiedMatches>0).length;
   const missedQueries=completed.length-hitQueries;
   const measured=completed.length;
+  const sizes=(Array.isArray(search.subjectAssets)?search.subjectAssets:[]).slice(0,120).flatMap(asset=>{
+    const width=number(asset?.width,640,16000),height=number(asset?.height,1,16000);
+    return width&&height?[{width,height,kind:asset.kind==='clip'?'clip':'photo'}]:[];
+  });
+  const bestAsset=sizes.sort((a,b)=>b.width*b.height-a.width*a.height)[0]??null;
   return {queries:strings(search.queries),discovery:found,attempted,hits:number(search.hits,0,120),
     hitQueries,missedQueries,unavailable:found.filter(row=>row.state==='unavailable').length,
     hdClipMatches:found.filter(row=>row.kind==='clip').reduce((sum,row)=>sum+(row.hdMatches??0),0),
+    hdAssets:sizes.filter(({width,height})=>Math.max(width,height)>=1920&&Math.min(width,height)>=1080).length,
+    bestAsset,
     lowResolutionRejections:found.reduce((sum,row)=>sum+(row.lowResolutionRejected??0),0),
     hitRate:measured?hitQueries/measured:null,failRate:measured?missedQueries/measured:null,
     ...(search.skipped===true?{skipped:true}:{})};
@@ -188,14 +198,15 @@ function queryLearnings(runs,subject) {
       const descriptive=/^(?:(?:licensed|real|authentic|high resolution|hd|1080p|stock|field|wildlife|nature|documentary|photograph\w*|photo\w*|pictures?|images?|video|footage|clips?|macro|close up|portrait)\s*)*$/;
       if(!descriptive.test(prefix) || !descriptive.test(suffix)) continue;
       const pattern=[prefix,'{subject}',suffix].filter(Boolean).join(' ');
-      const scores=patterns.get(pattern)??{hits:0,misses:0};
+      const scores=patterns.get(pattern)??{hits:0,misses:0,highResolution:0};
       scores[measured>0?'hits':'misses']+=probe.kind==='clip'?2:1;
+      scores.highResolution+=Math.min(probe.hdMatches??0,3);
       patterns.set(pattern,scores);
     }
   }
   return [...patterns].filter(([,score])=>score.hits>0 && score.hits>=score.misses)
     .sort((a,b)=>((b[1].hits+1)/(b[1].hits+b[1].misses+2))-((a[1].hits+1)/(a[1].hits+a[1].misses+2))
-      || b[1].hits-a[1].hits)
+      || b[1].highResolution-a[1].highResolution || b[1].hits-a[1].hits)
     .slice(0,3).map(([pattern])=>pattern.replace('{subject}',()=>subject));
 }
 
@@ -249,8 +260,10 @@ export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-
       const small=clean.split(/\s+/).slice(0,6).join(' ');
       const simplifications=clean?[clean,...(mode===UNIVERSAL_STUDIO?[small+' footage']:[]),small+' photograph',small+' documentary photograph']:[];
       const priorFailures=new Set(cohort.slice(-16).flatMap(run=>run.failures??[]));
+      const recentThemes=[...new Set(cohort.slice(-4).map(run=>run.theme).filter(Boolean))].reverse();
       return {category,queries:strings([...learned,...baseline]),recoveryQueries:strings([...simplifications,...learned],5),
         voice:mode===UNIVERSAL_STUDIO?voiceLearnings(cohort):null,
+        recentThemes,
         transition:mode===UNIVERSAL_STUDIO?transitionLearnings(cohort):null,
         recoveries:[...new Set([...priorFailures].map(kind=>recoverFor.get(kind)).filter(Boolean))]};
     },
@@ -273,6 +286,7 @@ export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-
           ...(evidence.search?{search:searchEvidence(evidence.search)}:{}),
           ...(evidence.narration?{narration:narrationEvidence(evidence.narration)}:{}),
           ...(evidence.music?{music:musicEvidence(evidence.music)}:{}),
+          ...(idPattern.test(evidence.theme||'')?{theme:evidence.theme}:{}),
           ...(evidence.transitions?{transitions:allowedValues(evidence.transitions,visualTransitions)}:{}),
           ...(evidence.qa?{qa:normalizedQa(evidence.qa)}:{}),
           failures:allowedValues([...(prior.failures??[]),...allowedValues(evidence.failures,failureKinds)],failureKinds),

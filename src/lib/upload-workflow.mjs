@@ -7,7 +7,7 @@ import {binaries} from './media.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const execute=promisify(execFile);
-export const MEDIA_AUDIT_POLICY=2;
+export const MEDIA_AUDIT_POLICY=3;
 
 export function automaticUploadRequest(input,productionMode) {
   if(input==null) return null;

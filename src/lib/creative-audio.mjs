@@ -19,7 +19,7 @@ const voicePresets = {
   comedy:{edge:'en-US-BrianNeural',kokoro:'am_michael',rate:6,pitch:5},
   story:{edge:'en-US-AvaMultilingualNeural',kokoro:'af_heart',rate:-2,pitch:1},
   documentary:{edge:'en-US-AndrewMultilingualNeural',kokoro:'am_michael',rate:-3,pitch:-3},
-  explainer:{edge:'en-US-AndrewMultilingualNeural',kokoro:'af_heart',rate:4,pitch:0},
+  explainer:{edge:'en-US-BrianNeural',kokoro:'af_heart',rate:4,pitch:0},
 };
 
 function waveHeader(dataLength, sampleRate=rate, channels=2) {
@@ -44,16 +44,18 @@ function envelope(position, length, attack, release) {
   return Math.max(0, Math.min(1, position / attack, (length - position) / release));
 }
 
-async function writeScore(plan, destination, broadcast) {
-  const seed = createHash('sha256').update(String(plan.title ?? '') + '|' + String(plan.style ?? '')).digest();
+async function writeScore(plan, destination, mood, act) {
+  const seed = createHash('sha256').update([plan.title,plan.style,mood,act].join('|')).digest();
   const root = 48 + seed[0] % 7;
-  const mood=broadcast?plan.scenes.find(scene=>scene.musicMood&&scene.musicMood!=='none')?.musicMood:null;
   const moodTempo=/playful|bright|upbeat|comic/.test(mood)?102:/tense|urgent|dramatic/.test(mood)?88:/calm|reflective/.test(mood)?64:70;
+  const curious=/curious|science|modern/.test(mood);
+  const warm=/acoustic|playful|bright|upbeat/.test(mood);
+  const chords=scoreChords.map((_,index)=>scoreChords[(index+act)%scoreChords.length]);
   const beat = 60 / (moodTempo + seed[1] % 17);
   const barFrames = Math.round(beat * 4 * rate);
   const totalFrames = barFrames * scoreChords.length;
   const data = Buffer.alloc(totalFrames * 4);
-  const chordTones = scoreChords.map(chord => chord.map(interval => tau * 440 * 2 ** ((root + interval - 69) / 12)));
+  const chordTones = chords.map(chord => chord.map(interval => tau * 440 * 2 ** ((root + interval - 69) / 12)));
   const noteOrder = [0, 2, 1, 2, 0, 1, 2, 1].map((index, position) => (index + (seed[position + 2] % 4 === 0 ? 1 : 0)) % 3);
   const stereoSpread = [-0.23, 0.18, 0.31];
 
@@ -66,15 +68,16 @@ async function writeScore(plan, destination, broadcast) {
     let right = 0;
     for (let voice = 0; voice < chord.length; voice++) {
       const angle = chord[voice] * local;
-      const value = (Math.sin(angle) + Math.sin(angle * 2) * 0.15) * softEnvelope * 0.114;
+      const harmonic = warm ? .22 : curious ? .09 : .15;
+      const value = (Math.sin(angle) + Math.sin(angle * 2) * harmonic) * softEnvelope * (warm ? .079 : .104);
       left += value * (1 - stereoSpread[voice]);
       right += value * (1 + stereoSpread[voice]);
     }
     const subdivision = Math.min(noteOrder.length - 1, Math.floor(local / (beat / 2)));
     const pluckTime = local - subdivision * beat / 2;
     const pluckAngle = chord[noteOrder[subdivision]] * pluckTime * 2;
-    const pluck = (Math.sin(pluckAngle) + Math.sin(pluckAngle * 3) * 0.12)
-      * Math.exp(-7 * pluckTime) * envelope(pluckTime, beat / 2, 0.026, 0.11) * 0.16;
+    const pluck = (Math.sin(pluckAngle) + Math.sin(pluckAngle * 3) * (curious ? .2 : .12))
+      * Math.exp(-(warm ? 10 : 7) * pluckTime) * envelope(pluckTime, beat / 2, 0.026, 0.11) * (warm ? .18 : .13);
     left += pluck * 0.81;
     right += pluck;
     data.writeInt16LE(Math.round(left * 32767), frame * 4);
@@ -85,10 +88,49 @@ async function writeScore(plan, destination, broadcast) {
   return totalFrames / rate;
 }
 
+async function prepareScore(plan,timings,fps,duration,work) {
+  const acts=[];
+  for(const [index,scene] of plan.scenes.entries()) {
+    const prior=acts.at(-1);
+    const title=scene.chapterTitle||plan.title||'Score';
+    const mood=String(scene.musicMood||'reflective');
+    const end=timings[index].endFrame/fps;
+    if(!prior||prior.title!==title) acts.push({title,mood,start:timings[index].startFrame/fps,end});
+    else prior.end=end;
+  }
+  if(acts.length===1&&acts[0].mood!=='none') {
+    const file=path.join(work,'generated-score.wav');
+    const seconds=await writeScore(plan,file,acts[0].mood,0);
+    return {file,seconds,acts,crossfadeSeconds:0};
+  }
+  const crossfadeSeconds=acts.length>1 ? .65 : 0;
+  const inputs=[],filters=[];
+  for(const [index,act] of acts.entries()) {
+    const seconds=act.end-act.start+(index===0?0:crossfadeSeconds);
+    if(act.mood==='none') {
+      inputs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
+    } else {
+      const file=path.join(work,'score-act-'+(index+1)+'.wav');
+      const stemSeconds=await writeScore(plan,file,act.mood,index);
+      inputs.push('-stream_loop',String(Math.ceil(seconds/stemSeconds)-1),'-i',file);
+    }
+    filters.push('['+index+':a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration='+seconds+
+      ',asetpts=PTS-STARTPTS[act'+index+']');
+    if(index>0) filters.push((index===1?'[act0]':'[mix'+(index-1)+']')+'[act'+index+
+      ']acrossfade=d='+crossfadeSeconds+':c1=qsin:c2=qsin[mix'+index+']');
+  }
+  const file=path.join(work,'chapter-score.flac');
+  const output=acts.length===1?'[act0]':'[mix'+(acts.length-1)+']';
+  await run(binaries().ffmpeg,[...ffargs,...inputs,'-filter_complex_threads','2','-filter_complex',filters.join(';'),
+    '-map',output,'-t',String(duration),'-c:a','flac',file],{timeout:180000});
+  return {file,seconds:duration,acts,crossfadeSeconds};
+}
+
 function voicePreset(project,plan,voice) {
   const prompt=[project.prompt,plan.style].join(' ');
   const genre=/\b(?:comedy|funny|humorous|skit|jokes?|laughing)\b/i.test(prompt)?'comedy'
-    :plan.fictional?'story':/\b(?:documentary|archive|archival|history)\b/i.test(prompt)?'documentary':'explainer';
+    :plan.fictional||plan.genre==='kids'?'story':plan.genre==='history'||plan.genre==='nature'||
+      /\b(?:documentary|archive|archival|histor(?:y|ical))\b/i.test(prompt)?'documentary':'explainer';
   const base=voicePresets[genre];
   const limit=(value,fallback,min,max)=>Number.isFinite(value)?Math.max(min,Math.min(max,Math.round(value))):fallback;
   const neural=['edge-tts','kokoro'].includes(voice.provider);
@@ -120,7 +162,7 @@ async function alignLocalSpeech(cues,work) {
 }
 
 async function createNarration(project,plan,work,voice,timeline) {
-  const drafts=plan.scenes.map((scene,index)=>({index,
+  const drafts=plan.scenes.map((scene,index)=>({index,chapterId:scene.chapterId,
     text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim().slice(0,500)}));
   const cues=drafts.filter(cue=>cue.text);
   const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[]};
@@ -247,7 +289,6 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   const duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error('The soundtrack requires a valid video duration.');
   await mkdir(work, {recursive: true});
-  const score = path.join(work, 'generated-score.wav');
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
   const timeline=planNarrationTimeline(project,plan.scenes,fps);
@@ -257,9 +298,9 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   const voiceover=voiceTrack?{file:voiceTrack,bytes:(await stat(voiceTrack)).size,
     verifiedCues:narration.cues.length,provider:narration.voiceProvider}:null;
   if(voiceover&&voiceover.bytes<=10000) throw new Error('The verified voiceover file is undersized.');
-  const scoreLength=await writeScore(plan,score,broadcast);
+  const score=await prepareScore(plan,narration.sceneTimings,fps,duration,work);
   const effects=broadcast?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
-  const mixed=await mixScore(score,scoreLength,voiceTrack,effects,duration,work);
+  const mixed=await mixScore(score.file,score.seconds,voiceTrack,effects,duration,work);
   const preview = path.join(work, 'creative-preview.m4a');
   const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
@@ -279,7 +320,8 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,
     music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration,
-      originalSfx:effects.length, sfxCues:[...new Set(effects.map(cue=>cue.kind))]},
+      originalSfx:effects.length,sfxCues:[...new Set(effects.map(cue=>cue.kind))],
+      source:'Original in-app score',acts:score.acts,crossfadeSeconds:score.crossfadeSeconds},
     audioMode: hasNarration ? 'synthetic-narration-and-score' : 'generated-score',
     ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider,
       rate:narration.rate,pitch:narration.pitch,tempo:narration.tempo} : {}),

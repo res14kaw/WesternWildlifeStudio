@@ -1,15 +1,31 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
+from array import array
 from pathlib import Path
 
 import pytest
 
-from scripts.media_audit import audit_media, run_media, sha256, tool_path
+from scripts.media_audit import audit_media, run_media, sha256, spoken_cue_score, tool_path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_encoded_speech_must_match_the_non_tonal_narration_stem():
+    tone = array("h", (round(math.sin(i * 0.31) * 3000) for i in range(8000)))
+    formants = array(
+        "h",
+        (
+            round(900 * (math.sin(i * 0.35) + math.cos(i * (0.08 + i * 0.000057))))
+            for i in range(8000)
+        ),
+    )
+    assert spoken_cue_score(tone, tone, 75, 1200) == 0
+    assert spoken_cue_score(formants, tone, 75, 1200) < 0.1
+    assert spoken_cue_score(formants, formants, 75, 1200) > 0.99
 
 
 @pytest.fixture(scope="module")

@@ -14,7 +14,7 @@ import {exportProject,openOutputFolder,thumbnail} from './renderer.mjs';
 import {createCreativePlan} from './creative-plan.mjs';
 import {createCreativeAudio} from './creative-audio.mjs';
 import {
-  inferProductionMode,isMaleDeerSubject,isScriptedPrompt,productionChoice,requestedProductionMode,
+  isMaleDeerSubject,productionChoice,requestedProductionMode,
   sourceMatchError,UNIVERSAL_STUDIO,wantsRecordedSound,WILDLIFE_YOUTUBE,
 } from './production-mode.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
@@ -133,10 +133,10 @@ function publicAssets(assets) {
   const show = (asset) => {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
-      bytes,sha256,sceneId,sceneIds,inPointSeconds,outPointSeconds,posterUrl,
+      bytes,sha256,sceneId,sceneIds,contextSceneIds,inPointSeconds,outPointSeconds,posterUrl,
       audioRole,visualMatch,visualNote}=asset;
     return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
-      durationSeconds,bytes,sha256,sceneId,sceneIds,posterUrl,audioRole,visualMatch,visualNote};
+      durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote};
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
@@ -400,17 +400,15 @@ async function recordLearning(project,evidence) {
 }
 
 async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto') {
-  const intent=parseOpenIntent(prompt,format);
+  const intent=parseOpenIntent(prompt,format,modeChoice);
   const treatment=productionChoice(intent.prompt,sourceMode);
-  const explicitIllustration=sourceMode==='illustrated'||/\b(?:animated|animation|cartoon|fiction(?:al)?|imaginary|illustrated)\b/i.test(prompt);
-  const requiresSubjectVisuals=treatment==='recorded'||(isMaleDeerSubject(prompt)&&!explicitIllustration);
-  if (modeChoice===UNIVERSAL_STUDIO ||
-      (modeChoice==='auto' && (treatment==='illustrated' || isScriptedPrompt(intent.prompt,intent.primarySubject)))) {
-    return {...intent,productionMode:UNIVERSAL_STUDIO,requiresSubjectVisuals,title:intent.subject,chapters:[]};
+  if (modeChoice!==WILDLIFE_YOUTUBE&&(intent.productionMode===UNIVERSAL_STUDIO||treatment==='illustrated')) {
+    const universal=intent.productionMode===UNIVERSAL_STUDIO?intent:parseOpenIntent(prompt,format,UNIVERSAL_STUDIO);
+    const explicitIllustration=sourceMode==='illustrated'||/\b(?:animated|animation|cartoon|fiction(?:al)?|imaginary|illustrated)\b/i.test(prompt);
+    return {...universal,requiresSubjectVisuals:treatment==='recorded'||!explicitIllustration,title:universal.subject,chapters:[]};
   }
   const plan=await resolvePrompt(prompt,format);
-  const productionMode=modeChoice===WILDLIFE_YOUTUBE ? WILDLIFE_YOUTUBE : inferProductionMode(plan);
-  return {...plan,productionMode,requiresSubjectVisuals};
+  return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:treatment==='recorded'};
 }
 
 function mergeVisuals(first,second) {
@@ -419,7 +417,9 @@ function mergeVisuals(first,second) {
     for(const asset of [...(first[kind]??[]),...(second[kind]??[])]) {
       const key=asset.sha256||asset.url;
       const earlier=unique.get(key);
-      unique.set(key,earlier?{...earlier,sceneIds:[...new Set([...(earlier.sceneIds??[]),...(asset.sceneIds??[])])]}:asset);
+      unique.set(key,earlier?{...earlier,
+        sceneIds:[...new Set([...(earlier.sceneIds??[]),...(asset.sceneIds??[])])],
+        contextSceneIds:[...new Set([...(earlier.contextSceneIds??[]),...(asset.contextSceneIds??[])])]}:asset);
     }
     return [...unique.values()];
   }
@@ -467,10 +467,19 @@ async function prepareProduction(project, work, job, emit, evidence) {
     return {assets,mix:await createMix(project,assets,work)};
   }
   emit(52,'Writing the scenes');
-  const generatedPlan=await createCreativePlan(project,{transition:suggestion?.transition});
+  const generatedPlan=await createCreativePlan(project,{transition:suggestion?.transition,avoidThemes:suggestion?.recentThemes});
+  if(generatedPlan.fictional&&project.sourceMode!=='recorded'&&productionChoice(project.prompt,project.sourceMode)!=='recorded') {
+    project.requiresSubjectVisuals=false;
+  }
+  evidence.genre=generatedPlan.genre;
+  evidence.theme=generatedPlan.theme?.id;
+  evidence.search.subjectAssets=[];
   const strictDeer=project.requiresSubjectVisuals&&isMaleDeerSubject(project.prompt);
-  const requiredCount=strictDeer?3:1;
-  const acceptable=asset=>!strictDeer||(asset.visualMatch==='subject-matched'&&asset.bytes>20000);
+  const requiredCount=strictDeer?3:Math.min(2,generatedPlan.scenes.length);
+  const acceptable=asset=>strictDeer
+    ?asset.visualMatch==='subject-matched'&&asset.bytes>20000
+    :!project.requiresSubjectVisuals||(['subject-matched','documented-light-emission'].includes(asset.visualMatch)&&asset.bytes>0
+      &&asset.width>=640&&typeof asset.sha256==='string');
   const visualCount=()=>new Set([...visuals.photos,...visuals.clips]
     .filter(acceptable)
     .map(asset=>asset.sha256||asset.url).filter(Boolean)).size;
@@ -499,7 +508,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
       if(project.requiresSubjectVisuals) {
         const reason=strictDeer
           ? 'Found '+visualCount()+' of 3 required verified male deer assets.'
-          : 'No verified real visuals matched the recorded-source brief.';
+          : 'Found '+visualCount()+' of '+requiredCount+' distinct verified real visuals for '+project.subject+'.';
         throw sourceMatchError(reason+' '+describeVisualSearchFailure(evidence.search.discovery));
       }
       sourceGap='No verified footage or photographs matched the brief. The video uses original graphics.';
@@ -509,6 +518,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
   visuals.photos=visuals.photos.filter(acceptable);
   visuals.clips=visuals.clips.filter(acceptable);
   visuals.alternates=(visuals.alternates??[]).filter(acceptable);
+  evidence.search.subjectAssets=[...visuals.photos,...visuals.clips].map(({width,height,kind})=>({width,height,kind}));
   if (/\b(?:no (?:voiceover|narration|talking)|without (?:a )?(?:voiceover|narration)|instrumental only|ambience only)\b/i.test(project.prompt)) {
     generatedPlan.narration=false;
   }

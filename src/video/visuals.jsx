@@ -114,11 +114,11 @@ export function CinematicMedia({
   );
 }
 
-export function BroadcastMedia({asset, clip, sceneSeconds, motion, still=false, hold=false}) {
+export function BroadcastMedia({asset, clip, sceneSeconds, motion, backgroundMotion, still=false, hold=false}) {
   const {width,height,fps}=useVideoConfig();
   const viewport=width/height;
   const ratio=asset.width/asset.height;
-  const fit=Number.isFinite(ratio)&&Math.abs(Math.log(ratio/viewport))>.17;
+  const fit=Number.isFinite(ratio)&&Math.abs(Math.log(ratio/viewport))>.12;
   const source=publicUrl(still&&asset.posterUrl?asset.posterUrl:asset.url);
   const window=clipWindow(asset);
   const track=clip&&!(still&&asset.posterUrl);
@@ -131,22 +131,23 @@ export function BroadcastMedia({asset, clip, sceneSeconds, motion, still=false, 
       : video;
   };
   const style={position:'absolute',inset:0,width:'100%',height:'100%',objectPosition:focusPosition(asset,'50% 50%')};
+  const backdrop={...style,objectFit:'cover',filter:'blur(32px) brightness(.47) saturate(.76)',transform:backgroundMotion};
   return <AbsoluteFill style={{overflow:'hidden',background:'#1c252b'}}>
-    {fit&&media({...style,objectFit:'cover',filter:'blur(28px) brightness(.43) saturate(.8)',transform:'scale(1.12)'})}
+    {fit&&(asset.posterUrl?<Img src={publicUrl(asset.posterUrl)} style={backdrop} />:media(backdrop))}
     {media({...style,objectFit:fit?'contain':'cover',transform:motion})}
   </AbsoluteFill>;
 }
 
-export function BroadcastGrade({phase=0}) {
+export function BroadcastGrade({phase=0,archival=false}) {
   const drift=Math.round(phase*22);
   return <AbsoluteFill aria-hidden style={{pointerEvents:'none'}}>
     <AbsoluteFill style={{
       background:'linear-gradient(180deg,#07101ab3,transparent 25%,transparent 55%,#07101adc 97%)',
-      boxShadow:'inset 0 0 180px rgba(8,13,21,.32)',
+      boxShadow:`inset 0 0 ${archival?200:150}px rgba(8,13,21,.32)`,
     }} />
     <AbsoluteFill style={{
       backgroundImage:grain,backgroundPosition:`${drift*19%115}px ${drift*31%113}px`,
-      mixBlendMode:'soft-light',opacity:.048,
+      mixBlendMode:'soft-light',opacity:archival ? .16 : .047,
     }} />
   </AbsoluteFill>;
 }
