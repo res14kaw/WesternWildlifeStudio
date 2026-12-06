@@ -62,7 +62,7 @@ function artwork(scene,plan) {
   return {kind,graphicsKey,selectionKey:graphicsKey,contextual:false,exact:false};
 }
 
-export function broadcastVisualShots(project,assets) {
+export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
   const scenes=assets?.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('This video requires a prepared scene plan with verified subject visuals.');
   const clips=(assets.clips??[]).filter(verifiedLocal);
@@ -104,12 +104,13 @@ export function broadcastVisualShots(project,assets) {
     let shot;
     if(visualMode==='diagram') {
       const diagram=next(illustrations.map(item=>({...item,kind:'diagram'})));
-      shot=diagram??artwork(scene,assets.generatedPlan);
+      shot=diagram??(!requireFiles?artwork(scene,assets.generatedPlan):null);
     } else if(visualMode==='ai_illustration') {
-      shot=next(illustrations)??artwork(scene,assets.generatedPlan);
+      shot=next(illustrations)??(!requireFiles?artwork(scene,assets.generatedPlan):null);
     } else {
-      shot=exactShot??next(fallback.filter(availableNow))??next(illustrations)??next(other.filter(availableNow))??
-        next(fallback)??next(other)??(!strict?artwork(scene,assets.generatedPlan):null);
+      const illustration=next(illustrations);
+      shot=exactShot??next((illustration?contextual:fallback).filter(availableNow))??illustration??
+        next(other.filter(availableNow))??next(fallback)??next(other)??(!strict&&!requireFiles?artwork(scene,assets.generatedPlan):null);
     }
     if(!shot) throw new Error('No verified local subject image or footage covers scene '+(index+1)+'. Recheck the asset search before rendering.');
     if(shot.selectionKey===previous) throw new Error('Scene '+(index+1)+' repeats the previous image or source frame. Choose another verified visual.');
@@ -122,7 +123,7 @@ export function broadcastVisualShots(project,assets) {
 
 export function shotLabel(shot) {
   if(shot.kind==='diagram') return 'Diagram';
-  if(shot.kind==='illustration') return shot.asset?.generatedProvider==='pollinations'?'AI illustration':'Illustration';
+  if(shot.kind==='illustration') return ['pollinations','comfyui'].includes(shot.asset?.generatedProvider)?'AI illustration':'Illustration';
   if(shot.contextual) return 'Editorial context';
   return shot.kind==='clip'?'Source footage':'Source photo';
 }

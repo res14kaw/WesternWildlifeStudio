@@ -408,7 +408,8 @@ async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto
   if (modeChoice!==WILDLIFE_YOUTUBE&&(intent.productionMode===UNIVERSAL_STUDIO||treatment==='illustrated')) {
     const universal=intent.productionMode===UNIVERSAL_STUDIO?intent:parseOpenIntent(prompt,format,UNIVERSAL_STUDIO);
     const explicitIllustration=sourceMode==='illustrated'||/\b(?:animated|animation|cartoon|fiction(?:al)?|imaginary|illustrated)\b/i.test(prompt);
-    return {...universal,requiresSubjectVisuals:treatment==='recorded'||!explicitIllustration,title:universal.subject,chapters:[]};
+    const requiresSubjectVisuals=treatment==='recorded'||(!explicitIllustration&&isMaleDeerSubject(prompt));
+    return {...universal,requiresSubjectVisuals,title:universal.subject,chapters:[]};
   }
   const plan=await resolvePrompt(prompt,format);
   return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:treatment==='recorded'};
@@ -519,8 +520,11 @@ async function prepareProduction(project, work, job, emit, evidence) {
   visuals.clips=visuals.clips.filter(acceptable);
   visuals.alternates=(visuals.alternates??[]).filter(acceptable);
   const usedVisuals=[...visuals.photos,...visuals.clips];
-  if(usedVisuals.length && usedVisuals.every(asset=>asset.illustrative===true)) {
-    sourceGap='This video uses locally generated editorial illustrations.';
+  const illustratesRealScene=usedVisuals.some(asset=>asset.illustrative===true&&
+    generatedPlan.scenes.some(scene=>scene.visualMode==='real_media'&&asset.sceneIds?.includes(scene.sceneId)));
+  if(illustratesRealScene||usedVisuals.every(asset=>asset.illustrative===true)) {
+    sourceGap=usedVisuals.every(asset=>asset.illustrative===true)?'This video uses locally generated editorial illustrations.':
+      'Original illustrations supplement the licensed source media.';
     evidence.recoveries.push('illustration-fallback');
   }
   evidence.search.subjectAssets=usedVisuals.map(({width,height,kind})=>({width,height,kind}));

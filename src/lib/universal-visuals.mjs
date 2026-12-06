@@ -4,14 +4,13 @@ import {apolloMissionConflict,apolloMissionIds,normalizeApolloMissionLabels} fro
 const maxBytes = 24 * 1024 * 1024;
 const maxArchiveBytes = 64 * 1024 * 1024;
 const stockWatermark = /\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i;
-const wikimediaAgent = 'WesternWildlifeStudio/1.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)';
+const wikimediaHeaders = {'user-agent':'WesternWildlifeStudio/1.0'};
 const commonsApi = 'https://commons.wikimedia.org/w/api.php';
 const wikipediaApi = 'https://en.wikipedia.org/w/api.php';
 const archiveApi = 'https://archive.org/advancedsearch.php';
 const openverseApi = 'https://api.openverse.org/v1/images/';
 const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
-const duckDuckGoSearch = 'https://html.duckduckgo.com/html/';
 const infantPhotoReferences = ['File:Sleeping newborn infant.jpg','File:Mother and newborn baby, Moscow, Russia.jpg'];
 const cloudPhotoReferences = [
   'File:Wea03310 - Flickr - NOAA Photo Library.jpg',
@@ -334,7 +333,7 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
     action:'query',format:'json',formatversion:2,redirects:1,...selection,...photoSize,prop:'imageinfo',
     iiprop:'url|size|mime|extmetadata',
     iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories|DateTimeOriginal',
-  },{...options,headers:{'user-agent':wikimediaAgent}});
+  },{...options,headers:wikimediaHeaders});
   if(body.error) throw Object.assign(new Error('Commons rejected the media query.'),{providerReason:'invalid API response'});
   const selected = [...(body.query?.pages ?? [])].sort((a,b)=>(a.index ?? 99)-(b.index ?? 99)).flatMap(page => {
     const info = page.imageinfo?.[0], meta = info?.extmetadata;
@@ -373,7 +372,7 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
   if (kind === 'photo' || !large.length || direct.length >= 2) return direct;
   const variants = await getJson(commonsApi,{
     action:'query',format:'json',formatversion:2,prop:'videoinfo',viprop:'derivatives',titles:large.map(item => item.fileTitle).join('|'),
-  },{...options,headers:{'user-agent':wikimediaAgent}}).catch(()=> ({}));
+  },{...options,headers:wikimediaHeaders}).catch(()=> ({}));
   const smaller = (variants.query?.pages ?? []).flatMap(page => {
     const src = large.find(item => item.fileTitle === page.title);
     const available = (page.videoinfo?.[0]?.derivatives ?? []).filter(item => eligibleDimensions(kind,item.width,item.height,options) &&
@@ -385,21 +384,18 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
   return [...direct,...smaller];
 }
 
-async function wikipediaLeadImages(profile,tools,options,wikipediaTitles) {
-  const titles=wikipediaTitles??(profile.maleDeer
-    ? (profile.deerTaxon?[profile.deerTaxon.label]:['Deer','White-tailed deer','Mule deer','Red deer'])
-    : [profile.subject]);
+async function wikipediaLeadImages(query,profile,tools,options) {
+  const terms=profile.maleDeer?(profile.deerTaxon?.label??'intitle:deer'):query;
   const body=await tools.getJson(wikipediaApi,{
-    action:'query',format:'json',formatversion:2,redirects:1,titles:titles.join('|'),
-    prop:options.archival?'pageimages|images':'pageimages',piprop:'name',pilicense:'free',pilimit:titles.length,
-    ...(options.archival?{imlimit:14}:{}),
-  },{...options,headers:{'user-agent':wikimediaAgent}});
+    action:'query',format:'json',formatversion:2,generator:'search',gsrsearch:terms,gsrnamespace:0,gsrlimit:8,
+    prop:'pageimages',piprop:'name|thumbnail',pilicense:'free',pithumbsize:1280,pilimit:8,
+  },{...options,headers:wikimediaHeaders});
   if(body.error) throw Object.assign(new Error('Wikipedia rejected the page-image query.'),{providerReason:'invalid API response'});
-  const files=[...new Set((body.query?.pages??[]).flatMap(page=>[page.pageimage,
-    ...(page.images??[]).map(file=>file.title?.replace(/^File:/i,''))]).filter(file=>typeof file==='string'&&
-    (/^[^|#<>\\]{1,210}\.(?:jpe?g|png|webp)$/i.test(file)||options.diagram&&/^[^|#<>\\]{1,210}\.svg$/i.test(file)))
-    .map(file=>'File:'+file.replace(/_/g,' ')))].slice(0,15);
-  return files.length?commons('photo',profile.subject,profile,tools,options,files):[];
+  // Wikipedia supplies a file reference. The Commons record supplies the license and the actual download URL.
+  const files=[...new Set((body.query?.pages??[]).map(page=>page.pageimage).filter(file=>typeof file==='string'&&
+    (/^[^|#<>\\\r\n]{1,210}\.(?:jpe?g|png|webp)$/i.test(file)||options.diagram&&/^[^|#<>\\\r\n]{1,210}\.svg$/i.test(file)))
+    .map(file=>'File:'+file.replace(/_/g,' ')))];
+  return files.length?commons('photo',query,profile,tools,options,files):[];
 }
 
 async function openverse(query, profile, tools, options) {
@@ -639,39 +635,6 @@ async function internetArchiveVisuals(query,kind,profile,tools,options) {
   return items.flatMap(item=>item.status==='fulfilled'?item.value:[]);
 }
 
-function linkedCommonsTitles(html) {
-  const titles = new Set();
-  for (const [,rawHref] of html.matchAll(/\bhref=["']([^"']+)["']/gi)) {
-    let link;
-    let title;
-    try {
-      link = new URL(rawHref.replaceAll('&amp;','&'),duckDuckGoSearch);
-      if (link.hostname==='duckduckgo.com' && /^\/l\/?$/.test(link.pathname)) {
-        link = new URL(link.searchParams.get('uddg'));
-      }
-      if (!safeUrl(link.href,'commons.wikimedia.org') || !link.pathname.startsWith('/wiki/File:')) continue;
-      title = decodeURIComponent(link.pathname.slice(6)).replaceAll('_',' ');
-    } catch {
-      continue;
-    }
-    if (title.length<=260 && !/[|\r\n]/.test(title) && /\.(?:jpe?g|png|webp)$/i.test(title)) titles.add(title);
-    if (titles.size>=6) break;
-  }
-  return [...titles];
-}
-
-async function duckDuckGoCommons(query, profile, tools, providerOptions={}) {
-  const options={...providerOptions,attempts:1,deadline:AbortSignal.any([AbortSignal.timeout(5500),
-    ...(providerOptions.deadline?[providerOptions.deadline]:[])])};
-  const html=await tools.getText(duckDuckGoSearch,{
-    q:'site:commons.wikimedia.org/wiki/File: '+query,kp:1,
-  },options);
-  if (/anomaly-modal|challenge-form|captcha/i.test(html)) return {assets:[],state:'unavailable'};
-  const titles=linkedCommonsTitles(html);
-  const assets=titles.length?await commons('photo',query,profile,tools,options,titles):[];
-  return {assets,state:'searched'};
-}
-
 function sceneLookups(intent,kind) {
   const key=kind==='clip'?'videoSearchQueries':'imageFallbackQueries';
   const scenes=(intent.generatedPlan?.scenes??[]).filter(scene=>scene.sceneId&&Array.isArray(scene[key]));
@@ -720,7 +683,7 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
     }
   }
   if(kind==='photo') {
-    job('Wikipedia PageImages',primary,opts=>wikipediaLeadImages(profile,tools,opts));
+    job('Wikipedia PageImages',primary,opts=>wikipediaLeadImages(primary,profile,tools,opts));
     if(profile.infantPortrait&&!profile.livelyInfant&&!profile.settingTokens.length) {
       job('Wikimedia Commons','documented newborn infant portrait',
         opts=>commons(kind,primary,profile,tools,opts,infantPhotoReferences));
@@ -788,16 +751,7 @@ async function verifyBroadcastRows(rows,kind,tools,limit,timeout=kind==='clip'?2
 
 async function verifiedBroadcastPhotos(intent,settings,tools,profile,covered) {
   const photoRows=await broadcastCatalogRows(intent,profile,'photo',settings,tools,covered);
-  const primary=profile.queries[0]??profile.subject;
-  let photos=await verifyBroadcastRows(photoRows,'photo',tools,4,profile.maleDeer?22000:11000);
-  if(!photos.selected.length&&primary&&tools.getText) {
-    const result=await duckDuckGoCommons(primary,profile,tools).catch(()=>({assets:[],state:'unavailable'}));
-    const verified=await verifyBroadcastRows([{...result,provider:'DuckDuckGo Commons discovery',query:primary,
-      sceneIds:[],lowResolutionRejected:0,qualityRejected:0,assets:result.assets.filter(item=>item.visualMatch==='subject-matched')}],
-    'photo',tools,4);
-    photos={selected:verified.selected,discovery:[...photos.discovery,...verified.discovery]};
-  }
-  return photos;
+  return verifyBroadcastRows(photoRows,'photo',tools,4,profile.maleDeer?22000:11000);
 }
 
 async function discoverBroadcastVisuals(intent,settings,tools,profile) {
@@ -819,8 +773,8 @@ function visualBeatGroups(intent) {
   for(const scene of intent.generatedPlan?.scenes??[]) {
     if(!scene.sceneId||scene.visualMode==='ai_illustration')continue;
     const sourceQueries=Array.isArray(scene.exactVisualEntities)&&scene.exactVisualEntities.length?scene.exactVisualEntities:[scene.exactVisualQuery];
-    const exact=sourceQueries.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
-      .map(value=>norm(value).slice(0,125)).slice(0,4);
+    const exact=[...new Set(sourceQueries.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
+      .map(value=>norm(value).slice(0,125)))].slice(0,4);
     if(!exact.length)continue;
     const missionTerms=apolloMissionIds(exact).size?exact:[scene.narrationText,scene.caption];
     const preference=['video','archival_photo','diagram'].includes(scene.mediaPreference)?scene.mediaPreference:'archival_photo';
@@ -925,7 +879,8 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
   const pexelsKey=settings.pexels??settings.pexelsKey??settings.pexelsApiKey;
   const pixabayKey=settings.pixabay??settings.pixabayKey??settings.pixabayApiKey;
   const [primary,alternative]=group.exact;
-  const fallback=fallbackVisualQuery(group,profile);
+  const fallbackQuery=fallbackVisualQuery(group,profile);
+  const fallback=group.exact.includes(fallbackQuery)?null:fallbackQuery;
   if(deadline.aborted)return {group,discovery:[{provider:'Wikimedia Commons',kind:preferredKind,query:primary,
     requestedSceneIds:group.sceneIds,state:'unavailable',failure:'timed out',possibleMatches:0,verifiedMatches:0}],candidates};
   async function collect(provider,kind,query,exact,find,{diagram=preference==='diagram',archival=true}={}) {
@@ -963,7 +918,7 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
   if(!candidates.length&&checkArchive&&preferredKind==='photo')await collectArchive();
   if(!candidates.length&&index<24) {
     await collect('Wikipedia PageImages','photo',primary,true,
-      (specific,options)=>wikipediaLeadImages(specific,tools,options,[primary,alternative].filter(Boolean)));
+      (specific,options)=>wikipediaLeadImages(primary,specific,tools,options));
   }
   if(!candidates.length&&index<24&&pexelsKey) {
     await collect('Pexels',preferredKind,primary,true,(specific,options)=>pexels(primary,preferredKind,pexelsKey,specific,tools,options),{archival:false});
@@ -984,17 +939,10 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
   }
   if(!candidates.length&&fallback&&index<18) {
     await collect('Wikipedia PageImages','photo',fallback,false,
-      (specific,options)=>wikipediaLeadImages(specific,tools,options,[fallback]));
+      (specific,options)=>wikipediaLeadImages(fallback,specific,tools,options));
   }
   if(!candidates.length&&index<12) {
     await collect('Openverse','photo',fallback??primary,!fallback,(specific,options)=>openverse(fallback??primary,specific,tools,options));
-  }
-  if(!candidates.length&&index<4&&tools.getText) {
-    await collect('DuckDuckGo Commons discovery','photo',fallback??primary,!fallback,async(specific,options)=>{
-      const search=await duckDuckGoCommons(fallback??primary,specific,tools,options);
-      if(search.state==='unavailable')throw new Error('Search unavailable');
-      return search.assets;
-    });
   }
   return {group,discovery,candidates:candidates.sort((a,b)=>b.asset.score-a.asset.score)};
 }

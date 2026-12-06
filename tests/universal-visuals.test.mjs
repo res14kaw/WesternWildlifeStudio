@@ -165,7 +165,8 @@ test('Male Deer uses independent buck and stag searches and verifies Wikipedia l
   ]));
   assert.ok(result.photos.every(asset=>asset.visualMatch==='subject-matched'));
   assert.ok(requests.some(({url,params,headers})=>url==='https://en.wikipedia.org/w/api.php'&&
-    params.pilicense==='free'&&params.prop==='pageimages'&&Boolean(headers['user-agent'])));
+    params.generator==='search'&&params.pilicense==='free'&&params.prop==='pageimages'&&params.pithumbsize===1280&&
+    headers['user-agent']==='WesternWildlifeStudio/1.0'));
   assert.ok(requests.some(({url,params})=>url==='https://commons.wikimedia.org/w/api.php'&&
     params.titles?.includes('File:Mule buck in forest.jpg')));
   assert.ok(requests.some(({params})=>params.gsrsearch?.startsWith('stag deer filetype:bitmap')));
@@ -367,6 +368,38 @@ const localComfyGraph={
   2:{class_type:'KSampler',inputs:{seed:42}},
   3:{class_type:'SaveImage',inputs:{filename_prefix:'Old prefix'}},
 };
+
+test('auto mode fills an uncovered beat with a verified local image while retaining matched footage',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-auto-visual-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const ff=binaries();
+  const path=join(root,'media-fixture.mp4');
+  await promisify(execFile)(ff.ffmpeg,['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=1920x1080:rate=12',
+    '-t','6','-c:v','libx264','-threads','2','-preset','ultrafast',path]);
+  const clip=await readFile(path);
+  t.mock.method(globalThis,'fetch',async target=>{
+    const url=new URL(target);
+    if(url.host==='api.pexels.com'&&url.pathname==='/v1/videos/search'&&url.searchParams.get('query')==='marble ramp drop') {
+      return Response.json({videos:[{url:'https://www.pexels.com/video/marble-ramp-drop-4/',duration:6,user:{name:'Ramp Operator'},
+        video_files:[{width:1920,height:1080,file_type:'video/mp4',link:'https://videos.pexels.com/video-files/4/test.mp4'}]}]});
+    }
+    if(url.host==='videos.pexels.com') return new Response(clip);
+    return Response.json({});
+  });
+  const project={...parseOpenIntent('Explain how a marble rolls down a ramp'),sourceMode:'auto',durationSeconds:10,
+    primarySubject:'marble ramp',visualQueries:['marble ramp'],generatedPlan:{scenes:[
+      {sceneId:'drop',exactVisualQuery:'marble ramp drop',visualMode:'real_media',mediaPreference:'video',durationSeconds:5},
+      {sceneId:'bounce',heading:'Elastic rebound',exactVisualQuery:'elastic rebound blue laboratory',
+        visualMode:'real_media',mediaPreference:'video',durationSeconds:5},
+    ]}};
+  const {clips,photos}=await prepareAssets(project,{pexels:'fixture-key'},{...ff,root});
+  assert.deepEqual(clips.map(({sceneIds})=>sceneIds),[['drop']]);
+  assert.deepEqual(photos.map(({sceneIds,generated,width})=>[sceneIds,generated,width]),[[['bounce'],true,1920]]);
+  assert.equal((await readFile(photos[0].path)).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  const recorded=await prepareAssets({...project,sourceMode:'recorded'},{pexels:'fixture-key'},{...ff,root});
+  assert.equal(recorded.photos.length,0);
+});
+
 const mockComfyId='c7d50ab7-efc3-4197-93c3-726e6742f280';
 
 test('configured ComfyUI submits a seeded graph and retrieves only its scoped local PNG',async(t)=>{
@@ -564,33 +597,34 @@ test('broadcast media checks decode actual downloads instead of trusting provide
   assert.equal(row.qualityRejected,2);
 });
 
-test('DuckDuckGo fallback follows only Commons file references and still checks the license',async()=>{
+test('Wikipedia PageImages discovers licensed Commons files even when Commons search fails',async()=>{
   const requests=[];
-  const intent=parseOpenIntent('Explain how a sundial works');
+  const intent={...parseOpenIntent('Explain how a sundial works'),primarySubject:'sundial',visualQueries:['sundial']};
   const provider=visualSources([],requests);
   const query=provider.getJson;
-  provider.getText=async (url,params)=>{
-    requests.push({url,params});
-    const target=encodeURIComponent('https://commons.wikimedia.org/wiki/File:Sundial.jpg');
-    return '<a href="//duckduckgo.com/l/?uddg='+target+'&amp;rut=ref">Sundial</a>'+
-      '<a href="https://untrusted.invalid/wiki/File:Sundial.jpg">Untrusted</a>';
-  };
-  provider.getJson=async(url,params)=>{
-    if (!params.titles) return query(url,params);
-    requests.push({url,params});
-    return {query:{pages:[{title:'File:Sundial.jpg',imageinfo:[{
+  const detail=(name,rights)=>({title:'File:'+name,imageinfo:[{
       width:2400,height:1200,mime:'image/jpeg',size:750000,
-      descriptionurl:'https://commons.wikimedia.org/wiki/File:Sundial.jpg',
-      url:'https://upload.wikimedia.org/wikipedia/commons/a/af/Sundial.jpg',
-      extmetadata:{LicenseUrl:{value:licenseUrl},Artist:{value:'Known author'},ImageDescription:{value:'Sundial photographed in a garden'}},
-    }]}]}};
+      descriptionurl:'https://commons.wikimedia.org/wiki/File:'+name,
+      url:'https://upload.wikimedia.org/wikipedia/commons/a/af/'+name,
+      extmetadata:{LicenseUrl:{value:rights},Artist:{value:'Known author'},ImageDescription:{value:'Sundial photographed in a garden'}},
+  }]});
+  provider.getJson=async(url,params,options)=>{
+    if(url==='https://en.wikipedia.org/w/api.php') {
+      requests.push({url,params,headers:options.headers});
+      return {query:{pages:[{pageimage:'Sundial.jpg',thumbnail:{source:'https://untrusted.invalid/preview.jpg'}},
+        {pageimage:'Sundial.jpg'},{pageimage:'SundialUnlicensed.jpg'},{pageimage:'Not_an_image.html'}]}};
+    }
+    if(url!=='https://commons.wikimedia.org/w/api.php')return query(url,params);
+    requests.push({url,params,headers:options.headers});
+    if(params.generator==='search')throw Object.assign(new Error('service unavailable'),{providerStatus:503});
+    return {query:{pages:[detail('Sundial.jpg',licenseUrl),detail('SundialUnlicensed.jpg','https://example.com/no-license') ]}};
   };
-  const result=await discoverUniversalVisuals({...intent,primarySubject:'sundial',visualQueries:['sundial']},{},provider);
+  const result=await discoverUniversalVisuals(intent,{},provider);
   assert.deepEqual(result.photos.map(photo=>photo.source),['https://commons.wikimedia.org/wiki/File:Sundial.jpg']);
-  assert.ok(requests.some(({params})=>params.titles==='File:Sundial.jpg'));
-  assert.equal(result.discovery.at(-1).provider,'DuckDuckGo Commons discovery');
-  provider.getText=async()=>'<form id="challenge-form">Verification required</form>';
-  const challenge=await discoverUniversalVisuals({...intent,primarySubject:'sundial',visualQueries:['sundial']},{},provider);
-  assert.equal(challenge.discovery.at(-1).state,'unavailable');
-  assert.deepEqual(challenge.photos,[]);
+  assert.ok(requests.some(({params,headers})=>params.generator==='search'&&params.gsrnamespace===6&&
+    params.iiprop==='url|size|mime|extmetadata'&&headers['user-agent']==='WesternWildlifeStudio/1.0'));
+  assert.deepEqual(requests.filter(({params})=>params.titles).map(({params})=>params.titles),
+    ['File:Sundial.jpg|File:SundialUnlicensed.jpg']);
+  assert.ok(result.discovery.some(row=>row.provider==='Wikimedia Commons'&&row.failure==='HTTP 503'));
+  assert.ok(result.discovery.some(row=>row.provider==='Wikipedia PageImages'&&row.verifiedMatches===1));
 });

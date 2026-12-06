@@ -57,14 +57,14 @@ function renderingProps(project) {
     ...record,url:new URL(record.url,origin).href,
     ...(record.posterUrl?{posterUrl:new URL(record.posterUrl,origin).href}:{}),
   });
-  const photos=project.assets.photos.map(toPublic);
+  const photos=(project.assets.photos??[]).map(toPublic);
   const clips=(project.assets.clips??[]).map(toPublic);
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
   const {generatedPlan,generatedAudio}=project.assets;
   const boundPlan=productionMode==='universal_studio'&&generatedPlan?{
     ...generatedPlan,
-    scenes:broadcastVisualShots(project,{...project.assets,photos,clips}).map((subjectVisual,index)=>({
+    scenes:broadcastVisualShots(project,{...project.assets,photos,clips},{requireFiles:true}).map((subjectVisual,index)=>({
       ...generatedPlan.scenes[index],subjectVisual,
     })),
   }:generatedPlan;
@@ -75,11 +75,20 @@ function renderingProps(project) {
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
-async function verifySubjectVisualFiles(props) {
-  if(props.project.productionMode!=='universal_studio') return;
-  const selected=props.assets.generatedPlan?.scenes?.map(scene=>scene.subjectVisual?.asset).filter(Boolean)??[];
-  const used=new Map(selected.map(asset=>[asset.url,asset]));
-  await Promise.all([...used.values()].map(async asset=>{
+async function verifiedRenderProps(project) {
+  const props=renderingProps(project);
+  if(props.project.productionMode!=='universal_studio') return props;
+  const scenes=props.assets.generatedPlan?.scenes;
+  if(!scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
+  const used=new Map();
+  for(const {subjectVisual:{asset}} of scenes) {
+    const previous=used.get(asset.url);
+    if(previous&&(previous.bytes!==asset.bytes||previous.sha256!==asset.sha256)) {
+      throw new Error('Two scenes disagree about the same cached visual. Reprepare the project.');
+    }
+    used.set(asset.url,asset);
+  }
+  const verified=await Promise.all([...used.values()].map(async asset=>{
     const relative=localVisualPath(asset.url);
     if(!relative) throw new Error('A subject visual points outside the local cache. Reprepare the project.');
     const file=path.join(root,'public/cache',relative);
@@ -90,7 +99,16 @@ async function verifySubjectVisualFiles(props) {
     });
     if(!info.isFile()||info.size!==asset.bytes) throw unavailable();
     if(await fileDigest(file)!==asset.sha256) throw unavailable();
+    return [asset.url,new URL('/api/media/'+relative,origin).href];
   }));
+  const files=new Map(verified);
+  for(const {subjectVisual} of scenes) {
+    // Keep each shot's own source window and use a verified clip frame instead of an unverified poster.
+    const {posterUrl:_unverifiedPoster,...asset}=subjectVisual.asset;
+    subjectVisual.asset={...asset,url:files.get(asset.url)};
+  }
+  props.assets.requireSceneFiles=true;
+  return props;
 }
 
 async function fileDigest(file) {
@@ -100,7 +118,7 @@ async function fileDigest(file) {
 }
 
 function revision(project,props=renderingProps(project)) {
-  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v3':
+  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v4':
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
@@ -110,8 +128,7 @@ function options(inputProps) {
 }
 
 export async function thumbnail(project,work) {
-  const props=renderingProps(project);
-  await verifySubjectVisualFiles(props);
+  const props=await verifiedRenderProps(project);
   const target=path.join(root,'public/cache',project.id,'thumbnail-'+revision(project,props)+'.png');
   await mkdir(path.dirname(target),{recursive:true});
   try{await access(target);return '/cache/'+project.id+'/'+path.basename(target);}
@@ -260,9 +277,7 @@ async function renderBroadcastChunks({chunks,common,audio,output,work,fps,emit})
 }
 
 async function renderBroadcast(project,work,emit) {
-  if (!project.assets.generatedPlan?.scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
-  const props=renderingProps(project);
-  await verifySubjectVisualFiles(props);
+  const props=await verifiedRenderProps(project);
   const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
   const fps=framesPerSecond(project);
   const frameCount=Math.round(project.durationSeconds*fps);

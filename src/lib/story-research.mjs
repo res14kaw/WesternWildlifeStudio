@@ -13,25 +13,41 @@ const jfkSpeech={title:'President John F. Kennedy at Rice University, NASA',url:
 const midnightZone={title:'Layers of the Ocean, NOAA JetStream',url:'https://www.noaa.gov/jetstream/ocean/layers-of-ocean'};
 const crossota={title:'Crossota at Enigma Seamount, NOAA Ocean Exploration',url:'https://www.noaa.gov/stories/beauty-in-motion-jellyfish-thats-turning-heads'};
 const jellyfishFeeding={title:'Jellyfish, NOAA Ocean Exploration',url:'https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/'};
+const crownJelly={title:'Deep-sea crown jelly, MBARI',url:'https://www.mbari.org/animal/deep-sea-crown-jelly/'};
+const stingingCells={title:'Jellyfish Tentacles Up Close, Smithsonian Ocean',url:'https://ocean.si.edu/ocean-life/invertebrates/jellyfish-tentacles-close'};
 
 const jellyfish={title:'How Deep-Sea Jellyfish Hunt in the Midnight Zone',genre:'science',wikiTitle:'Jellyfish',
-  references:[midnightZone,crossota,jellyfishFeeding],context:'Deep sea jellyfish hydromedusa NOAA Ocean Exploration',
+  references:[midnightZone,crossota,jellyfishFeeding,crownJelly,stingingCells],context:'Deep sea jellyfish hydromedusa NOAA Ocean Exploration',
   dense45SecondCut:true,chapters:[
-    {title:'A hunt without sunlight',sections:/lifestyle|feeding|ecology|habitat/i,beats:[
+    {title:'A hunt without sunlight',sections:/lifestyle|feeding|ecology|habitat/i,extraBeats:[
+      ['Red canals show through the bell as it floats in the dark.','NOAA Crossota Enigma Seamount long tentacles extended 2016','video',false,null,'Colors inside the bell'],
+      ['The camera also reveals two different sets of tentacles.','Crossota hydromedusa extended long and short tentacles diagram','diagram',false,null,'Two sets of tentacles'],
+      ['The longest tentacles spread far out into the water.','NOAA deep sea Crossota jellyfish with tentacles spread','video',false,null,'The reach of the tentacles'],
+      ['Seen from above, the extended tentacles radiate around the bell.','NOAA Crossota hydromedusa tentacle rings Puerto Rico','archival_photo',false,null,'A radial shape'],
+    ],beats:[
       ['This deep-sea jelly can hunt without a chase.','NOAA deep sea jellyfish in black open water Okeanos Explorer','video',false,null,'A hunt without a chase'],
       ['The midnight zone lies one to four kilometers down.','NOAA bathypelagic midnight zone ocean layers depth chart jellyfish','diagram',false,null,'The midnight zone'],
-      ['NOAA filmed this Crossota at about thirty-seven hundred meters.','NOAA Crossota Enigma Seamount jellyfish 2016 3700 meters','video',false,
+      ['NOAA filmed a Crossota at about thirty-seven hundred meters.','NOAA Crossota Enigma Seamount jellyfish 2016 3700 meters','video',false,
         {value:'3,700 m',label:'NOAA · Enigma Seamount',sourceUrl:crossota.url},'An encounter at Enigma Seamount'],
     ]},
-    {title:'The ambush clues',sections:/hunting|movement|prey|feeding|ecology/i,beats:[
+    {title:'The ambush clues',sections:/hunting|movement|prey|feeding|ecology/i,extraBeats:[
+      ['Each extended tentacle puts more of the surrounding water within reach.','Crossota hydromedusa extended tentacle reach diagram','diagram',false,null,'A wider reach'],
+      ['A stinging cell contains a tiny capsule that can discharge on contact.','Jellyfish tentacle stinging cells capsule diagram','diagram',false,null,'Inside a stinging cell'],
+      ['The Enigma footage shows the waiting posture. A capture is an inference.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video',false,null,'What the camera can prove'],
+    ],beats:[
       ['Its bell was still. Its long tentacles were spread out.','NOAA Crossota Enigma Seamount still bell extended tentacles 2016','video',false,null,'The bell stays still'],
       ['That posture suggests an ambush. The jelly may be waiting.','Crossota hydromedusa Enigma Seamount ambush tentacle diagram','diagram',false,null,'An ambush posture'],
       ['The long tentacles reach well beyond the edge of its bell.','NOAA Crossota Enigma Seamount long tentacles extended 2016','video',false,null,'Reaching into the water'],
       ['In jellies, tentacles with stinging cells can catch prey on contact.','Jellyfish tentacle prey contact graphic stinging cells NOAA educational diagram','diagram',false,null,'Capture on contact'],
     ]},
-    {title:'What the camera shows',sections:/locomotion|behavior|feeding/i,beats:[
+    {title:'What the camera shows',sections:/locomotion|behavior|feeding/i,extraBeats:[
+      ['A crown jelly called Atolla hunts as it moves.','Atolla deep sea crown jelly moving','archival_photo',false,null,'A different hunter'],
+      ['One of its tentacles trails behind like a line through the water.','Atolla deep sea jellyfish single trailing tentacle diagram','diagram',false,null,'A single trailing tentacle'],
+      ['That long tentacle can snag a small crustacean.','Atolla crown jelly trailing tentacle snag crustacean concept diagram','diagram',false,null,'Catching prey while swimming'],
+      ['Watch the bell and the tentacles together to tell the two approaches apart.','NOAA jellyfish bell pulsing swimming open ocean ROV','video',false,null,'Two clues to how a jelly hunts'],
+    ],beats:[
       ['Many jellies pulse their bells to swim through the water.','NOAA jellyfish bell pulsing swimming open ocean ROV','video',false,null,'Swimming with a pulse'],
-      ['In this Crossota clip, the spread tentacles tell a different story.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video',false,null,'The Enigma footage'],
+      ['In the NOAA recording, the spread tentacles tell a different story.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video',false,null,'The Enigma footage'],
       ['A still bell and spread tentacles are clues to a possible ambush.','NOAA deep sea Crossota jellyfish with tentacles spread','video',false,null,'Clues in the dark'],
     ]},
   ]};
@@ -234,6 +250,9 @@ function uniqueBeats(beats) {
 
 export function storyChapters({guide,article,seconds,genre}) {
   if(guide) {
+    if(guide===jellyfish&&seconds<=180) {
+      return guide.chapters.map(({title,beats,extraBeats})=>({title,beats:seconds<=45?beats:[...beats,...extraBeats]}));
+    }
     let chapters=guide.chapters.map(chapter=>({...chapter}));
     if(seconds>=480) {
       const extra=genre==='history'?[

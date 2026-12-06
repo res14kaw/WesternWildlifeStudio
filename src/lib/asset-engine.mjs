@@ -5,9 +5,10 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals,requiresMaleDeerMedia} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
-import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {isMissingSource,productionChoice,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {illustrationArtwork} from './local-illustration.mjs';
 import {configuredLocalComfyUI} from './local-comfyui.mjs';
+import {clipWindow} from '../video/subject-media.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -1072,7 +1073,6 @@ async function cachedSelection(path, context) {
 function universalHelpers(context) {
   return {
     getJson:json,
-    getText:async(base,params,options)=>(await readResponseBytes(await request(searchUrl(base,params),options),256*1024)).toString('utf8'),
     openLicense,plain,
     validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,context,wanted ?? (kind==='photo'?4:1))};
 }
@@ -1132,6 +1132,25 @@ async function storeStudioIllustration(png,art,scene,context,comfy=false) {
   }
 }
 
+function scenesNeedingArtwork(scenes, result, project, illustrated) {
+  const canSupplement=productionChoice(project.prompt,project.sourceMode)!=='recorded'&&!requiresMaleDeerMedia(project);
+  let previousSources=new Set();
+  return scenes.filter(scene=>{
+    if(!scene.sceneId) return false;
+    const duration=project.generatedPlan?.pacing?.maxSceneSeconds??scene.durationSeconds??project.durationSeconds/scenes.length;
+    const belongsToScene=asset=>asset.sceneIds?.includes(scene.sceneId)||asset.contextSceneIds?.includes(scene.sceneId);
+    const sources=new Set([
+      ...result.photos.filter(belongsToScene),
+      ...result.clips.filter(asset=>belongsToScene(asset)&&clipWindow(asset).seconds>=Math.max(2,duration*.55+.25)),
+    ].map(asset=>asset.sha256));
+    const repeated=sources.size===1&&[...sources].every(hash=>previousSources.has(hash));
+    const needsArtwork=illustrated||scene.visualMode==='diagram'||scene.visualMode==='ai_illustration'||
+      (canSupplement&&(!sources.size||repeated));
+    previousSources=sources;
+    return needsArtwork;
+  });
+}
+
 async function prepareBroadcastVisuals(project, settings, context, options) {
   const {emit}=options;
   const scenes=project.generatedPlan?.scenes??[];
@@ -1153,12 +1172,10 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
       }
     },
   });
-  const exactPhotoIds=new Set(result.photos.filter(asset=>asset.visualMatch==='subject-matched').flatMap(asset=>asset.sceneIds??[]));
-  const illustrationScenes=scenes.filter(scene=>scene.sceneId&&
-    (illustrated||scene.visualMode==='ai_illustration'||(scene.visualMode==='diagram'&&!exactPhotoIds.has(scene.sceneId))));
+  const illustrationScenes=scenesNeedingArtwork(scenes,result,project,illustrated);
   const artifacts=[];
   if(illustrationScenes.length)emit?.('Preparing original local illustrations');
-  let comfy=illustrated&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
+  let comfy=illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
   for(const scene of illustrationScenes) {
     const art=illustrationArtwork(project,scene);
     if(comfy&&scene.visualMode!=='diagram') {

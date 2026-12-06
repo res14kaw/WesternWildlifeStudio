@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {localVisualPath,shotLabel,subjectVisualShots} from '../src/video/subject-media.mjs';
+import {broadcastVisualShots,localVisualPath,shotLabel,subjectVisualShots} from '../src/video/subject-media.mjs';
 
 const scene=(id)=>({sceneId:id,durationSeconds:5});
 const stag=(mark, extra={})=>({
@@ -51,6 +51,26 @@ test('diagram and illustrated scenes retain a truthful visual mode and real scen
   assert.equal(shots[1].asset,undefined);
   assert.ok(shots[1].graphicsKey);
   assert.equal(shots[2].asset.sha256,genuine.sha256);
+});
+
+test('a generated scene must have a verified local file before export',()=>{
+  const project={durationSeconds:10};
+  const scenes=[{...scene('art'),visualMode:'ai_illustration'},{...scene('depth'),visualMode:'diagram'}];
+  const art=(mark,id,extra={})=>stag(mark,{url:'/cache/art/'+id+'.png',sceneIds:[id],visualMatch:'generated-illustration',...extra});
+  const assets={generatedPlan:{scenes},photos:[art('a','art',{generatedProvider:'comfyui'})]};
+  assert.throws(()=>broadcastVisualShots(project,assets,{requireFiles:true}),/covers scene 2/);
+  assets.photos.push(art('b','depth'));
+  const shots=broadcastVisualShots(project,assets,{requireFiles:true});
+  assert.deepEqual(shots.map(({asset})=>asset.url),['/cache/art/art.png','/cache/art/depth.png']);
+  assert.deepEqual(shots.map(shotLabel),['AI illustration','Diagram']);
+});
+
+test('automatic fallback uses the illustration scoped to a beat ahead of a broad stock image',()=>{
+  const photo=stag('a');
+  const scoped=stag('b',{visualMatch:'generated-illustration',sceneIds:['explain']});
+  const plan={scenes:[scene('explain')]};
+  const [shot]=broadcastVisualShots({durationSeconds:5},{generatedPlan:plan,photos:[photo,scoped]},{requireFiles:true});
+  assert.equal(shot.asset,scoped);
 });
 
 test('the exact-scene image wins over unrelated novelty and scoped fallback is editorial context',()=>{

@@ -267,6 +267,15 @@ test('the 45-second jellyfish brief separates the midnight-zone range and a cred
   assert.doesNotMatch(plan.scenes.map(scene=>scene.narrationText).join(' '),/Atolla/i);
 });
 
+test('the default jellyfish explainer keeps all two minutes about deep-sea hunting',async()=>{
+  const project=parseOpenIntent('How deep-sea jellyfish hunt in the midnight zone');
+  const plan=await createCreativePlan(project,{useResearch:false,useOllama:false});
+  assert.equal(plan.scenes.reduce((seconds,scene)=>seconds+scene.durationSeconds,0),120);
+  assert.ok(plan.scenes.every(scene=>scene.narrationText));
+  assert.match(plan.scenes.map(scene=>scene.narrationText).join(' '),/Atolla hunts as it moves/i);
+  assert.ok(plan.references.some(reference=>reference.url==='https://www.mbari.org/animal/deep-sea-crown-jelly/'));
+});
+
 test('hosted model planning is local-first, zero-price, and skips unconfirmed Groq and Gemini projects',async()=>{
   const calls=[];
   const plan=await createCreativePlan(lantern,{providerSettings:{openRouter:'router-test',groq:'groq-test',gemini:'gemini-test',openAI:'must-not-call'},

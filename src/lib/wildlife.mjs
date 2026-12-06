@@ -184,17 +184,18 @@ export function seoFor(project,assets) {
     if(project.productionMode===UNIVERSAL_STUDIO) {
       const name=plan.title.replace(/[<>]/g,'');
       const footage=assets.clips??[];
-      const photos=assets.photos??[];
+      const visuals=assets.photos??[];
+      const photos=visuals.filter(asset=>!asset.generated);
+      const illustrations=visuals.filter(asset=>asset.generated);
       const illustratedLabel=plan.fictional?'Animated Story':'Illustrated Video';
-      const sourced=project.requiresSubjectVisuals&&(footage.length||photos.length);
-      const mediaType=footage.length||sourced?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
+      const sourced=footage.length||photos.length;
+      const mediaType=sourced?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
       const realMedia=[footage.length?'footage':null,photos.length?'photographs':null].filter(Boolean).join(' and ');
-      const treatment=sourced?'with licensed '+realMedia:
-        footage.length?'with licensed illustrative footage and original graphics':'with original graphics'+(photos.length?' and licensed photographs':'');
+      const treatment=sourced?'with licensed '+realMedia+(illustrations.length?' and original illustrations':''):'with original illustrations';
       const chapters=Array.isArray(plan.chapters)&&plan.chapters.length>=3
         ?plan.chapters.map(({startSeconds,title})=>formatClock(startSeconds)+' '+title).join('\n'):'';
       const outline=chapters||[...new Set(plan.scenes.map(scene=>scene.heading).filter(Boolean))].slice(0,8).join(' · ');
-      const sources=[['Footage credits',footage],['Photograph credits',photos]].flatMap(([heading,items])=>
+      const sources=[['Footage credits',footage],['Photograph credits',photos],['Illustration credits',illustrations]].flatMap(([heading,items])=>
         items.length?[heading+'\n'+[...new Set(items.map(sourceLine))].join('\n')]:[]);
       const shareAlike=[...footage,...photos].some(asset=>asset.shareAlike)?
         'Adaptations of CC BY-SA material keep the source’s stated share-alike license.':'';

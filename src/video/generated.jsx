@@ -451,8 +451,13 @@ function BroadcastVideo({project,assets,thumbnail}) {
   const timings=assets.generatedAudio?.sceneTimings;
   const programFrames=thumbnail?Math.max(scenes.length,Math.round(project.durationSeconds*fps)||scenes.length):durationInFrames;
   const spans=useMemo(()=>broadcastSceneSpans(scenes,timings,programFrames),[scenes,timings,programFrames]);
-  const shots=useMemo(()=>scenes.every(scene=>scene.subjectVisual)?scenes.map(scene=>scene.subjectVisual):broadcastVisualShots(project,assets),
-    [project,assets,scenes]);
+  const shots=useMemo(()=>{
+    const assigned=scenes.map(scene=>scene.subjectVisual);
+    if(assets.requireSceneFiles&&assigned.some(shot=>!shot?.asset?.url)) {
+      throw new Error('A Universal Studio scene is missing its verified local visual.');
+    }
+    return assigned.every(Boolean)?assigned:broadcastVisualShots(project,assets);
+  },[project,assets,scenes]);
   const index=thumbnail?0:spans.findIndex(({end})=>frame<end);
   const {scene,start,end}=spans[index];
   const span=thumbnail?fps*4:end-start;

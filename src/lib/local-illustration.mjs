@@ -67,6 +67,13 @@ function stingingChart(palette) {
 function editorialShapes(scene,project,palette,seed) {
   const phrase=String(scene.heading??scene.exactVisualQuery??project.subject??'').slice(0,70);
   const cue=String([project.subject,scene.exactVisualQuery,scene.narrationText].join(' '));
+  if(/\batolla\b/i.test(cue))return `<path d="M751 408Q790 284 920 281Q1025 286 1072 408Q912 461 751 408Z"
+    stroke="${palette.soft}" stroke-width="5" fill="url(#bubble)"/>
+    <ellipse cx="914" cy="408" rx="161" ry="34" fill="${palette.accent}" opacity=".4"/>
+    ${[784,813,841,872,947,978,1006,1037].map((x,index)=>
+      `<path d="M${x} 429q-32 32 ${index<4?-30:30} 92" fill="none" stroke="${palette.soft}" stroke-width="3" opacity=".75"/>`).join('')}
+    <path d="M921 433C975 484 1112 497 1183 552S1258 636 1350 623" fill="none" stroke="${palette.accent}" stroke-width="6"/>
+    ${text(1008,685,'Trailing tentacle',{size:31,fill:palette.accent})}`;
   if(/\b(?:ocean|jellyfish|hydromedusa|underwater)\b/i.test(cue))return jellyBell(920,390,palette,250+seed%65);
   if(/\b(?:moon|planet|star|space|orbit)\b/i.test(cue))return `<circle cx="985" cy="380" r="203" fill="url(#bubble)"/>
     <ellipse cx="985" cy="408" rx="329" ry="100" transform="rotate(-20 985 408)" fill="none" stroke="${palette.accent}" stroke-width="9"/>`;
