@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
-import {isMissingSource,sourceMatchError} from './production-mode.mjs';
+import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -725,8 +725,7 @@ function sha256(value) {
 async function maybeSeed(source) {
   if (!source.expectedHash) return null;
   // Reuse the creator's existing verified source when the original working archive is available.
-  const archivePath = process.env.USERPROFILE && join(process.env.USERPROFILE, 'Documents', 'Codex', '2026-11-07', 'i-a',
-    'outputs', 'Quiet-Interval-Discovery-Pilot', 'western-bird-calls-2026-12-02', 'Source evidence');
+  const archivePath = process.env.WWS_VERIFIED_MEDIA_DIR;
   if (!archivePath) return null;
   const asset = source.expectedHash === eaglePhoto.expectedHash ? 'bald-eagle-original.jpg'
     : source.expectedHash === eagleCall.expectedHash ? 'bald-eagle-original.mp3'
@@ -748,7 +747,10 @@ async function buildAsset(source, kind, context, id) {
     }
   } catch { /* a missing or changed cache entry is repopulated from its verified source */ }
 
-  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl, {media: true, ...(kind === 'clip' ? {attempts: 1, deadline: context.clipDeadline, mediaTimeout: 65000} : {})}));
+  const downloadOptions = kind === 'clip'
+    ? {attempts:1,deadline:context.clipDeadline,mediaTimeout:65000}
+    : context.visualDeadline ? {attempts:1,deadline:context.visualDeadline} : {};
+  const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl,{media:true,...downloadOptions}));
   const digest = sha256(bytes);
   if (source.expectedHash && digest !== source.expectedHash) throw new Error('Curated asset no longer matches its verified checksum');
   const file = id + fileExtension(bytes, kind);
@@ -1026,6 +1028,19 @@ function universalHelpers(context) {
     validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,context,wanted ?? (kind==='photo'?4:1))};
 }
 
+async function prepareIllustratedVisuals(project, settings, context, emit) {
+  emit?.('Checking licensed photo catalogs for this topic');
+  const helpers=universalHelpers(context);
+  const result=await discoverUniversalVisuals(project,settings,{
+    ...helpers,
+    validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,
+      {...context,visualDeadline:AbortSignal.timeout(9000)},wanted),
+  });
+  const photos=result.photos.filter(item=>['subject-matched','documented-light-emission'].includes(item.visualMatch));
+  if (photos.length) emit?.('Verified source credits for '+photos.length+' photographs');
+  return {photos,clips:[],alternates:[],discovery:result.discovery};
+}
+
 async function prepareOpenAssets(project, settings, options, context) {
   const helpers=universalHelpers(context);
   const cacheFolder=join(options.root ?? process.cwd(),'data','open-asset-selections');
@@ -1083,6 +1098,7 @@ export async function prepareAssets(project, settings = {}, options = {}) {
   const root=options.root ?? process.cwd();
   const context={directory:join(root,'public','cache'),ffmpeg:options.ffmpeg ?? 'ffmpeg',ffprobe:options.ffprobe ?? 'ffprobe'};
   await mkdir(context.directory,{recursive:true});
+  if(project.productionMode===UNIVERSAL_STUDIO) return prepareIllustratedVisuals(project,settings,context,options.emit);
   if(!project.species) return prepareOpenAssets(project,settings,options,context);
   const parsedSpecies = project.species;
   const species = parsedSpecies?.common === 'Grizzly Bear' && parsedSpecies.scientific === 'Ursus arctos'

@@ -1,4 +1,5 @@
 import {requestedLocationMatch} from './geography.mjs';
+import {inferProductionMode} from './production-mode.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -195,8 +196,9 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   const uniqueDetails=sceneDetails.filter(item=>!context?.toLowerCase().includes(item.toLowerCase()));
   const setting=distinct([context,...uniqueDetails],4).join(' · ');
   const queryPlan=selectQueries({full:scene,subject:primarySubject,setting,location,audioKind,audioContext,style});
-  return {
+  const intent = {
     prompt:raw,kind:'topic',subject:titleCase(scene),primarySubject,setting,location,format,durationSeconds,vibe,
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
   };
+  return {...intent,productionMode:inferProductionMode(intent)};
 }

@@ -1,9 +1,11 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {balanceProgram, binaries, measure, probe, run} from './media.mjs';
+import {buildSceneTimings, narrationBudgetMs, sceneWindow} from './scene-timing.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
@@ -90,30 +92,39 @@ const speechCommand = Buffer.from([
   '} finally { $synth.Dispose() }',
 ].join('\n'), 'utf16le').toString('base64');
 
-async function createNarration(project, plan, work, duration) {
-  const useVoice = plan.narration !== false && !/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i.test(project.prompt ?? '');
-  if (!useVoice || process.platform !== 'win32' || !process.env.SystemRoot || !Array.isArray(plan.scenes) || !plan.scenes.length) {
-    return {cues: []};
-  }
-
-  const videoWindow = project.format === 'long' ? Math.min(90, duration) : duration;
-  const sceneCount = plan.scenes.length;
-  const sceneSeconds = videoWindow / sceneCount;
-  const lead = Math.min(0.35, sceneSeconds * 0.1);
-  const maxCueDuration = sceneSeconds - lead - Math.min(0.35, sceneSeconds * 0.1);
-  const preferredWordBudget = Math.floor(maxCueDuration * 2.3);
-  if (sceneCount > 20 || preferredWordBudget < 3) return {cues: []};
-
-  const cues = plan.scenes.flatMap((scene, index) => {
-    const caption = typeof scene.narration === 'string' ? scene.narration : scene.caption;
-    const words = String(caption ?? '').trim().split(/\s+/u);
-    const text = words.length <= preferredWordBudget ? words.join(' ') : String(scene.heading ?? '').trim();
-    if (!text || text.length > 500) return [];
-    return [{text, destination: path.join(work, 'narration-' + index + '.wav'), offset: index * sceneSeconds + lead}];
-  });
-  if (!cues.length) return {cues: []};
-
+async function edgeSpeech(cues, work) {
+  if (process.env.WWS_OFFLINE_TTS === '1') return null;
+  const venv = path.join(process.cwd(), '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const python = process.env.WWS_PYTHON || (existsSync(venv) ? venv : (process.platform === 'win32' ? 'python' : 'python3'));
+  const voice = process.env.WWS_EDGE_VOICE || 'en-US-EmmaMultilingualNeural';
+  const manifest = path.join(work, 'edge-narration.json');
+  await writeFile(manifest, JSON.stringify({voice, scenes:cues.map(({text}) => text)}), 'utf8');
   try {
+    const {stdout} = await execute(python, [path.join(process.cwd(), 'scripts/edge_narration.py'), manifest], {
+      windowsHide:true, timeout:26000, maxBuffer:128 * 1024,
+    });
+    const marks = JSON.parse(stdout);
+    if (!Array.isArray(marks) || marks.length !== cues.length) return null;
+    const ffmpeg = binaries().ffmpeg;
+    for (const [index, cue] of cues.entries()) {
+      await run(ffmpeg, [...ffargs, '-i', path.join(work, 'edge-' + index + '.mp3'), '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', cue.destination], {timeout:12000});
+      cue.words = marks[index];
+    }
+    return {voiceName:voice, voiceProvider:'edge-tts'};
+  } catch {
+    return null;
+  }
+}
+
+async function offlineSpeech(cues, work) {
+  try {
+    if (process.platform !== 'win32') {
+      for (const cue of cues) {
+        await execute('espeak-ng', ['-w', cue.destination, '--', cue.text], {timeout:10000});
+      }
+      return {voiceName:'eSpeak NG', voiceProvider:'espeak-ng'};
+    }
+    if (!process.env.SystemRoot) return null;
     const manifest = path.join(work, 'narration-input.json');
     await writeFile(manifest, JSON.stringify(cues), 'utf8');
     const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -123,16 +134,64 @@ async function createNarration(project, plan, work, duration) {
       timeout: 25000,
       maxBuffer: 32 * 1024,
     });
-    const measured = await Promise.all(cues.map(async cue => {
-      const speechDuration = Number((await probe(cue.destination)).format?.duration);
-      if (!Number.isFinite(speechDuration) || speechDuration < 0.12 || speechDuration > maxCueDuration * 1.25) return null;
-      return {...cue, tempo: Math.max(1, speechDuration / maxCueDuration)};
-    }));
-    return {cues: measured.filter(Boolean), voiceName: stdout.trim()};
+    return {voiceName:stdout.trim(), voiceProvider:'windows-sapi'};
   } catch {
-    // A generated instrumental score is available even if the local voice cannot run.
-    return {cues: []};
+    return null;
   }
+}
+
+async function milliseconds(file) {
+  const {format} = await probe(file);
+  const durationMs = Math.round(Number(format.duration) * 1000);
+  if (!Number.isFinite(durationMs) || durationMs < 120) throw new Error('The speech provider returned an empty scene.');
+  return durationMs;
+}
+
+function wordTimings(cue, oldMs) {
+  if (Array.isArray(cue.words) && cue.words.length) {
+    const ratio = cue.durationMs / oldMs;
+    return cue.words.map(({text,startMs,endMs}) => ({
+      text, startMs:Math.min(cue.durationMs,Math.round(startMs * ratio)),
+      endMs:Math.min(cue.durationMs,Math.round(endMs * ratio)),
+    }));
+  }
+  const words = cue.text.split(/\s+/u);
+  const total = words.reduce((sum, word) => sum + word.length + 1, 0);
+  let units = 0;
+  return words.map(text => {
+    const startMs = Math.round(units * cue.durationMs / total);
+    units += text.length + 1;
+    return {text,startMs,endMs:Math.round(units * cue.durationMs / total)};
+  });
+}
+
+async function createNarration(project, plan, work) {
+  const windowSeconds = sceneWindow(project);
+  const cues = plan.scenes.map((scene,index) => ({
+    text:String(scene.narration || scene.caption || scene.heading).trim().slice(0,500),
+    destination:path.join(work, 'narration-' + index + '.wav'),
+  }));
+  const useVoice = plan.narration !== false && !/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i.test(project.prompt ?? '');
+  const empty = {cues:[],sceneTimings:buildSceneTimings(windowSeconds, cues)};
+  if (!useVoice) return empty;
+  const provider = await edgeSpeech(cues, work) ?? await offlineSpeech(cues, work);
+  if (!provider) return empty;
+
+  const durations = await Promise.all(cues.map(cue => milliseconds(cue.destination)));
+  const speechBudget = narrationBudgetMs(windowSeconds, cues.length);
+  const tempo = Math.max(1, durations.reduce((sum, durationMs) => sum + durationMs, 0) / speechBudget);
+  for (const [index,cue] of cues.entries()) {
+    if (tempo > 1) {
+      const adjusted = path.join(work, 'paced-' + index + '.wav');
+      await run(binaries().ffmpeg, [...ffargs, '-i', cue.destination, '-af', 'atempo=' + tempo.toFixed(6), '-c:a', 'pcm_s16le', adjusted], {timeout:12000});
+      cue.destination = adjusted;
+    }
+    cue.durationMs = await milliseconds(cue.destination);
+    cue.words = wordTimings(cue, durations[index]);
+  }
+  const sceneTimings = buildSceneTimings(windowSeconds, cues);
+  for (const [index,cue] of cues.entries()) cue.offset = sceneTimings[index].voiceStartMs;
+  return {...provider,cues,sceneTimings};
 }
 
 async function mixScore(score, scoreSeconds, narration, duration, work) {
@@ -142,19 +201,23 @@ async function mixScore(score, scoreSeconds, narration, duration, work) {
   const fade = Math.min(0.35, duration * 0.1);
   const filters = [
     '[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=' + duration
-      + ',volume=' + (cues.length ? '-14dB' : '0dB')
+      + ',volume=' + (cues.length ? '-9dB' : '0dB')
       + ',afade=t=in:d=' + fade + ',afade=t=out:st=' + (duration - fade) + ':d=' + fade + '[score]',
   ];
   for (const [index, cue] of cues.entries()) {
     inputArgs.push('-i', cue.destination);
     filters.push('[' + (index + 1) + ':a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
-      + ',atempo=' + cue.tempo.toFixed(4)
       + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4'
-      + ',adelay=' + Math.round(cue.offset * 1000) + ':all=1[voice' + index + ']');
+      + ',adelay=' + cue.offset + ':all=1[voice' + index + ']');
   }
-  const labels = '[score]' + cues.map((_, index) => '[voice' + index + ']').join('');
-  const mix = cues.length ? 'amix=inputs=' + (cues.length + 1) + ':normalize=0:duration=first,' : '';
-  filters.push(labels + mix + 'alimiter=limit=0.78:level=disabled[out]');
+  if (cues.length) {
+    const voices = cues.map((_, index) => '[voice' + index + ']').join('');
+    filters.push(voices + 'amix=inputs=' + cues.length + ':normalize=0:duration=longest,apad,atrim=duration='
+      + duration + ',asplit[sidechain][narration]');
+    filters.push('[score][sidechain]sidechaincompress=threshold=0.038:ratio=8:attack=18:release=360[ducked]');
+    filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=first[program]');
+  }
+  filters.push((cues.length ? '[program]' : '[score]') + 'alimiter=limit=0.78:level=disabled[out]');
   const raw = path.join(work, 'creative-raw.flac');
   await run(ffmpeg, [...ffargs, '-abort_on', 'empty_output', ...inputArgs, '-filter_complex_threads', '2',
     '-filter_complex', filters.join(';'), '-map', '[out]', '-t', String(duration), '-c:a', 'flac', raw]);
@@ -177,7 +240,7 @@ export async function createCreativeAudio(project, plan, work) {
   const score = path.join(work, 'generated-score.wav');
   const [scoreLength, narration] = await Promise.all([
     writeScore(plan, score),
-    createNarration(project, plan, work, duration),
+    createNarration(project, plan, work),
   ]);
   const mixed = await mixScore(score, scoreLength, narration, duration, work);
   const preview = path.join(work, 'creative-preview.m4a');
@@ -195,8 +258,8 @@ export async function createCreativeAudio(project, plan, work) {
     return Number((peak / 32768).toFixed(4));
   });
   const hasNarration = narration.cues.length > 0;
-  return {mixed, preview, waveform, waveformDurationSeconds,
+  return {mixed, preview, waveform, waveformDurationSeconds, sceneTimings:narration.sceneTimings,
     audioMode: hasNarration ? 'synthetic-narration-and-score' : 'generated-score',
-    ...(hasNarration ? {voiceName: narration.voiceName} : {}),
+    ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider} : {}),
   };
 }

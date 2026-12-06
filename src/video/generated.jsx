@@ -223,7 +223,7 @@ function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
       {usesPhoto ? <>
         <Img src={publicUrl(photo.url)} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',
           objectPosition:`${Number.isFinite(photo.focusX) ? photo.focusX * 100 : 50}% ${Number.isFinite(photo.focusY) ? photo.focusY * 100 : 48}%`,
-          scale:1.02+phase*.08}} />
+          transform:`translate(${(phase-.5)*3}%, ${(0.5-phase)*2}%) scale(${1.055+phase*.105})`}} />
         <AbsoluteFill style={{background:'linear-gradient(180deg, transparent 70%, #0009)'}} />
         <div style={{position:'absolute',right:23,bottom:22,background:'#101820dd',borderRadius:14,padding:'10px 13px'}}>
           <Eyebrow fontSize={18} color={palette.text}>Source photo</Eyebrow>
@@ -244,7 +244,20 @@ function headingStyle(text, landscape, thumbnail) {
   return {fontFamily:serif,fontWeight:700,fontSize:size,letterSpacing:'-.047em',lineHeight:.98,textWrap:'balance',overflowWrap:'anywhere'};
 }
 
-function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, palette, landscape, thumbnail}) {
+function NarratedCaption({fallback, timing, elapsedMs, palette}) {
+  if (!timing?.words?.length) return fallback;
+  const speechMs = elapsedMs - timing.voiceStartMs;
+  return timing.words.map(({text,startMs,endMs},index) => {
+    const active = speechMs >= startMs && speechMs < endMs;
+    const revealed = speechMs >= startMs;
+    return <span key={index} style={{
+      color:active?palette.accent:palette.soft,
+      opacity:revealed?1:.63,
+    }}>{index?' ':''}{text}</span>;
+  });
+}
+
+function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, timing, elapsedMs, palette, landscape, thumbnail}) {
   const heading = thumbnail ? title : scene.heading || title;
   const inset = thumbnail ? 60 : 92;
   const badge = plan.fictional ? 'Animated fiction' : 'Illustrated video';
@@ -267,7 +280,7 @@ function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, palett
         {!thumbnail && scene.caption && <div style={{
           marginTop:31,fontSize:scene.caption.length > 95 ? 42 : 48,fontFamily:sans,color:palette.soft,lineHeight:1.16,
           maxWidth:760,overflowWrap:'anywhere',textWrap:'pretty',
-        }}>{scene.caption}</div>}
+        }}><NarratedCaption fallback={scene.caption} timing={timing} elapsedMs={elapsedMs} palette={palette} /></div>}
       </div>
     </AbsoluteFill>
   );
@@ -281,9 +294,13 @@ export function GeneratedVideo({project, assets, landscape = false, thumbnail = 
   const palette = palettes[style] || palettes.editorial;
   const title = plan.title || project?.subject || '';
   const frame = landscape && currentFrame === durationInFrames - 1 ? 0 : currentFrame;
-  const sceneIndex = Math.min(scenes.length - 1, Math.floor(frame * scenes.length / durationInFrames));
-  const nextBoundary = Math.ceil((sceneIndex + 1) * durationInFrames / scenes.length);
-  const boundary = Math.ceil(sceneIndex * durationInFrames / scenes.length);
+  const timings = assets.generatedAudio?.sceneTimings;
+  const hasTimings = !thumbnail && Array.isArray(timings) && timings.length===scenes.length &&
+    timings.at(-1)?.endFrame===durationInFrames;
+  const timedIndex = hasTimings ? timings.findIndex(({endFrame}) => frame < endFrame) : -1;
+  const sceneIndex = timedIndex>=0 ? timedIndex : Math.min(scenes.length - 1, Math.floor(frame * scenes.length / durationInFrames));
+  const nextBoundary = hasTimings ? timings[sceneIndex].endFrame : Math.ceil((sceneIndex + 1) * durationInFrames / scenes.length);
+  const boundary = hasTimings ? timings[sceneIndex].startFrame : Math.ceil(sceneIndex * durationInFrames / scenes.length);
   const elapsed = frame - boundary;
   const phase = thumbnail ? .22 : elapsed / Math.max(1, nextBoundary-boundary);
   const entering = sceneIndex > 0 ? interpolate(elapsed, [0, fps*.32], [0, 1], easing) : 1;
@@ -292,6 +309,7 @@ export function GeneratedVideo({project, assets, landscape = false, thumbnail = 
   const photos = plan.fictional ? [] : photosFor(assets);
   const current = (index, progress) => <SceneLayout scene={scenes[index]} title={title} photo={photos.length ? photos[index % photos.length] : undefined}
     plan={plan} phase={progress} sequenceProgress={thumbnail ? .22 : (index + progress) / scenes.length}
+    timing={hasTimings ? timings[index] : null} elapsedMs={frame * 1000 / fps}
     palette={palette} landscape={landscape} thumbnail={thumbnail} />;
   return (
     <AbsoluteFill style={{overflow:'hidden',backgroundColor:palette.bg}}>

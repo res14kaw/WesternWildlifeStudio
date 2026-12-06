@@ -23,6 +23,26 @@ function WildlifeStudioRoot() {
         height={1080}
         defaultProps={{project: {format: 'long', durationSeconds: 900}, assets: {photos: []}}}
       />
+      <Composition
+        id="UniversalShort"
+        component={WildlifeShort}
+        durationInFrames={42 * FPS}
+        calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'short'})})}
+        fps={FPS}
+        width={1080}
+        height={1920}
+        defaultProps={{project:{format:'short',durationSeconds:42,productionMode:'universal_studio'},assets:{photos:[]}}}
+      />
+      <Composition
+        id="UniversalVideo"
+        component={WildlifeLoop}
+        durationInFrames={LOOP_SECONDS * FPS}
+        calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'long'})})}
+        fps={FPS}
+        width={1920}
+        height={1080}
+        defaultProps={{project:{format:'long',durationSeconds:900,productionMode:'universal_studio'},assets:{photos:[]}}}
+      />
       <Still
         id="WildlifeThumbnail"
         component={WildlifeThumbnail}

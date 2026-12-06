@@ -1,0 +1,31 @@
+export const STUDIO_FPS = 30;
+export const VISUAL_LOOP_SECONDS = 90;
+const gapFrames = 14;
+const leadFrames = 5;
+
+export function sceneWindow(project) {
+  return project.format === 'long'
+    ? Math.min(VISUAL_LOOP_SECONDS, project.durationSeconds)
+    : project.durationSeconds;
+}
+
+export function narrationBudgetMs(windowSeconds, count) {
+  return Math.max(0, (Math.floor(windowSeconds * STUDIO_FPS) - (gapFrames + 2) * count) * 1000 / STUDIO_FPS);
+}
+
+export function buildSceneTimings(windowSeconds, scenes) {
+  const frameCount = Math.round(windowSeconds * STUDIO_FPS);
+  const durations = scenes.map(({durationMs}) =>
+    durationMs ? Math.ceil(durationMs * STUDIO_FPS / 1000) + gapFrames : 1,
+  );
+  const extra = frameCount - durations.reduce((sum, frames) => sum + frames, 0);
+  if (!scenes.length || extra < 0) throw new Error('Narration exceeds the available scene timeline.');
+  let startFrame = 0;
+  return scenes.map(({durationMs = 0, text, words = []}, index) => {
+    const endFrame = startFrame + durations[index] + Math.floor(extra / scenes.length) + Number(index < extra % scenes.length);
+    const voiceStartMs = durationMs ? Math.round((startFrame + leadFrames) * 1000 / STUDIO_FPS) : null;
+    const timing = {startFrame, endFrame, voiceStartMs, voiceDurationMs:durationMs, text, words};
+    startFrame = endFrame;
+    return timing;
+  });
+}

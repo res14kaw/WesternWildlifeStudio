@@ -1,4 +1,4 @@
-import {sourceMatchError} from './production-mode.mjs';
+import {sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const searchBudgetMs = 7000;
@@ -415,6 +415,7 @@ async function search(context, settings, helpers) {
 }
 
 export async function discoverUniversalAudio(intent, settings, helpers) {
+  if (intent.productionMode===UNIVERSAL_STUDIO) return null;
   const context = rationale(intent, helpers.plain);
   const matches = rank(await search(context, settings, helpers), context).slice(0, 4);
   const environmental = context.environment?.id === 'rain' ? [referenceAmbience.rain, rainBackup]

@@ -5,9 +5,10 @@ import {
   colors, locationName, photosFor, publicUrl, sans, serif,
 } from './visuals.jsx';
 import {GeneratedVideo, hasGeneratedScenes} from './generated.jsx';
+import {sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from '../lib/scene-timing.mjs';
 
-export const FPS = 30;
-export const LOOP_SECONDS = 90;
+export const FPS = STUDIO_FPS;
+export const LOOP_SECONDS = VISUAL_LOOP_SECONDS;
 const emptyWaveform=Object.freeze([]);
 
 const ease = Easing.bezier(.37, 0, .63, 1);
@@ -25,6 +26,9 @@ export function isLandscape(project) {
 }
 
 export function durationInFramesFor(project) {
+  if(project?.productionMode==='universal_studio' && Number.isFinite(project.durationSeconds) && project.durationSeconds>0) {
+    return Math.round(sceneWindow(project) * FPS);
+  }
   if (isLandscape(project)) return LOOP_SECONDS * FPS;
   const seconds = Number(project?.durationSeconds);
   return Math.round((Number.isFinite(seconds) && seconds > 0 ? Math.max(30, Math.min(58, seconds)) : 42) * FPS);

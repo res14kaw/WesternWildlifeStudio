@@ -1,4 +1,5 @@
 # Free local development and auditing tools. Resolved versions are in requirements-dev.txt.
+-r requirements.txt
 requests
 aiohttp
 yt-dlp

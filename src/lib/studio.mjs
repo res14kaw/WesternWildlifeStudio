@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {copyFile,mkdir} from 'node:fs/promises';
 import path from 'node:path';
-import {brand,parsePrompt,resolvePrompt,seoFor} from './wildlife.mjs';
+import {brand,resolvePrompt,seoFor} from './wildlife.mjs';
 import {refineBrief} from './prompt-providers.mjs';
 import {credentialKeys,mergeProviderSettings,providerPermissionFlags,providerRegistry,providerSettingsStatus,testProviderHealth} from './api-vault.mjs';
 import {readYoutubeUpload,uploadYoutube,youtubeStatus} from './youtube.mjs';
@@ -12,7 +12,11 @@ import {binaries,createMix} from './media.mjs';
 import {exportProject,openOutputFolder,thumbnail} from './renderer.mjs';
 import {createCreativePlan} from './creative-plan.mjs';
 import {createCreativeAudio} from './creative-audio.mjs';
-import {isMissingSource,productionChoice,sourceMatchError,wantsRecordedSound} from './production-mode.mjs';
+import {
+  inferProductionMode,isMissingSource,isScriptedPrompt,productionChoice,requestedProductionMode,
+  sourceMatchError,UNIVERSAL_STUDIO,wantsRecordedSound,WILDLIFE_YOUTUBE,
+} from './production-mode.mjs';
+import {parseOpenIntent} from './universal-intent.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
@@ -161,10 +165,10 @@ function enqueue(project, action, input={}) {
 
 export async function createProject(input) {
   const sourceMode=input.sourceMode ?? 'auto';
-  const mode=productionChoice(input.prompt,sourceMode);
-  const plan=mode==='illustrated'?parsePrompt(input.prompt,input.format):await resolvePrompt(input.prompt,input.format);
+  const modeChoice=requestedProductionMode(input.productionMode);
+  const plan=await resolveProductionPrompt(input.prompt,input.format,sourceMode,modeChoice);
   const project={...plan,formatChoice:input.format ?? 'auto',trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
-    sourceMode,useGemini:input.useGemini===true,
+    sourceMode,modeChoice,
     renderAfterPrepare:input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   memory.projects.unshift(project);
   return enqueue(project,'prepare');
@@ -290,40 +294,63 @@ function sanitizeError(error) {
   return (error?.message || 'Unexpected project error.').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').slice(0,950);
 }
 
+async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto') {
+  const intent=parseOpenIntent(prompt,format);
+  const treatment=productionChoice(intent.prompt,sourceMode);
+  if (modeChoice===UNIVERSAL_STUDIO ||
+      (modeChoice==='auto' && (treatment==='illustrated' || isScriptedPrompt(intent.prompt,intent.primarySubject)))) {
+    return {...intent,productionMode:UNIVERSAL_STUDIO,title:intent.subject,chapters:[]};
+  }
+  const plan=await resolvePrompt(prompt,format);
+  const productionMode=modeChoice===WILDLIFE_YOUTUBE ? WILDLIFE_YOUTUBE : inferProductionMode(plan);
+  return {...plan,productionMode};
+}
+
 async function prepareProduction(project, work, job, emit) {
-  const mode=productionChoice(project.prompt,project.sourceMode);
-  if (job.refreshAssets || !project.kind && !project.species) {
-    const plan=mode==='illustrated'?parsePrompt(project.prompt,project.formatChoice):await resolvePrompt(project.prompt,project.formatChoice);
+  const treatment=productionChoice(project.prompt,project.sourceMode);
+  if (job.refreshAssets || !project.productionMode) {
+    const plan=await resolveProductionPrompt(project.prompt,project.formatChoice,project.sourceMode,project.modeChoice);
     Object.assign(project,{species:null,...plan});
   }
   project.trend=trends();
   const assetSettings=settings();
+  let percent=5;
+  const options={
+    ...binaries(),root,refresh:job.refreshAssets,emit:message=>emit(Math.min(48,percent+=4),String(message)),
+  };
   let sourceGap;
-  let verifiedPhotos=[];
-  if (mode!=='illustrated') {
-    let percent=5;
+  let visuals={photos:[],clips:[],alternates:[]};
+  if (project.productionMode===WILDLIFE_YOUTUBE) {
     try {
-      const assets=await prepareAssets(project,{...assetSettings,xenocanto:assetSettings.xenoCanto},{
-        ...binaries(),root,refresh:job.refreshAssets,emit:message=>emit(Math.min(48,percent+=4),String(message)),
-      });
+      const assets=await prepareAssets(project,{...assetSettings,xenocanto:assetSettings.xenoCanto},options);
       if(project.species && !assets.call && wantsRecordedSound(project.prompt)) {
         throw sourceMatchError('No verified recording matched the requested '+project.species.common+' sound.');
       }
       emit(52,'Mixing and checking the source audio');
       return {assets,mix:await createMix(project,assets,work)};
     } catch (error) {
-      if (mode==='recorded' || !isMissingSource(error)) throw error;
+      if (treatment==='recorded' || !isMissingSource(error)) throw error;
       sourceGap=error.message;
-      verifiedPhotos=error.verifiedPhotos ?? [];
+      visuals.photos=error.verifiedPhotos ?? [];
     }
   }
   emit(52,sourceGap?'Creating an illustrated version with original audio':'Writing and illustrating the scenes');
-  const generatedPlan=await createCreativePlan(project,{geminiKey:assetSettings.gemini,useGemini:project.useGemini});
-  if (/\b(?:no (?:voiceover|narration|talking)|without (?:a )?(?:voiceover|narration)|instrumental only|asmr|soundscape|ambience only)\b/i.test(project.prompt)) generatedPlan.narration=false;
-  emit(62,'Creating the original soundtrack');
+  const generatedPlan=await createCreativePlan(project);
+  if (project.productionMode===UNIVERSAL_STUDIO && project.sourceMode!=='illustrated' && !generatedPlan.fictional) {
+    visuals=await prepareAssets(project,assetSettings,options);
+    if(!visuals.photos.length) {
+      sourceGap='No verified photographs matched the brief. The video uses original graphics.';
+    }
+  }
+  if (project.productionMode===WILDLIFE_YOUTUBE ||
+      /\b(?:no (?:voiceover|narration|talking)|without (?:a )?(?:voiceover|narration)|instrumental only|ambience only)\b/i.test(project.prompt)) {
+    generatedPlan.narration=false;
+  }
+  emit(62,generatedPlan.narration===false?'Creating the original soundtrack':'Preparing scene narration and music');
   const mix=await createCreativeAudio(project,generatedPlan,work);
-  const generatedAudio={mode:mix.audioMode,narration:mix.audioMode==='synthetic-narration-and-score',voiceName:mix.voiceName};
-  return {assets:{photos:verifiedPhotos,clips:[],alternates:[],generatedPlan,generatedAudio,sourceGap},mix};
+  const generatedAudio={mode:mix.audioMode,narration:mix.audioMode==='synthetic-narration-and-score',
+    voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings};
+  return {assets:{...visuals,generatedPlan,generatedAudio,sourceGap},mix};
 }
 
 async function processJobs() {

@@ -1,0 +1,78 @@
+"""Synthesize a bounded batch of scenes and return Edge word timestamps."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import aiohttp
+import edge_tts
+from edge_tts.exceptions import EdgeTTSException
+
+
+async def synthesize(directory: Path, voice: str, scenes: list[str]) -> list[list[dict]]:
+    if not 1 <= len(scenes) <= 20 or any(
+        not isinstance(text, str) or not 1 <= len(text) <= 500 for text in scenes
+    ):
+        raise ValueError("Invalid narration script.")
+
+    async def render(index: int, text: str) -> list[dict]:
+        communication = edge_tts.Communicate(
+            text,
+            voice,
+            boundary="WordBoundary",
+            connect_timeout=6,
+            receive_timeout=10,
+            max_retries=0,
+        )
+        words: list[dict] = []
+        target = directory / f"edge-{index}.mp3"
+        with target.open("wb") as output:
+            async for chunk in communication.stream():
+                if chunk["type"] == "audio":
+                    output.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    start = chunk["offset"]
+                    words.append(
+                        {
+                            "text": chunk["text"],
+                            "startMs": round(start / 10_000),
+                            "endMs": round((start + chunk["duration"]) / 10_000),
+                        }
+                    )
+        if not target.stat().st_size:
+            raise ValueError("Narration was empty.")
+        return words
+
+    return await asyncio.wait_for(
+        asyncio.gather(*(render(index, text) for index, text in enumerate(scenes))),
+        timeout=22,
+    )
+
+
+def main() -> int:
+    try:
+        manifest = Path(sys.argv[1]).resolve(strict=True)
+        config = json.loads(manifest.read_text(encoding="utf-8"))
+        print(
+            json.dumps(asyncio.run(synthesize(manifest.parent, config["voice"], config["scenes"])))
+        )
+    except (
+        EdgeTTSException,
+        aiohttp.ClientError,
+        TimeoutError,
+        OSError,
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        print("Edge narration unavailable. The Studio can use its local voice.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
