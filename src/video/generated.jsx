@@ -471,9 +471,9 @@ function BroadcastVideo({project,assets,thumbnail}) {
     transition==='zoom-punch'?`scale(${1+(1-enter)*.09})`:undefined;
   const speech=timings?.[index];
   const elapsedMs=frame*1000/fps;
-  const speaksNow=!speech||plan.narration===false||(speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70&&
-    elapsedMs<=speech.voiceStartMs+speech.voiceDurationMs+180);
-  const showSpeech=speaksNow&&(scene.narrationText||speech?.text||scene.caption);
+  const captionStarted=!speech||plan.narration===false||
+    (speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70);
+  const showSpeech=captionStarted&&(scene.narrationText||speech?.text||scene.caption);
   const outgoing=spans[index-1];
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
     {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={outgoing.scene} shot={shots[index-1]}
