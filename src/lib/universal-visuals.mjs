@@ -4,8 +4,20 @@ const commonsApi = 'https://commons.wikimedia.org/w/api.php';
 const openverseApi = 'https://api.openverse.org/v1/images/';
 const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
+const infantPhotoReferences = ['File:Sleeping newborn infant.jpg','File:Mother and newborn baby, Moscow, Russia.jpg'];
+// This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
+const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
 const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|illustration|clipart|diagram|rendering|animation|reconstruction|collage|wallpaper|mockup|map showing|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
 const unsuitable = /\b(?:screenshot|nsfw|gore|injured animal|held in hand|mist.netting|banding demonstration)\b/i;
+const soundActions = /\b(?:babbling|cooing|chirping|hooting|howling|roaring|snoring)\b/gi;
+const babyTerms = /\b(?:bab(?:y|ies)|infants?|newborns?)\b/i;
+const nonBirdEagle = /\b(?:philadelphia eagles?|football|nfl|cheerleaders?|strike eagles?|f[ -]?15(?:e|ex)?|fighter (?:jet|aircraft)|squadrons?)\b/i;
+const birdEagle = /\b(?:birds?|raptors?|bird of prey|aquila|haliaeetus|accipitridae|(?:bald|golden|harpy|martial|wedge.tail(?:ed)?|sea) eagles?|eagle species)\b/i;
+const humanInfant = /\b(?:human|infants?|newborns?|baby (?:boy|girl|faces?)|family|mothers?|fathers?|parents?|caregivers?|toddler(?:s)?|cribs?|cradles?|bassinet(?:s)?|swaddl\w*|pacifiers?)\b/i;
+const westernLowlandGorilla = /\b(?:western lowland gorillas?|gorilla g(?:orilla)?[. ]+gorilla)\b/i;
+const unsuitableInfantScene = /\b(?:baby showers?|dolls?|toys?|baby (?:powder|shampoo|product)|nude|naked|nudity|medical procedure|hearing test|auditory technician|infant scales?|babies being weighed|size comparison|autopsy|dragged|abuse|abused|crying|injured|sick|terracotta|votive|statues?|statuettes?|engravings?|etchings?|paintings?|plaquettes?|nativity|advertisements?|out of focus|blur in photography)\b/i;
+const infantClothing = /\b(?:clothed|fully dressed|baby clothing|dress|outfit|onesies?|swaddl\w*|wrapped in (?:a |the )?blanket)\b/i;
+const animalInfant = /\b(?:animals?|gorillas?|monkeys?|apes?|dogs?|cats?|bears?|hippos?|elephants?|lions?|otters?|squirrels?|rabbits?|pupp(?:y|ies)|kittens?|cubs?|chicks?|hatchlings?|birds?)\b/i;
 const ignoredWords = new Set(['about','ambient','ambience','and','at','based','calming','cinematic','creature','footage',
   'for','from','in','make','nasa','nature','noaa','of','on','over','photo','photograph','relaxing','short','the','under','video','with','wildlife']);
 
@@ -32,8 +44,8 @@ function safeUrl(value, host) {
 }
 
 function cleanCommonsMedia(value) {
-  const url=safeUrl(value,'upload.wikimedia.org');
-  if(!url) return null;
+  const url=safeUrl(value);
+  if(!url || !['upload.wikimedia.org','thumb.wikimedia.org'].includes(url.hostname)) return null;
   for(const key of [...url.searchParams.keys()]){
     if(key.startsWith('utm_'))url.searchParams.delete(key);
   }
@@ -45,18 +57,37 @@ function matchesAll(tokenSet, sample) {
 }
 
 function queryProfile(intent, plain) {
-  const subject = plain(intent.primarySubject ?? intent.primary_subject ?? intent.subject ?? '');
+  const rawSubject = plain(intent.primarySubject ?? intent.primary_subject ?? intent.subject ?? '');
   const setting = plain(intent.setting ?? intent.settingContext ?? intent.setting_context ?? '');
   const sourceQueries = intent.visualQueries?.length ? intent.visualQueries : (intent.searchQueries ?? intent.queries ?? []);
-  const alternates = sourceQueries.map(value => plain(typeof value === 'string' ? value : value.text ?? value.query))
+  const isBaby = babyTerms.test(rawSubject) && !animalInfant.test(rawSubject);
+  const asVisual = value => {
+    if (intent.species) return value;
+    const withoutSound = value.replace(soundActions,' ').replace(/\s+/g,' ').trim();
+    if (!isBaby) return withoutSound || value;
+    return withoutSound.replace(/\bhuman\b/gi,' ').replace(/\s+/g,' ').trim() || value;
+  };
+  const subject = asVisual(rawSubject);
+  const eagleIsBird = words(subject).includes('eagle') && !nonBirdEagle.test(rawSubject+' '+setting+' '+(intent.prompt ?? ''));
+  // The reference recording for a general gorilla brief documents western lowland gorillas.
+  const westernGorillaReference = /^gorillas?$/i.test(norm(subject)) && !/\b(?:eastern|mountain|cross river)\b/i.test(intent.prompt ?? '');
+  const alternates = sourceQueries.map(value => asVisual(plain(typeof value === 'string' ? value : value.text ?? value.query)))
     .filter(query => query.length > 2);
-  const queries = [...new Map([subject, ...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0, 7);
-  const wordVariants = queries.map(words).filter(list => list.length > 0);
+  const infantPortrait = isBaby && coreInfantSubject(subject);
+  const additions = eagleIsBird ? ['eagle bird of prey','eagle bird'] :
+    westernGorillaReference ? ['western lowland gorilla','Gorilla gorilla gorilla'] :
+      (infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
+  const queries = [...new Map([...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
+  const wordVariants = [subject,...queries].map(words).filter(list => list.length > 0);
   const core = words(subject);
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
-  return {subject, setting, settingTokens, location, queries, wordVariants, core,
+  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, westernGorillaReference,
     explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
+}
+
+function coreInfantSubject(subject) {
+  return words(subject).every(token=>['baby','infant','newborn'].includes(token));
 }
 
 function qualifies(candidate, profile) {
@@ -64,8 +95,21 @@ function qualifies(candidate, profile) {
   if (!candidate.label || !candidate.credit || !safeUrl(candidate.source) || !safeUrl(candidate.mediaUrl) ||
       excluded.test(candidate.label + ' ' + description) || unsuitable.test(candidate.label + ' ' + description)) return [];
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
+  const metadata = [lead,description,candidate.keywords].join(' ');
   const tokens = new Set(words(lead));
   const title = new Set(words(candidate.label));
+  if (profile.eagleIsBird && (nonBirdEagle.test(lead) || !birdEagle.test(lead+' '+(candidate.keywords ?? '')))) return [];
+  if (profile.westernGorillaReference && !westernLowlandGorilla.test(lead+' '+(candidate.keywords ?? ''))) return [];
+  if (profile.isBaby) {
+    if (!babyTerms.test(lead) || !humanInfant.test(lead+' '+(candidate.keywords ?? '')) ||
+        unsuitableInfantPhotos.has(candidate.fileTitle) || unsuitableInfantScene.test(metadata) || animalInfant.test(lead)) return [];
+    if (profile.infantPortrait) {
+      for (const token of profile.core) {
+        tokens.add(token);
+        if (babyTerms.test(candidate.label)) title.add(token);
+      }
+    }
+  }
   const titleAnchors = new Set(profile.wordVariants.flat());
   const coreHits = profile.core.filter(token => tokens.has(token)).length;
   const titleHits = [...title].filter(token => titleAnchors.has(token)).length;
@@ -83,6 +127,7 @@ function qualifies(candidate, profile) {
   if (profile.explicitLight && /\b(?:deep sea|ocean|marine|jellyfish)\b/.test(norm(profile.subject)) &&
     !/\b(?:fish|jelly|jellyfish|ctenophore|marine|ocean|squid|octopus|krill|seamount|sea animal)s?\b/.test(norm(lead))) return [];
   let score = (exact ? 25 : 0) + (exactTitle ? 15 : 0) + coreHits * 5 + alternate.length * 4 + titleHits * 8 + (altExact ? 3 : 0);
+  if (profile.isBaby && (infantPhotoReferences.includes(candidate.fileTitle) || infantClothing.test(metadata))) score += 20;
   if (profile.explicitLight && hasEvidence) score += 53;
   if (profile.location && norm(candidate.location).includes(norm(profile.location))) score += 13;
   const backedSetting=profile.settingTokens.filter(token=>tokens.has(token));
@@ -94,7 +139,8 @@ function qualifies(candidate, profile) {
     ? (hasEvidence ? 'documented-light-emission' : 'related-scene')
     : (exact && settingMatch ? 'subject-matched' : 'related-scene');
   const visualNote = profile.explicitLight && !hasEvidence ? 'Related subject imagery. The source does not document visible self-emitted light.'
-    : !settingMatch ? 'The source does not identify every requested scene detail.' : '';
+    : !settingMatch ? 'The source does not identify every requested scene detail.'
+    : profile.isBaby ? 'The visual and the recorded sound were sourced separately.' : '';
   return [{...candidate, score, visualMatch, ...(visualNote ? {visualNote} : {})}];
 }
 
@@ -129,11 +175,14 @@ function commonsPlace(description) {
   return explicit?.[1]?.trim() ?? namedSite?.[1]?.trim() ?? '';
 }
 
-async function commons(kind, query, profile, tools, options) {
+async function commons(kind, query, profile, tools, options, referenceTitles) {
   const {getJson, plain, openLicense} = tools;
+  const selection = referenceTitles ? {titles:referenceTitles.join('|')} : {
+    generator:'search',gsrnamespace:6,gsrlimit:18,gsrsearch:query+' filetype:'+(kind === 'photo' ? 'bitmap' : 'video'),
+  };
+  const photoSize = kind === 'photo' && profile.isBaby ? {iiurlwidth:1920} : {};
   const body = await getJson(commonsApi,{
-    action:'query',format:'json',formatversion:2,generator:'search',gsrnamespace:6,gsrlimit:18,
-    gsrsearch:query+' filetype:'+(kind === 'photo' ? 'bitmap' : 'video'),prop:'imageinfo',
+    action:'query',format:'json',formatversion:2,...selection,...photoSize,prop:'imageinfo',
     iiprop:'url|size|mime|extmetadata',
     iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories',
   },{...options,headers:{'user-agent':wikimediaAgent}});
@@ -143,7 +192,9 @@ async function commons(kind, query, profile, tools, options) {
     if (kind === 'photo' ? !/^image\/(?:jpeg|png|webp)$/.test(info.mime) : !/^video\/(?:mp4|webm|ogg)$/.test(info.mime)) return [];
     if (kind === 'clip' && info.duration && (info.duration < 2 || info.duration > 60)) return [];
     const source = info.descriptionurl;
-    const mediaUrl=cleanCommonsMedia(info.url);
+    const thumbnail = kind === 'photo' && photoSize.iiurlwidth && dimensions(kind,info.thumbwidth,info.thumbheight)
+      ? cleanCommonsMedia(info.thumburl) : null;
+    const mediaUrl=thumbnail ?? cleanCommonsMedia(info.url);
     if (!safeUrl(source,'commons.wikimedia.org') || !mediaUrl) return [];
     const license = commonsLicense(meta,source,openLicense);
     if (!license) return [];
@@ -155,7 +206,8 @@ async function commons(kind, query, profile, tools, options) {
     const fieldExcerpt=clipPresentation({equivalence:'commons-video-'+clipReference,duration:info.duration});
     return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
       keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),...fieldExcerpt,
-      width:info.width,height:info.height,bytes:info.size,duration:info.duration,
+      width:thumbnail?info.thumbwidth:info.width,height:thumbnail?info.thumbheight:info.height,
+      bytes:thumbnail?undefined:info.size,duration:info.duration,
       ...(clipReference ? {equivalence:'commons-video-'+clipReference} : {}),
     },profile);
   });
@@ -186,6 +238,9 @@ async function openverse(query, profile, tools, options) {
     const mediaUrl = safeUrl(item.url);
     if (!license || !mediaUrl || !['live.staticflickr.com','cdn.stocksnap.io','upload.wikimedia.org'].includes(mediaUrl.hostname) ||
         item.mature || (item.width && item.height && !dimensions('photo',item.width,item.height))) return [];
+    // StockSnap's Openverse records may advertise the original dimensions for a 960px preview URL.
+    const previewWidth = mediaUrl.hostname === 'cdn.stocksnap.io' && Number(mediaUrl.pathname.match(/^\/img-thumbs\/(\d+)w\//)?.[1]);
+    if (previewWidth && previewWidth < 1080) return [];
     return qualifies({...license,provider:'Openverse / '+plain(item.provider),source:item.foreign_landing_url,
       mediaUrl:item.url,credit:plain(item.creator),label:plain(item.title),location:'',
       keywords:(item.tags ?? []).map(tag=>plain(tag.name)).join(' '),width:item.width,height:item.height,
@@ -314,8 +369,10 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     groups.push(variants.length===1 ? variants[0] : '('+variants.map(value=>'('+value+')').join(' OR ')+')');
   }
   const singleClipQuery=secondary.map(norm).sort((a,b)=>words(a).length-words(b).length || a.length-b.length)[0];
-  const commonsJob=(kind,query)=>({provider:'Wikimedia Commons',kind,query,find:()=>commons(kind,query,profile,tools,options)});
+  const commonsJob=(kind,query,referenceTitles)=>({provider:'Wikimedia Commons',kind,query,
+    find:()=>commons(kind,query,profile,tools,options,referenceTitles)});
   const commonsJobs = [
+    ...(profile.infantPortrait && !profile.settingTokens.length ? [commonsJob('photo','documented newborn infant portrait',infantPhotoReferences)] : []),
     ...(groups[0]?[commonsJob('photo',groups[0])]:[]),
     ...(singleClipQuery?[commonsJob('clip',singleClipQuery)]:[]),
     ...groups.flatMap((query,index)=>index===0?[commonsJob('clip',query)]:['photo','clip'].map(kind=>commonsJob(kind,query))),

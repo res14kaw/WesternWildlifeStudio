@@ -83,16 +83,34 @@ async function strongestOnset(asset, total) {
 async function bedLoop(ambience, dir, background=false) {
   const length = Math.min(ambience.audioRole==='music'?180:45, await sourceDuration(ambience));
   if (!Number.isFinite(length) || length < 2.2) throw new Error('The authentic ambience is too short for a clean loop.');
-  const overlap = Math.min(1.15, length / 5);
+  const rate = 48000;
+  const samples = Math.round(length * rate);
+  const overlap = Math.round(Math.min(1.15, length / 5) * rate);
+  const tailStart = samples - overlap;
   // These generated outputs have fixed names; a dynamic filename makes the
   // production file tracer treat every project file as a possible input.
   const output = background ? path.join(dir,'background-loop.wav') : path.join(dir,'ambience-loop.wav');
-  const graph = 'aresample=48000,aformat=channel_layouts=stereo,asplit[main][head];'
-    + '[main]atrim=start=' + seconds(overlap) + ':end=' + seconds(length) + ',asetpts=PTS-STARTPTS[m];'
-    + '[head]atrim=end=' + seconds(overlap) + ',asetpts=PTS-STARTPTS[h];'
-    + '[m][h]acrossfade=d=' + seconds(overlap) + ':c1=tri:c2=tri[out]';
-  await run(binaries().ffmpeg, [...ffargs,'-i',ambience.path,'-filter_complex',graph,'-map','[out]','-c:a','pcm_s24le',output]);
-  return output;
+  // Blend the last samples into the first, then wrap to the next unblended sample.
+  // FFmpeg acrossfade can emit no frames when a trimmed input equals the fade length.
+  const graph = [
+    'aresample=' + rate + ',aformat=channel_layouts=stereo,asplit=3[head][body][tail]',
+    '[head]atrim=end_sample=' + overlap + ',asetpts=N/SR/TB,afade=t=in:ns=' + overlap + '[h]',
+    '[body]atrim=start_sample=' + overlap + ':end_sample=' + tailStart + ',asetpts=N/SR/TB[b]',
+    '[tail]atrim=start_sample=' + tailStart + ':end_sample=' + samples + ',asetpts=N/SR/TB,afade=t=out:ns=' + overlap + '[t]',
+    '[t][h]amix=inputs=2:duration=shortest:normalize=0[fade]',
+    '[b][fade]concat=n=2:v=0:a=1[out]',
+  ].join(';');
+  await run(binaries().ffmpeg, [...ffargs,'-xerror','-abort_on','empty_output','-i',ambience.path,'-filter_complex',graph,'-map','[out]','-c:a','pcm_s24le',output]);
+  const info = await probe(output);
+  const duration = Number(info.format?.duration);
+  if (!Number.isFinite(duration) || Math.abs(duration - tailStart / rate) > 0.05) {
+    throw new Error('The ambience loop is empty or shorter than its verified source.');
+  }
+  return {output,duration};
+}
+
+function loopInput(bed, duration) {
+  return ['-stream_loop',String(Math.ceil(duration / bed.duration) - 1),'-i',bed.output];
 }
 
 function loudnormSummary(stderr) {
@@ -126,19 +144,20 @@ export async function balanceProgram(input, cacheDir) {
 }
 
 export async function createMix(project, assets, cacheDir) {
+  const duration = Number(project.durationSeconds);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('The audio mix requires a positive duration.');
   await mkdir(cacheDir, {recursive:true});
   const bed = await bedLoop(assets.ambience, cacheDir);
-  const duration = project.durationSeconds;
   const bedGain = assets.call ? project.format==='short'?-13:-7 : 0;
   const cutoff = assets.ambience.audioRole==='music' ? 35 : 60;
   const labels=['[bed]'];
-  const inputs=['-stream_loop','-1','-i',bed];
+  const inputs=loopInput(bed,duration);
   const trim='atrim=duration='+duration+',asetpts=PTS-STARTPTS';
   const fades=',afade=t=in:d=0.06,afade=t=out:st='+seconds(duration-0.1)+':d=0.10';
   const graph=['[0:a]'+trim+',highpass=f='+cutoff+',volume='+bedGain+'dB'+fades+'[bed]'];
   let nextInput=1, start=null;
   if (assets.background) {
-    inputs.push('-stream_loop','-1','-i',await bedLoop(assets.background,cacheDir,true));
+    inputs.push(...loopInput(await bedLoop(assets.background,cacheDir,true),duration));
     graph.push('['+nextInput+':a]'+trim+',highpass=f=60,volume=-15dB'+fades+'[background]');
     nextInput++;
     labels.push('[background]');
@@ -162,7 +181,7 @@ export async function createMix(project, assets, cacheDir) {
   const combine = labels.length>1 ? 'amix=inputs='+labels.length+':normalize=0:duration=first,' : '';
   graph.push(labels.join('')+combine+'alimiter=limit=0.85:attack=5:release=75:level=disabled[out]');
   const raw=path.join(cacheDir,'unnormalized.flac');
-  await run(binaries().ffmpeg,[...ffargs,...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
+  await run(binaries().ffmpeg,[...ffargs,'-xerror','-abort_on','empty_output',...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
   const measured = await measure(raw);
   if (!Number.isFinite(Number(measured.input_i))) throw new Error('The combined audio has no measurable program loudness.');
   const filter = 'loudnorm=I=-14:TP=-2:LRA=11:linear=true:measured_I=' + measured.input_i

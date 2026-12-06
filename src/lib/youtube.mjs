@@ -126,14 +126,14 @@ function readClient(raw) {
 function currentChannel(body,now) {
   const channels=body.items ?? [];
   if(channels.length!==1 || channels[0]?.id!==YOUTUBE_CHANNEL_ID){
-    throw fail('Google authorized a different or ambiguous channel. Select Quiet Interval when signing in.','wrong_channel');
+    throw fail('Google authorized a different or ambiguous channel. Choose the account for Wild Calls of North America (formerly Quiet Interval).','wrong_channel');
   }
   const channel=channels[0];
   const options=channel.snippet?.thumbnails ?? {};
   const avatar=options.medium?.url || options.default?.url || options.high?.url;
   const subscriberCount=channel.statistics?.hiddenSubscriberCount ? null : channel.statistics?.subscriberCount;
   return {
-    id:channel.id,title:channel.snippet?.title || 'Quiet Interval',
+    id:channel.id,title:channel.snippet?.title || 'Wild Calls of North America',
     avatarUrl:typeof avatar==='string' && /^https:\/\/(?:yt3\.(?:googleusercontent\.com|ggpht\.com)|[a-z0-9-]+\.googleusercontent\.com)\//i.test(avatar)?avatar:null,
     subscriberCount:typeof subscriberCount==='string' && /^\d+$/.test(subscriberCount)?subscriberCount:null,
     verifiedAt:new Date(now()).toISOString(),
@@ -241,7 +241,7 @@ export function createYoutubeConnector({
     const raw=body?.error?.errors?.[0]?.reason ?? body?.error?.status ?? body?.error;
     const code=typeof raw==='string'&&/^[a-z0-9_]{1,80}$/i.test(raw)?raw:'google_error';
     const errors={
-      invalid_grant:'Google sign-in expired or was revoked. Connect Quiet Interval again.',
+      invalid_grant:'Google sign-in expired or was revoked. Reconnect YouTube to continue.',
       invalid_client:'Google rejected the Desktop OAuth client. Import the correct Google Cloud JSON.',
       accessNotConfigured:'Enable YouTube Data API v3 in this credential’s Google Cloud project.',
       SERVICE_DISABLED:'Enable YouTube Data API v3 in this credential’s Google Cloud project.',
@@ -280,8 +280,8 @@ export function createYoutubeConnector({
   }
 
   async function access(connection, force=false) {
-    if(!connection?.refreshToken || !connection.client) throw fail('Connect your Quiet Interval YouTube channel first.','consent_required');
-    if(connection.refreshExpiresAt&&connection.refreshExpiresAt<=now()) throw fail('Google sign-in expired. Connect Quiet Interval again.','invalid_grant');
+    if(!connection?.refreshToken || !connection.client) throw fail('Connect Wild Calls of North America to YouTube first.','consent_required');
+    if(connection.refreshExpiresAt&&connection.refreshExpiresAt<=now()) throw fail('Google sign-in expired. Reconnect YouTube to continue.','invalid_grant');
     if(!force&&cachedAccess?.clientId===connection.client.clientId&&cachedAccess.refreshToken===connection.refreshToken&&cachedAccess.expiresAt>now()+60000){
       return cachedAccess.token;
     }
@@ -390,7 +390,7 @@ export function createYoutubeConnector({
     const body=await youtube(endpoint(API,'videos',{part:'snippet,status,processingDetails,contentDetails',id}),token);
     const video=body.items?.[0];
     if(video&&(video.id!==id||video.snippet?.channelId!==YOUTUBE_CHANNEL_ID)){
-      throw fail('The YouTube video receipt does not match the Quiet Interval channel.','wrong_channel');
+      throw fail('The YouTube video receipt does not match Wild Calls of North America.','wrong_channel');
     }
     return video ?? null;
   }
@@ -479,7 +479,7 @@ export function createYoutubeConnector({
       }
       const receipt=await checked(response);
       if(!VIDEO_ID.test(receipt.id??'')||receipt.snippet?.channelId!==YOUTUBE_CHANNEL_ID){
-        throw fail('The upload returned no verifiable Quiet Interval video ID. Check Studio before retrying.','unconfirmed_upload');
+        throw fail('The upload returned no verifiable video ID for Wild Calls of North America. Check Studio before retrying.','unconfirmed_upload');
       }
       return receipt;
     }
@@ -500,6 +500,34 @@ export function createYoutubeConnector({
     };
   }
 
+  function processingComplete(video,isShort){
+    const processing=video.processingDetails?.processingStatus;
+    return processing==='succeeded'||(!isShort&&!processing&&video.status?.uploadStatus==='processed');
+  }
+
+  async function readYoutubeUpload({projectId,receipt,format}={}){
+    const sha256=receipt?.sha256;
+    if(!projectId||!SHA256.test(sha256??'')||!VIDEO_ID.test(receipt?.videoId??'')||receipt.channelId!==YOUTUBE_CHANNEL_ID){
+      throw fail('This project has no verifiable YouTube receipt.','missing_upload_receipt');
+    }
+    const uploads=await store.read('uploads');
+    const job=uploads?.[sha256];
+    if(job?.projectId!==projectId||job.videoId!==receipt.videoId||job.channelId!==YOUTUBE_CHANNEL_ID){
+      throw fail('The receipt does not match this project’s saved YouTube upload. Open the video in Studio.','missing_upload_receipt');
+    }
+    const version=connectionVersion;
+    const token=await access(await store.read('connection'));
+    await inspectChannel(token);
+    const video=await videoRecord(receipt.videoId,token);
+    if(version!==connectionVersion) throw fail('The Google connection changed. Refresh the video again.','changed_connection');
+    if(!video) throw fail('YouTube did not return the saved video. Open Studio to check whether it is still available.','missing_upload_receipt');
+    rejectFailed(video);
+    const refreshed=publicReceipt(video,job,{pendingProcessing:!processingComplete(video,format==='short')});
+    if(!refreshed.thumbnailSaved&&receipt.thumbnailIssue) refreshed.thumbnailIssue=receipt.thumbnailIssue;
+    if(refreshed.visibility===receipt.visibility&&receipt.releaseIssue) refreshed.releaseIssue=receipt.releaseIssue;
+    return refreshed;
+  }
+
   async function waitForVideo(id,token,onProgress,isShort){
     const deadline=now()+processingWaitMs;
     let video;
@@ -507,8 +535,7 @@ export function createYoutubeConnector({
       video=await videoRecord(id,token);
       if(video){
         rejectFailed(video);
-        const processing=video.processingDetails?.processingStatus;
-        if(processing==='succeeded'||(!isShort&&!processing&&video.status?.uploadStatus==='processed'))return {video,complete:true};
+        if(processingComplete(video,isShort))return {video,complete:true};
       }
       onProgress?.({phase:'processing',videoId:id});
       if(now()<deadline) await delay(Math.min(2900,deadline-now()));
@@ -568,6 +595,9 @@ export function createYoutubeConnector({
       const queue=await store.read('uploads') ?? {};
       let job=queue[sha256];
       const persist=()=>store.write('uploads',{...queue,[sha256]:job});
+      if(input.existingVideoId&&(job?.videoId!==input.existingVideoId||job.projectId!==input.projectId)){
+        throw fail('The existing video could not be matched to the saved transfer. Open it in Studio instead of retrying the upload.','missing_upload_receipt');
+      }
       if(job&&(job.title!==metadata.snippet.title||job.channelId!==YOUTUBE_CHANNEL_ID||job.size!==data.size)){
         throw fail('This exact file already has an upload identity. Review its existing video in Studio.','existing_upload');
       }
@@ -656,9 +686,9 @@ export function createYoutubeConnector({
     }
   }
 
-  return {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube};
+  return {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload};
 }
 
 const connector=globalThis[Symbol.for('western-wildlife.youtube-connector')]??=createYoutubeConnector();
-export const {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube}=connector;
+export const {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload}=connector;
 

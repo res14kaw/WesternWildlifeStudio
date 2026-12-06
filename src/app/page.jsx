@@ -7,12 +7,15 @@ import {
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
-import {ChannelBadge,UploadPanel,YoutubeSetup} from './youtube-panel.jsx';
+import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
 
 const Preview = dynamic(()=>import('../video/PlayerPreview.jsx'),{ssr:false,loading:()=> <p className="muted">Loading player…</p>});
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
-const jobLabels = {ready:'Ready',finished:'Exported',failed:'Needs attention',interrupted:'Interrupted',queued:'Queued',preparing:'Preparing',rendering:'Rendering',swapping:'Updating'};
-const workspaceViews = [['queue','Projects',ListVideo],['vault','Asset vault',FolderOpen],['trends','YouTube trends',Activity],['brand','Brand kit',Layers3]];
+const jobLabels = {ready:'Ready to review',finished:'Rendered',failed:'Needs attention',interrupted:'Interrupted',queued:'Queued',preparing:'Preparing',rendering:'Rendering',swapping:'Updating'};
+const workspaceViews = [['queue','All projects',ListVideo],['vault','Asset vault',FolderOpen],['trends','Trends',Activity],['brand','Brand kit',Layers3]];
+const screens = [['projects','Projects',ListVideo],['create','Create',Plus],['publish','Publishing',Clapperboard]];
+const steps = [['create','Create'],['review','Review'],['publish','Publish']];
+const formats = [['auto','From prompt','Choose based on your brief'],['short','Short','9:16 · 30–58 sec'],['long','Full video','16:9 · 10–20 min']];
 const providerGroups = [
   {title:'Wildlife media', entries:[
     ['pexels','Pexels','https://www.pexels.com/api/','Photo and footage search. New key issuance is currently paused.'],
@@ -180,19 +183,15 @@ function TrendPanel({trend,loading,error,onRefresh,hasKey,onSettings}) {
 }
 
 function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading,trendError,onTrendRefresh,onSettings}) {
-  return <aside className="sidebar panel" id="workspace" tabIndex={-1}>
-    <div className="section-head"><h2>Workspace</h2><button aria-label="New project" title="New project" className="icon-button" onClick={onNew}><Plus size={19} aria-hidden="true"/></button></div>
+  return <section className="sidebar panel project-library">
+    <div className="section-head"><h1>Projects</h1><button className="button-primary" onClick={onNew}><Plus size={17} aria-hidden="true"/>New project</button></div>
     <nav className="side-tabs" aria-label="Workspace views">
       {workspaceViews.map(([id,label,Icon])=><button key={id} className={tab===id ? 'selected' : ''} aria-pressed={tab===id} onClick={()=>setTab(id)}><Icon size={16} aria-hidden="true"/><span>{label}</span></button>)}
     </nav>
     {tab === 'queue' && <div className="queue">
       <h3>Projects <span>{snapshot.projects.length}</span></h3>
       {!snapshot.projects.length && <p className="muted hint">Your prepared and exported projects appear here.</p>}
-      {snapshot.projects.map(item=><button key={item.id} className={'project-row' + (selected?.id===item.id ? ' selected' : '')} aria-pressed={selected?.id===item.id} onClick={()=>onSelect(item.id)}>
-        <div className="project-icon">{item.assets?.photos?.[0] ? <img src={item.assets.photos[0].url} alt=""/> : <Bird size={16} aria-hidden="true"/>}</div>
-        <div className="project-info"><strong>{projectSubject(item)}</strong><span>{item.format==='short'?'Short':'Landscape'} · {formatClock(item.durationSeconds)}</span></div>
-        <span className={'dot ' + item.status} title={jobLabels[item.status]} aria-label={jobLabels[item.status]}/>
-      </button>)}
+      {snapshot.projects.map(item=><ProjectRow key={item.id} project={item} selected={selected?.id===item.id} onSelect={onSelect}/>)}
     </div>}
     {tab==='vault' && <div className="vault">
       <h3>Source records <span>{snapshot.vault.length}</span></h3>
@@ -203,11 +202,24 @@ function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading
     </div>}
     {tab==='trends' && <TrendPanel trend={trend} loading={trendLoading} error={trendError} onRefresh={onTrendRefresh} hasKey={snapshot.settings?.youtube} onSettings={onSettings}/>}
     {tab==='brand' && <div className="brand-card">
-      <Mark large/><h3>{snapshot.brand?.name || 'Quiet Interval'}</h3><p>Wildlife documentary</p>
+      <Mark large/><h3>{snapshot.brand?.name || 'Quiet Interval'}</h3><p>Current video watermark</p>
       <div className="swatches">{(snapshot.brand?.colors || []).map(color=><div key={color} style={{background:color}} title={color}/>)}</div>
       <div className="brand-spec">Photographic imagery, real field audio and editorial field notes.</div>
     </div>}
-  </aside>;
+  </section>;
+}
+
+function ProjectRow({project,selected,onSelect}) {
+  const upload=project.youtubeUpload;
+  const receipt=upload?.receipt;
+  const progress=upload?.state==='uploading' ? (upload.phase==='processing'?'Processing':'Uploading') : receipt?.pendingProcessing?'Processing':null;
+  return <button type="button" className={'project-row' + (selected ? ' selected' : '')} aria-current={selected ? 'true' : undefined} onClick={()=>onSelect(project.id)}>
+    <div className="project-icon">{project.assets?.photos?.[0] ? <img src={project.assets.photos[0].url} alt=""/> : <Bird size={18} aria-hidden="true"/>}</div>
+    <div className="project-info"><strong>{projectSubject(project)}</strong><span>{project.format==='short'?'Short':'Full video'} · {formatClock(project.durationSeconds)}</span></div>
+    {receipt?.visibilityConfirmed && !progress ? <YoutubeReceiptBadge receipt={receipt}/> :
+      <span className="project-state"><span className={'dot ' + (progress?'queued':project.status)} aria-hidden="true"/>{progress || jobLabels[project.status] || 'Draft'}</span>}
+    <ChevronRight size={16} className="project-chevron" aria-hidden="true"/>
+  </button>;
 }
 
 function SourceLine({label,asset,icon:Icon}) {
@@ -223,6 +235,7 @@ function SourceLine({label,asset,icon:Icon}) {
 
 function ProjectPlan({project,onTrends}) {
   const {assets,location,species,vibe,trend} = project;
+  const illustrated=Boolean(assets?.generatedPlan);
   const requested = typeof location==='string' ? location : location?.label || location?.state || location?.region;
   const locationLabel = location?.requested === false || location?.inferred ? 'Planned backdrop' : 'Requested backdrop';
   const habitat = location?.habitat || species?.habitat || project.setting;
@@ -232,17 +245,21 @@ function ProjectPlan({project,onTrends}) {
     [Bird,species?'Species':'Subject',projectSubject(project)],
     [Trees,species?'Habitat':'Setting',habitat],
     [MapPin,locationLabel,requested || (species?'Species range':null)],
-    [Wind,'Treatment',mood || (project.format==='short'?'Short':'Ambient soundscape')],
+    [Wind,'Treatment',illustrated?'Original animation':mood || (project.format==='short'?'Short':'Ambient soundscape')],
   ].filter(([, ,value])=>Boolean(value));
 
   return <section className="project-plan" aria-label="Project plan and source locations">
     <dl className="plan-tags">{tags.map(([Icon,label,value])=><div className="plan-tag" key={label}><Icon size={16} aria-hidden="true"/><div><dt>{label}</dt><dd>{value}</dd></div></div>)}</dl>
-    {assets && <details className="project-sources" open>
-      <summary>Source locations</summary>
+    {illustrated && <div className="generation-note">
+      <strong>{assets.generatedAudio?.narration?'Illustration, computer narration and original music':'Illustration and original music'}</strong>
+      {assets.sourceGap && <p>{assets.sourceGap} This version uses original animation and a generated soundtrack.</p>}
+    </div>}
+    {assets && (!illustrated || primaryVisual) && <details className="project-sources">
+      <summary>Source locations and rights</summary>
       <div className="source-table">
         <SourceLine label={assets.clips?.[0]?'Lead footage':'Lead photo'} asset={primaryVisual} icon={ImageIcon}/>
         <SourceLine label={species?'Animal recording':'Featured sound'} asset={assets.call} icon={AudioLines}/>
-        <SourceLine label={assets.ambience?.audioRole==='music'?'Music':'Ambience bed'} asset={assets.ambience} icon={Wind}/>
+        <SourceLine label={assets.ambience?.audioRole==='featured'?'Featured sound':assets.ambience?.audioRole==='music'?'Music':'Ambience bed'} asset={assets.ambience} icon={Wind}/>
         <SourceLine label="Background recording" asset={assets.background} icon={Wind}/> 
         {primaryVisual?.visualNote && <p className="muted hint">{primaryVisual.visualNote}</p>}
       </div>
@@ -267,13 +284,59 @@ function DownloadPackage({project}) {
   </div>;
 }
 
+function ProjectProgress({project,busy,onRetry}) {
+  if (!project) return null;
+  const working=activeStatuses.has(project.status);
+  const needsRetry=['failed','interrupted'].includes(project.status);
+  if (!working && !needsRetry) return null;
+  return <div className="workflow-progress" role="status">
+    <div className="job-status"><span>{project.message}</span>{working && <span>{project.progress}%</span>}</div>
+    {working && <progress max="100" value={project.progress} aria-label="Project progress"/>}
+    {project.error && <p className="job-error" role="alert">{project.error}</p>}
+    {needsRetry && <button type="button" className="subbutton" disabled={busy} onClick={onRetry}><RefreshCw size={16} aria-hidden="true"/>Retry project</button>}
+  </div>;
+}
+
+function Packaging({project,busy,onSave,onCopy}) {
+  const {seo}=project;
+  const [title,setTitle]=useState(seo?.title ?? '');
+  const [intro,setIntro]=useState(project.metadataEdits?.intro ?? '');
+  const [tab,setTab]=useState('description');
+  const editable=project.status==='ready' && !project.youtubeUpload?.receipt?.videoId;
+  const copyText=tab==='description' ? seo?.description : tab==='tags' ? seo?.tags?.join(', ') : seo?.chapters;
+  const changed=title.trim()!==seo?.title || intro.trim()!==(project.metadataEdits?.intro ?? '');
+  return <section className="panel workflow-section packaging" aria-labelledby="package-heading">
+    <h2 id="package-heading">YouTube details</h2>
+    <div className="packaging-grid">
+      {project.thumbnailUrl && <figure className="packaging-cover"><div className="thumbnail-box"><img src={project.thumbnailUrl} alt={'Cover featuring ' + projectSubject(project)}/></div><figcaption>Cover preview</figcaption></figure>}
+      <div className="packaging-copy">
+        {editable ? <form className="packaging-form" onSubmit={event=>{event.preventDefault();onSave({title, intro});}}>
+          <label>Title<input required maxLength={100} value={title} onChange={event=>setTitle(event.target.value)}/></label>
+          <label>Description opener <span className="muted">Optional</span><textarea rows={3} maxLength={1000} value={intro} onChange={event=>setIntro(event.target.value)} placeholder="Add a short introduction"/></label>
+          <p className="muted">Your opener appears above the generated description and source credits.</p>
+          <button className="subbutton" type="submit" disabled={busy || !title.trim() || !changed}>Save YouTube details</button>
+        </form> : <div className="packaging-title"><span>Video title</span><strong>{seo?.title || projectSubject(project)}</strong></div>}
+        <details className="project-sources package-text">
+          <summary>Description, tags and chapters</summary>
+          <div className="meta-tabs" aria-label="YouTube metadata">{['description','tags','chapters'].map(item=><button type="button" className={tab===item?'selected':''} aria-pressed={tab===item} key={item} onClick={()=>setTab(item)}>{item}</button>)}
+          <button type="button" className="icon-button copy-meta" disabled={!copyText} onClick={()=>onCopy(copyText)} aria-label={'Copy ' + tab}><Copy size={16} aria-hidden="true"/></button></div>
+          <pre className="copy-text">{copyText || (tab==='chapters' ? 'No chapters for this video.' : 'Available after preparation.')}</pre>
+        </details>
+      </div>
+    </div>
+  </section>;
+}
+
 export default function Studio() {
   const [snapshot,setSnapshot] = useState({projects:[],vault:[],settings:{}});
   const [id,setId] = useState('');
-  const [isNew,setNew] = useState(false);
+  const [screen,setScreen] = useState('create');
   const [prompt,setPrompt] = useState('');
+  const [format,setFormat] = useState('auto');
+  const [sourceMode,setSourceMode] = useState('auto');
+  const [useGemini,setUseGemini] = useState(false);
+  const [previewFirst,setPreviewFirst] = useState(false);
   const [tab,setTab] = useState('queue');
-  const [metadataTab,setMetadataTab] = useState('description');
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
@@ -285,17 +348,19 @@ export default function Studio() {
   const [trendLoading,setTrendLoading] = useState(true);
   const [trendError,setTrendError] = useState('');
 
-  const project = isNew ? null : snapshot.projects.find(row=>row.id===id) || snapshot.projects[0];
+  const project = id ? snapshot.projects.find(row=>row.id===id) : snapshot.projects[0];
   const assets = project?.assets;
-  const isActive = activeStatuses.has(project?.status);
-  const canRender = Boolean(assets && project.thumbnailUrl && !isActive);
-  const seo = project?.seo;
+  const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
+  const canRender = project?.status==='ready' && Boolean(assets && project.thumbnailUrl);
+  const receipt=project?.youtubeUpload?.receipt;
   const previewAr = project?.format==='long' ? 'wide' : 'portrait';
+  const sourceCount = (assets?.photos?.length || 0) + (assets?.alternates?.length || 0);
   const freeEnhancers=['groq','gemini','openRouter','pollinations'].filter(key=>snapshot.settings?.[key]);
   const selectedEnhancer=freeEnhancers.length===1?freeEnhancers[0]:undefined;
   const savedTrend = snapshot.trends;
   const shownTrend = trend && (!savedTrend || (trend.checkedAt===savedTrend.checkedAt && ['unavailable','stale'].includes(trend.status)))
     ? trend : savedTrend || trend;
+  const deliveredProjects=snapshot.projects.filter(item=>item.status==='finished' || item.youtubeUpload?.receipt?.videoId);
 
   async function refresh() {
     const data = await api('studio');
@@ -308,11 +373,13 @@ export default function Studio() {
     function poll() {
       api('studio').then(data=>{if(!ended){setSnapshot(data);setConnected(true);}}).catch(()=>{if(!ended)setConnected(false);});
     }
+    const syncConnection=()=>{void api('youtube/status').then(data=>{if(!ended)setYoutube(data);}).catch(()=>{});};
     poll();
-    void api('youtube/status').then(data=>{if(!ended)setYoutube(data);}).catch(()=>{});
+    syncConnection();
+    window.addEventListener('focus',syncConnection);
     const interval=setInterval(poll,1500);
     api('trends').then(data=>{if(!ended)setTrend(data);}).catch(()=>{}).finally(()=>{if(!ended)setTrendLoading(false);});
-    return ()=>{ended=true;clearInterval(interval);};
+    return ()=>{ended=true;clearInterval(interval);window.removeEventListener('focus',syncConnection);};
   },[]);
 
   useEffect(()=>{
@@ -329,22 +396,44 @@ export default function Studio() {
     finally {setBusy(false);}
   }
 
-  function select(projectId) {setId(projectId);setNew(false);setError('');}
-  function newProject() {setPrompt('');setNew(true);setError('');document.getElementById('prompt')?.focus();}
+  function goTo(next,focus='studio-stage') {
+    setScreen(next);
+    setError('');
+    window.scrollTo(0,0);
+    window.requestAnimationFrame(()=>document.getElementById(focus)?.focus({preventScroll:true}));
+  }
+  function select(projectId,next='review') {
+    setId(projectId);
+    goTo(next);
+  }
+  function newProject() {
+    setPrompt('');
+    setFormat('auto');
+    setSourceMode('auto');
+    setUseGemini(false);
+    setPreviewFirst(false);
+    setRefineStatus('');
+    goTo('create','prompt');
+  }
   async function prepare(event) {
     event.preventDefault();
-    const renderAfterPrepare=event.nativeEvent.submitter?.value!=='preview';
+    if(busy || !connected || !prompt.trim()) return;
     await perform(async()=>{
-      const item=await api('projects',{prompt,renderAfterPrepare,openOutput:renderAfterPrepare});
-      select(item.id);setTab('queue');await refresh();
+      const item=await api('projects',{prompt,format,sourceMode,useGemini,renderAfterPrepare:!previewFirst,openOutput:false});
+      setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
+      select(item.id);
+      await refresh();
     });
   }
-  async function action(name, body = {}) {
+  async function action(name,body={}) {
     if (!project) return;
     await perform(async()=>{
       await api('projects/' + project.id + '/' + name,body);
       if (name==='open-output') setFlash('Opened output folder');
-      else await refresh();
+      else {
+        await refresh();
+        if(name==='metadata') setFlash('YouTube details saved');
+      }
     });
   }
   async function copy(content, confirmation = 'Copied to clipboard') {
@@ -353,8 +442,7 @@ export default function Studio() {
     catch {setError('Clipboard unavailable. Select and copy the text directly.');}
   }
   function freeEnhance() {
-    const instruction = enhancementPrompt(prompt.trim());
-    copy(instruction,'Prompt copied. Paste it into ChatGPT.');
+    copy(enhancementPrompt(prompt.trim()),'Prompt copied. Paste it into ChatGPT.');
     window.open('https://chatgpt.com/','_blank','noopener,noreferrer');
   }
   function apiEnhance() {
@@ -364,17 +452,12 @@ export default function Studio() {
       setPrompt(data.prompt);
       const fallback=data.fallback?.at(-1);
       setRefineStatus(fallback
-        ? 'Local refinement. '+(fallback.provider==='gemini'?'Gemini':fallback.provider)+
+        ? 'Prompt refined on-device. Media search uses online catalogs. '+(fallback.provider==='gemini'?'Gemini':fallback.provider)+
           (fallback.httpStatus?' HTTP '+fallback.httpStatus:'')+'. '+fallback.detail
         : 'Prompt refined with '+(data.provider==='gemini'?'Gemini':data.provider || 'the local engine')+'.');
     });
   }
-  function showTrends() {
-    setTab('trends');
-    const workspace = document.getElementById('workspace');
-    workspace?.focus({preventScroll:true});
-    workspace?.scrollIntoView({block:'nearest'});
-  }
+  function showTrends() {setTab('trends');goTo('projects');}
   async function refreshTrends() {
     if (trendLoading) return;
     setTrendLoading(true);
@@ -384,81 +467,121 @@ export default function Studio() {
     finally {setTrendLoading(false);}
   }
 
-  const copyText = metadataTab==='description' ? seo?.description : metadataTab==='tags' ? seo?.tags?.join(', ') : seo?.chapters;
-  const finished = project?.status==='finished';
-  const sourceCount = (assets?.photos?.length || 0) + (assets?.alternates?.length || 0);
-  return <main className="studio">
+  return <main className="studio workflow-studio">
     <header className="topbar">
-      <a href="/" className="brand-lockup" aria-label="Western Wildlife Studio home"><Mark/><span><strong>Western Wildlife Studio</strong><small>Quiet Interval</small></span></a>
+      <a href="/" className="brand-lockup" aria-label="Western Wildlife Studio home"><Mark/><span><strong>Western Wildlife Studio</strong><small>Wildlife production</small></span></a>
       <div className="top-tools">
-        <span className="local-status"><span className={'dot ' + (connected?'ready':'queued')}/>{connected?'Local studio':'Connecting'}</span>
-        <button className="subbutton top-trends" onClick={showTrends}><Activity size={16} aria-hidden="true"/> Trends</button>
+        <span className="local-status"><span className={'dot ' + (connected?'ready':'queued')}/>{connected?'Studio ready':'Connecting'}</span>
         <ChannelBadge connection={youtube} onOpen={()=>setSettingsOpen(true)}/>
-        <button className="subbutton settings-button" onClick={()=>setSettingsOpen(true)}><SlidersHorizontal size={16} aria-hidden="true"/>Settings</button>
+        <button type="button" className="subbutton settings-button" onClick={()=>setSettingsOpen(true)}><SlidersHorizontal size={17} aria-hidden="true"/>Settings</button>
       </div>
     </header>
-    <div className="studio-grid">
-      <Sidebar snapshot={snapshot} selected={project} onSelect={select} onNew={newProject} tab={tab} setTab={setTab}
-        trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}/>
-      <div className="center">
-        <section className="panel compose">
-          <h1>Build a video</h1>
-          <form onSubmit={prepare}>
-            <label htmlFor="prompt" className="sr-only">Video prompt</label>
-            <div className="prompt-box"><Sparkles size={19} aria-hidden="true"/><input id="prompt" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} placeholder="Describe a subject, setting and format"/><button type="submit" value="render" className="button-primary" disabled={busy || !prompt.trim() || !connected}>Create video <ChevronRight size={17} aria-hidden="true"/></button></div>
-            <button type="submit" value="preview" className="text-button" disabled={busy || !prompt.trim() || !connected}>Prepare preview</button>
+    <div className="workflow-shell">
+      <nav className="workflow-nav" aria-label="Studio navigation">
+        {screens.map(([name,label,Icon])=><button type="button" className="workflow-nav-item" key={name}
+          aria-current={(screen==='review'?'create':screen)===name?'page':undefined}
+          onClick={()=>name==='projects' ? (setTab('queue'),goTo(name)) : goTo(name)}>
+          <Icon size={20} aria-hidden="true"/><span>{label}</span>
+        </button>)}
+      </nav>
+      <div className="workflow-stage" id="studio-stage" tabIndex={-1}>
+        {screen!=='projects' && <nav className="workflow-steps" aria-label="Video workflow">
+          {steps.map(([name,label],index)=><button type="button" key={name} aria-current={screen===name?'step':undefined}
+            disabled={name==='review'&&!project || name==='publish'&&!finished&&!receipt} onClick={()=>goTo(name)}>
+            <span aria-hidden="true">{index+1}</span>{label}
+          </button>)}
+        </nav>}
+        {error && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>{error}</span><button type="button" className="icon-button" onClick={()=>setError('')} aria-label="Dismiss error"><X size={15} aria-hidden="true"/></button></div>}
+        {screen==='projects' && <Sidebar snapshot={snapshot} selected={project} onSelect={select} onNew={newProject} tab={tab} setTab={setTab}
+          trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}/>}
+        {screen==='create' && <section className="panel workflow-section create-screen" aria-labelledby="create-heading">
+          <h1 id="create-heading">Create a video</h1>
+          <form className="create-form" onSubmit={prepare}>
+            <label htmlFor="prompt">Video prompt</label>
+            <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} required
+              placeholder="Show how to fold a paper airplane"/>
+            <p className="muted">Describe the video. The studio can use licensed sources or create animated scenes and a soundtrack.</p>
+            <fieldset className="format-picker">
+              <legend>Format</legend>
+              <div className="format-options">{formats.map(([value,label,detail])=><label key={value}>
+                <input type="radio" name="video-format" value={value} checked={format===value} onChange={()=>setFormat(value)}/>
+                <span><strong>{label}</strong><small>{detail}</small></span>
+              </label>)}</div>
+            </fieldset>
+            <details className="project-sources create-more">
+              <summary>Creation options</summary>
+              <div className="creation-options">
+                <label htmlFor="media-treatment">Visuals and sound</label>
+                <select id="media-treatment" value={sourceMode} onChange={event=>setSourceMode(event.target.value)}>
+                  <option value="auto">Auto</option>
+                  <option value="illustrated">Original animation</option>
+                  <option value="recorded">Real sources only</option>
+                </select>
+                {snapshot.settings?.gemini && <label className="terms-check">
+                  <input type="checkbox" checked={useGemini} onChange={event=>setUseGemini(event.target.checked)}/>
+                  <span>Use Gemini to write animated scenes. Your Google API usage limits and billing plan apply.</span>
+                </label>}
+                <label className="terms-check">
+                  <input type="checkbox" checked={previewFirst} onChange={event=>setPreviewFirst(event.target.checked)}/>
+                  Preview before rendering
+                </label>
+              </div>
+            </details>
+            <button className="button-primary workflow-primary" disabled={busy || !prompt.trim() || !connected}>{busy?'Preparing project…':previewFirst?'Build preview':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
           </form>
-          <div className="enhance-row">
-            <button className="text-button" disabled={!prompt.trim()} onClick={freeEnhance} title="Copy the enhancement prompt and open ChatGPT for you to paste it"><Sparkles size={14} aria-hidden="true"/> Open ChatGPT &amp; copy prompt <ArrowUpRight size={13} aria-hidden="true"/></button>
-            <button className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={14} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
-          </div>
-          {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
-        </section>
-        <section className="panel preview-panel">
-          <div className="section-head">
-            <div className="preview-heading"><Film size={17} aria-hidden="true"/><h2>Remotion preview</h2></div>
-            <div className="preview-actions">{assets && <button className="subbutton" disabled={isActive || busy || sourceCount<2} onClick={()=>action('swap')} title="Rotate to another verified photo"><Shuffle size={15} aria-hidden="true"/> Swap photo</button>}
-            {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}</div>
-          </div>
-          {error && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>{error}</span><button className="icon-button" onClick={()=>setError('')} aria-label="Dismiss error"><X size={14} aria-hidden="true"/></button></div>}
-          <div className={'preview-canvas ' + previewAr}>
-            {assets ? <div className="player-shell"><Preview key={project.id} project={project} assets={assets}/></div> :
-              <div className="empty-preview"><span className="sight"><Bird size={44} strokeWidth={1.1} aria-hidden="true"/></span>
-              <h3>{project ? projectSubject(project) : 'Your video preview'}</h3>
-              <p>{project ? project.message : 'Prepare a prompt to preview sourced visuals and audio.'}</p></div>}
-          </div>
-          {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{assets ? (assets.ambience?.audioRole==='music'?'Music and ambience':'Sourced audio') : (jobLabels[project.status] || 'Preparing')}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · 30 fps</span></div>}
-          {project && <ProjectPlan project={project} onTrends={showTrends}/>}
-        </section>
+          <details className="project-sources create-more"><summary>Prompt tools</summary>
+            <div className="enhance-row">
+              <button type="button" className="text-button" disabled={!prompt.trim()} onClick={freeEnhance}><Sparkles size={15} aria-hidden="true"/>Copy prompt for ChatGPT <ArrowUpRight size={13} aria-hidden="true"/></button>
+              <button type="button" className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={15} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
+            </div>
+            {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
+          </details>
+        </section>}
+        {screen==='review' && <>
+          <section className="panel workflow-section review-screen" aria-labelledby="review-heading">
+            <div className="screen-heading"><div><h1 id="review-heading">Review video</h1>{project && <p>{projectSubject(project)} · {formatClock(project.durationSeconds)}</p>}</div>
+              {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
+            </div>
+            <ProjectProgress project={project} busy={busy} onRetry={()=>action('retry')}/>
+            <div className={'preview-canvas ' + previewAr}>
+              {finished ? <video className="rendered-player" key={project.export.sha256} controls playsInline preload="metadata" aria-label="Exact rendered video"
+                src={'/api/projects/'+project.id+'/playback?sha='+encodeURIComponent(project.export.sha256)}/> :
+                assets ? <div className="player-shell"><Preview key={project.id} project={project} assets={assets}/></div> :
+                  <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
+                    ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
+            </div>
+            {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':assets?'Remotion preview':'Preparing media'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · 30 fps</span></div>}
+            {(!project || finished || canRender) && <div className="workflow-actions">
+              {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
+                finished ? <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button> :
+                <button type="button" className="button-primary workflow-primary" disabled={busy} onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final video</button>}
+              {canRender && !receipt?.videoId && sourceCount>1 && <button type="button" className="subbutton" disabled={busy} onClick={()=>action('swap')}><Shuffle size={16} aria-hidden="true"/>Swap photo</button>}
+            </div>}
+            {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
+          </section>
+          {project?.seo && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
+            project={project} busy={busy} onSave={data=>action('metadata',data)} onCopy={copy}/>}
+        </>}
+        {screen==='publish' && <>
+          <section className="panel workflow-section publish-screen" aria-labelledby="publish-heading">
+            <div className="screen-heading"><div><h1 id="publish-heading">Publish video</h1>{project && <p>{project.seo?.title || projectSubject(project)}</p>}</div></div>
+            {finished || receipt ? <>
+              <UploadPanel key={project.id} api={api} project={project} connection={youtube} onConnect={()=>setSettingsOpen(true)} onQueued={refresh}/>
+              {finished && <details className="project-sources export-files"><summary>Export files</summary>
+                <DownloadPackage project={project}/>
+                <button type="button" className="subbutton" disabled={busy} onClick={()=>action('open-output')}><FolderOpen size={16} aria-hidden="true"/>Open output folder</button>
+              </details>}
+            </> : <div className="publish-empty">
+              <p>{project?'A final render is required before uploading.':'Create a video and render it to prepare an upload.'}</p>
+              <button type="button" className="button-primary workflow-primary" onClick={()=>project?goTo('review'):newProject()}>{project?'Go to Review':'Create a project'}<ChevronRight size={17} aria-hidden="true"/></button>
+            </div>}
+          </section>
+          {deliveredProjects.length>0 && <section className="panel workflow-section publish-queue" aria-labelledby="publish-queue-heading">
+            <h2 id="publish-queue-heading">Publishing queue</h2>
+            {deliveredProjects.map(item=><ProjectRow key={item.id} project={item} selected={item.id===project?.id} onSelect={itemId=>select(itemId,'publish')}/>)}
+          </section>}
+        </>}
       </div>
-      <aside className="panel delivery">
-        <div className="section-head"><div className="preview-heading"><Clapperboard size={17} aria-hidden="true"/><h2>YouTube export</h2></div></div>
-        <div className="thumbnail-box">
-          {project?.thumbnailUrl ? <img src={project.thumbnailUrl} alt={'Thumbnail featuring ' + projectSubject(project)}/> :
-            <div><ImageIcon size={27} strokeWidth={1.3} aria-hidden="true"/><span>Thumbnail preview</span></div>}
-        </div>
-        <div className="metadata-block">
-          <div className="field-head"><h3>Video title</h3><button className="icon-button" disabled={!seo} onClick={()=>copy(seo?.title)} aria-label="Copy video title"><Copy size={14} aria-hidden="true"/></button></div>
-          <div className={'title-field ' + (!seo?'muted':'')}>{seo?.title || 'Title appears after preparation'}</div>
-        </div>
-        <div className="metadata-block">
-          <div className="meta-tabs" aria-label="YouTube metadata">{['description','tags','chapters'].map(item=><button className={metadataTab===item?'selected':''} aria-pressed={metadataTab===item} key={item} onClick={()=>setMetadataTab(item)}>{item}</button>)}
-          <button className="icon-button copy-meta" disabled={!copyText} onClick={()=>copy(copyText)} aria-label={'Copy ' + metadataTab}><Copy size={14} aria-hidden="true"/></button></div>
-          <pre className={'copy-text ' + (!copyText?'muted':'')}>{copyText || (seo&&metadataTab==='chapters'?'Chapters are available for landscape projects.':'Metadata and source credits appear here.')}</pre>
-        </div>
-        <div className="export-controls">
-          {project && <div className="job-status"><span>{project.message}</span>{isActive&&<span>{project.progress}%</span>}</div>}
-          {isActive && <progress max="100" value={project.progress} aria-label="Project progress"/>}
-          {project?.error && <p className="job-error" role="alert">{project.error}</p>}
-          {['failed','interrupted'].includes(project?.status) && <button className="subbutton retry" disabled={busy} onClick={()=>action('retry')}><RefreshCw size={14} aria-hidden="true"/>Retry project</button>}
-          {finished && <p className="success"><Check size={16} aria-hidden="true"/><span>{Number.isFinite(project.export?.integratedLufs) ? project.export.integratedLufs + ' LUFS · ' : ''}Verified MP4 and upload package.</span></p>}
-          {finished ? <button className="button-primary render-button" disabled={busy} onClick={()=>action('open-output')}><FolderOpen size={17} aria-hidden="true"/><span>Open Output Folder</span></button> :
-            <button className="button-primary render-button" disabled={!canRender || busy} onClick={()=>action('render',{openOutput:true})}><ArrowDownToLine size={17} aria-hidden="true"/><span>Render &amp; Open Output Folder</span></button>}
-          <p className="export-note">Local MP4, stereo audio, thumbnail and source credits.</p>
-          <DownloadPackage project={project}/>
-          {finished && <UploadPanel key={project.id} api={api} project={project} connection={youtube} onConnect={()=>setSettingsOpen(true)} onQueued={refresh}/>} 
-        </div>
-      </aside>
     </div>
     {flash && <output className="toast" role="status"><Check size={17} aria-hidden="true"/>{flash}</output>}
     {settingsOpen && <Settings snapshot={snapshot} connection={youtube} onConnection={setYoutube} onClose={()=>setSettingsOpen(false)} onSaved={()=>{setSettingsOpen(false);refresh().catch(()=>{});setFlash('Settings saved');}}/>}

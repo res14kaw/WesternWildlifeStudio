@@ -5,6 +5,12 @@ import {ArrowUpRight,CloudUpload,Link2} from 'lucide-react';
 
 const cloud='https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const credentials='https://console.cloud.google.com/apis/credentials';
+const visibilityLabels={private:'Private',unlisted:'Unlisted',public:'Public',scheduled:'Scheduled'};
+
+export function YoutubeReceiptBadge({receipt}) {
+  if(!receipt?.visibilityConfirmed||!Object.hasOwn(visibilityLabels,receipt.visibility)) return null;
+  return <span className="youtube-status-badge" data-visibility={receipt.visibility}>{visibilityLabels[receipt.visibility]}</span>;
+}
 
 export function ChannelBadge({connection,onOpen}) {
   const channel=connection?.channel;
@@ -43,9 +49,9 @@ export function YoutubeSetup({api,connection,onChange}) {
     });
   }
   return <fieldset className="provider-group">
-    <legend>Quiet Interval YouTube</legend>
+    <legend>YouTube connection</legend>
     <div className="provider">
-      <p>{connection?.connected ? 'Connected to '+connection.channel.title : 'Connect the Google account that manages Quiet Interval.'}</p>
+      <p>{connection?.connected ? 'Connected to '+connection.channel.title : 'Connect the Google account that manages Wild Calls of North America.'}</p>
       <div className="youtube-actions">
         <a className="text-button" href={cloud} target="_blank" rel="noreferrer">Enable YouTube Data API <ArrowUpRight size={13}/></a>
         <a className="text-button" href={credentials} target="_blank" rel="noreferrer">Google Cloud credentials <ArrowUpRight size={13}/></a>
@@ -70,65 +76,107 @@ export function YoutubeSetup({api,connection,onChange}) {
 }
 
 export function UploadPanel({api,project,connection,onConnect,onQueued}) {
-  const [visibility,setVisibility]=useState('private');
+  const [visibility,setVisibility]=useState('');
   const [publishAt,setPublishAt]=useState('');
   const [reviewed,setReviewed]=useState(false);
   const [madeForKids,setMadeForKids]=useState(project.youtubeUpload?.madeForKids ?? false);
   const [synthetic,setSynthetic]=useState(project.youtubeUpload?.synthetic ?? false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [copied,setCopied]=useState(false);
   const upload=project.youtubeUpload;
   const receipt=upload?.receipt;
+  const saved=receipt?.visibilityConfirmed&&Object.hasOwn(visibilityLabels,receipt.visibility);
+  const draftMatches=!receipt?.videoId||receipt.sha256===project.export?.sha256;
+  const exactExport=project.status==='finished'&&Boolean(project.export?.sha256);
   const active=busy || upload?.state==='uploading';
-  const canRelease=receipt?.visibility==='private' && receipt?.visibilityConfirmed && !receipt.pendingProcessing &&
-    !receipt.thumbnailIssue && receipt.thumbnailSaved && receipt.sha256===project.export?.sha256;
+  const savedPrivate=saved&&receipt.visibility==='private';
+  const canRelease=savedPrivate&&draftMatches&&exactExport&&!receipt.pendingProcessing&&!receipt.thumbnailIssue&&receipt.thumbnailSaved;
+  const canFinishPrivate=savedPrivate&&draftMatches&&exactExport&&!receipt.pendingProcessing&&!receipt.thumbnailIssue&&!receipt.thumbnailSaved;
+  const busyLabel=upload?.phase==='processing'?'YouTube is processing the video':upload?.phase==='transfer'?'Uploading to YouTube':'Working with YouTube…';
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const issue=error||receipt?.thumbnailIssue||receipt?.releaseIssue||(upload?.state==='failed'?upload.message:'');
 
-  async function submit(event){
-    event.preventDefault();
+  async function run(action){
     setBusy(true);setError('');
     try{
-      const date=visibility==='scheduled' ? new Date(publishAt) : null;
-      if(date && (!Number.isFinite(date.getTime()) || date.getTime()<=Date.now())) throw new Error('Choose a future publish time.');
-      await api('projects/'+project.id+'/youtube',{visibility,publishAt:date?.toISOString() ?? null,
-        sha256:project.export.sha256,reviewed,selfDeclaredMadeForKids:madeForKids,containsSyntheticMedia:synthetic});
+      await action();
       await onQueued();
     }catch(failure){setError(failure.message);}
     finally{setBusy(false);}
   }
 
-  return <section className="upload-panel" aria-label="Direct YouTube upload">
-    <div className="field-head"><h3>YouTube upload</h3></div>
-    {!connection?.connected ? <button type="button" className="subbutton" onClick={onConnect}>Connect Quiet Interval</button> :
-    <form onSubmit={submit}>
-      <label className="youtube-field">Visibility
-        <select value={visibility} onChange={event=>setVisibility(event.target.value)} disabled={active}>
-          <option value="private">Private</option>
-          <option value="unlisted" disabled={!canRelease}>Unlisted</option>
-          <option value="public" disabled={!canRelease}>Public</option>
-          <option value="scheduled" disabled={!canRelease}>Scheduled</option>
-        </select>
-      </label>
-      {visibility==='scheduled' && <label className="youtube-field">Local publish time
-        <input type="datetime-local" value={publishAt} onChange={event=>setPublishAt(event.target.value)} disabled={active} required/>
-      </label>}
-      <label className="terms-check"><input type="checkbox" checked={madeForKids} disabled={active || Boolean(receipt?.videoId)} onChange={event=>setMadeForKids(event.target.checked)}/>Made for kids</label>
-      <label className="terms-check"><input type="checkbox" checked={synthetic} disabled={active || Boolean(receipt?.videoId)} onChange={event=>setSynthetic(event.target.checked)}/>Disclose realistic altered or synthetic content</label>
-      {visibility!=='private' && <label className="terms-check">
-        <input type="checkbox" checked={reviewed} onChange={event=>setReviewed(event.target.checked)} disabled={active}/>
-        <span>I reviewed the exact video and audio, confirmed source rights, and checked for copyright issues in YouTube Studio.</span>
-      </label>}
-      <button className="button-primary render-button" disabled={active || (visibility!=='private' && (!canRelease || !reviewed))}>
-        <CloudUpload size={17} aria-hidden="true"/><span>{active?'Working with YouTube…':visibility==='private'?(receipt?'Check Private upload':'Upload privately to YouTube'):'Save YouTube visibility'}</span>
+  async function submit(event){
+    event.preventDefault();
+    const next=canRelease?visibility:'private';
+    if(active||!exactExport||(!next)||(receipt?.videoId&&!canFinishPrivate&&!canRelease)||
+      (next!=='private'&&(!canRelease||!reviewed))) return;
+    try{
+      const date=next==='scheduled' ? new Date(publishAt) : null;
+      if(date && (!Number.isFinite(date.getTime()) || date.getTime()<=Date.now())) throw new Error('Choose a future publish time.');
+      await run(()=>api('projects/'+project.id+'/youtube',{visibility:next,publishAt:date?.toISOString() ?? null,
+        sha256:project.export.sha256,reviewed,
+        selfDeclaredMadeForKids:receipt?.videoId?(upload.madeForKids ?? madeForKids):madeForKids,
+        containsSyntheticMedia:receipt?.videoId?(upload.synthetic ?? synthetic):synthetic}));
+    }catch(failure){setError(failure.message);}
+  }
+
+  async function copyId(){
+    try {await navigator.clipboard.writeText(receipt.videoId);setCopied(true);}
+    catch{setError('Copy the displayed video ID manually.');}
+  }
+
+  return <section className="upload-panel" aria-label="YouTube publishing">
+    <div className="field-head"><h3>YouTube</h3><YoutubeReceiptBadge receipt={receipt}/></div>
+    {connection?.connected && connection.channel?.title && <p className="muted hint">{connection.channel.title}</p>}
+    {receipt?.videoId && <div className="youtube-receipt">
+      {!saved && <p className="muted hint">Visibility is awaiting confirmation from YouTube.</p>}
+      {receipt.pendingProcessing && <p className="muted hint">YouTube is processing this video.</p>}
+      {saved && receipt.visibility==='scheduled' && receipt.publishAt && <p>Publishes {new Date(receipt.publishAt).toLocaleString()} ({timeZone})</p>}
+      {!draftMatches && <p className="muted hint">This receipt belongs to an earlier export. Open the existing video in Studio.</p>}
+      <p className="muted hint">Video ID <code>{receipt.videoId}</code></p>
+      <div className="youtube-actions">
+        {receipt.url && saved && !receipt.pendingProcessing && <a className="text-button" href={receipt.url} target="_blank" rel="noreferrer">{savedPrivate||receipt.visibility==='scheduled'?'Watch signed in':'Watch on YouTube'} <ArrowUpRight size={13}/></a>}
+        {receipt.studioUrl && <a className="text-button" href={receipt.studioUrl} target="_blank" rel="noreferrer">Open YouTube Studio <ArrowUpRight size={13}/></a>}
+        <button className="text-button" type="button" onClick={copyId}>{copied?'Copied':'Copy video ID'}</button>
+        {connection?.connected && <button className="text-button" type="button" disabled={active}
+          onClick={()=>void run(()=>api('projects/'+project.id+'/youtube/refresh',{}))}>Refresh YouTube status</button>}
+      </div>
+    </div>}
+    {!connection?.connected && <button type="button" className="subbutton" onClick={onConnect}>{connection?.configured?'Reconnect YouTube':'Connect YouTube'}</button>}
+    {!exactExport&&!receipt?.videoId&&connection?.connected && <p className="muted hint">Render the final video in Review to prepare it for upload.</p>}
+    {connection?.connected && (!receipt?.videoId||canFinishPrivate||canRelease) && <form onSubmit={submit}>
+      {canRelease ? <>
+        <label className="youtube-field">Release visibility
+          <select value={visibility} onChange={event=>{setVisibility(event.target.value);setReviewed(false);}} disabled={active} required>
+            <option value="" disabled>Choose a release option</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="public">Public</option>
+            <option value="scheduled">Scheduled</option>
+          </select>
+        </label>
+        {visibility==='scheduled' && <label className="youtube-field">Publish time ({timeZone})
+          <input type="datetime-local" value={publishAt} onChange={event=>setPublishAt(event.target.value)} disabled={active} required/>
+        </label>}
+        {visibility && <label className="terms-check">
+          <input type="checkbox" checked={reviewed} onChange={event=>setReviewed(event.target.checked)} disabled={active}/>
+          <span>I reviewed the exact video and audio, confirmed source rights, and checked for copyright issues in YouTube Studio.</span>
+        </label>}
+      </> : !receipt?.videoId && <>
+        <label className="terms-check"><input type="checkbox" checked={madeForKids} disabled={active} onChange={event=>setMadeForKids(event.target.checked)}/>Made for kids</label>
+        <label className="terms-check"><input type="checkbox" checked={synthetic} disabled={active} onChange={event=>setSynthetic(event.target.checked)}/>Disclose realistic altered or synthetic content</label>
+      </>}
+      <button className="button-primary render-button" disabled={active||!exactExport||(canRelease&&(!visibility||!reviewed))}>
+        <CloudUpload size={17} aria-hidden="true"/><span>{active?busyLabel:canFinishPrivate?'Finish private setup':canRelease?(visibility==='scheduled'?'Schedule video':visibility==='public'?'Publish video':'Save visibility'):'Upload privately to YouTube'}</span>
       </button>
     </form>}
-    {upload?.message && <p aria-live="polite" className="muted hint">{upload.message}</p>}
-    {receipt && <div className="youtube-actions">
-      {receipt.studioUrl && <a className="text-button" href={receipt.studioUrl} target="_blank" rel="noreferrer">Review in Studio <ArrowUpRight size={13}/></a>}
-      {receipt.url && receipt.visibilityConfirmed && ['public','unlisted'].includes(receipt.visibility) &&
-        <a className="text-button" href={receipt.url} target="_blank" rel="noreferrer">Watch on YouTube <ArrowUpRight size={13}/></a>}
-      {receipt.publishAt && receipt.visibilityConfirmed && <span>{new Date(receipt.publishAt).toLocaleString()}</span>}
-    </div>}
-    {(error||receipt?.thumbnailIssue||receipt?.releaseIssue) && <p className="job-error" role="alert">{error||receipt.thumbnailIssue||receipt.releaseIssue}</p>}
+    <div className="youtube-progress" role="status">
+      {active && <p className="muted hint">{busy&&!upload?.phase?'Checking YouTube…':busyLabel}</p>}
+      {upload?.state==='uploading'&&upload.phase==='transfer'&&Number.isFinite(upload.percent)&&
+        <progress aria-label="YouTube upload progress" value={upload.percent} max={100}/>}
+      {!active&&!issue&&!saved&&upload?.message&&<p className="muted hint">{upload.message}</p>}
+    </div>
+    {issue && <p className="job-error" role="alert">{issue}</p>}
   </section>;
 }
 

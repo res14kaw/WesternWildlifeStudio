@@ -3,6 +3,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import {Player} from '@remotion/player';
 import {durationInFramesFor, FPS, isLandscape, WildlifePreview} from './compositions.jsx';
+import {hasGeneratedScenes} from './generated.jsx';
 import {clipsFor, colors, photosFor, sans} from './visuals.jsx';
 import {displayPeaks,waveformDurationFor} from './waveform.mjs';
 import {verifiedSubject} from '../lib/wildlife.mjs';
@@ -12,7 +13,7 @@ function clock(frame) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-function AudioScrubber({player, peaks, durationInFrames, onFrameChange}) {
+function AudioScrubber({player, peaks, durationInFrames, onFrameChange, audioLabel}) {
   const [frame, setFrame] = useState(0);
   useEffect(() => {
     if (!player) return;
@@ -49,9 +50,9 @@ function AudioScrubber({player, peaks, durationInFrames, onFrameChange}) {
         </svg>
         <input
           type="range"
-          aria-label="Seek through the recorded audio"
+          aria-label="Seek through the soundtrack"
           aria-valuetext={clock(frame) + ' of ' + clock(durationInFrames)}
-          title="Seek through the recorded audio"
+          title="Seek through the soundtrack"
           min="0"
           max={durationInFrames - 1}
           value={Math.min(durationInFrames - 1, frame)}
@@ -62,7 +63,7 @@ function AudioScrubber({player, peaks, durationInFrames, onFrameChange}) {
       </div>
       <div className="wildlife-waveform__label" style={{
         display: 'flex', justifyContent: 'space-between', fontSize: 10, letterSpacing: '.08em', fontVariantNumeric: 'tabular-nums',
-      }}><span>FIELD AUDIO</span><span>{clock(frame)} / {clock(durationInFrames)}</span></div>
+      }}><span>{audioLabel}</span><span>{clock(frame)} / {clock(durationInFrames)}</span></div>
     </div>
   );
 }
@@ -88,8 +89,10 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
     return () => { seekRef.current = null; };
   }, [seekRef, player, durationInFrames]);
 
-  if (!(project?.species || project?.subject) || !(photosFor(assets).length || clipsFor(assets).length)) return null;
+  const generated = hasGeneratedScenes(assets);
+  if (!(project?.species || project?.subject) || !(generated || photosFor(assets).length || clipsFor(assets).length)) return null;
   const playerKey = `${project.id ?? project.species?.slug ?? project.species?.common ?? project.subject}-${project.format}`;
+  const audioLabel = generated ? (assets.generatedAudio?.narration ? 'NARRATION AND SCORE' : 'ORIGINAL SCORE') : 'FIELD AUDIO';
   return (
     <div className="wildlife-player" style={{width: landscape ? '100%' : 'min(100%, 324px)', marginInline: 'auto'}}>
       <Player
@@ -105,7 +108,7 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
         moveToBeginningWhenEnded
         style={{width: '100%'}}
       />
-      <AudioScrubber player={player} peaks={peaks} durationInFrames={durationInFrames} onFrameChange={onFrameChange} />
+      <AudioScrubber player={player} peaks={peaks} durationInFrames={durationInFrames} onFrameChange={onFrameChange} audioLabel={audioLabel} />
     </div>
   );
 }

@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {requestedLocation} from '../src/lib/geography.mjs';
-import {parsePrompt,resolvePrompt,verifiedSubject} from '../src/lib/wildlife.mjs';
+import {parsePrompt,resolvePrompt,seoFor,verifiedSubject} from '../src/lib/wildlife.mjs';
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
+import {productionChoice,isMissingSource,sourceMatchError} from '../src/lib/production-mode.mjs';
+
+test('novel subjects can use animation without mislabeling an explicitly authentic request',()=>{
+  assert.equal(productionChoice('A train crossing a glass bridge in the clouds'), 'auto');
+  assert.equal(productionChoice('Show how to fold a paper airplane'), 'illustrated');
+  assert.equal(productionChoice('I want genuine gorilla calls', 'illustrated'), 'recorded');
+  assert.equal(productionChoice('An original animated video of lantern trains'), 'illustrated');
+  assert.equal(isMissingSource(sourceMatchError('No matching photo')), true);
+  assert.equal(isMissingSource(new Error('Folder access denied')), false);
+  const project=parsePrompt('Show how to fold a paper airplane in a 30-second Short');
+  assert.equal(project.subject,'How to Fold a Paper Airplane');
+  assert.equal(project.durationSeconds,30);
+});
 
 test('dynamic species keep geographic and biological words intact',async(t)=>{
   const realFetch=globalThis.fetch;
@@ -110,6 +123,46 @@ test('explicit zero duration is rejected instead of replaced with a default',()=
   for (const prompt of ['red fox 0 minutes','red fox 0 min','red fox 0 seconds','red fox 0:00']) {
     assert.throws(()=>parsePrompt(prompt),/duration/);
   }
+});
+
+test('the guided format choice controls defaults, chapters and duration validation',async()=>{
+  const full=await resolvePrompt('Coyote', 'long');
+  assert.equal(full.format,'long');
+  assert.equal(full.durationSeconds,900);
+  assert.equal(full.chapters.length,3);
+  const short=await resolvePrompt('Cinematic Coyote', 'short');
+  assert.equal(short.format,'short');
+  assert.equal(short.durationSeconds,42);
+  assert.deepEqual(short.chapters,[]);
+  assert.throws(()=>parsePrompt('Coyote for 15 minutes','short'),/30 to 58 seconds/);
+  assert.throws(()=>parsePrompt('Coyote for 42 seconds','long'),/10 to 20 minutes/);
+  assert.throws(()=>parsePrompt('Coyote','vertical'),/Choose From prompt/);
+});
+
+test('a custom title and opener preserve the generated description and its credits',()=>{
+  const project=parsePrompt('Coyote');
+  const assets={photos:[{credit:'Photo author',license:'CC BY 4.0',source:'https://example.com/coyote-photo'}]};
+  const base=seoFor(project,assets);
+  const custom=seoFor({...project,metadataEdits:{title:'Coyote field notes',intro:'Listen for the pause.'}},assets);
+  assert.equal(custom.title,'Coyote field notes');
+  assert.equal(custom.description,'Listen for the pause.\n\n'+base.description);
+  assert.match(custom.description,/Source credits\n.*\nPhoto author/);
+  assert.deepEqual(custom.tags,base.tags);
+});
+
+test('plain eagle and open bird briefs get accurate species labels instead of generic soundscapes',async()=>{
+  const eagle=await resolvePrompt('A video short with eagles.');
+  assert.equal(eagle.species.scientific,'Haliaeetus leucocephalus');
+  assert.equal(eagle.subject,'Bald Eagle');
+  const choice=await resolvePrompt('make a short of the bird of your choice');
+  assert.equal(choice.species.scientific,'Buteo jamaicensis');
+  const baby=parsePrompt('make a short of cooing human babies');
+  assert.equal(baby.kind,'topic');
+  const recorded={label:'Infant gabbling',audioRole:'featured',credit:'Recordist',license:'Public domain',source:'https://example.com/recording'};
+  const seo=seoFor(baby,{photos:[],ambience:recorded});
+  assert.match(seo.title,/Real Recorded Sound/);
+  assert.match(seo.description,/Featured sound\nRecordist/);
+  assert.doesNotMatch(seo.description,/Ambience\nRecordist/);
 });
 
 test('location extraction distinguishes seasons and animal names',()=>{

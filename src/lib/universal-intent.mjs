@@ -48,18 +48,19 @@ function numberValue(value) {
   return value.toLowerCase().split(/[- ]/u).reduce((sum,word)=>sum+(wordNumbers.get(word)??0),0);
 }
 
-function durationAndStyle(raw) {
+function durationAndStyle(raw, requestedFormat) {
   const normalized=raw.toLowerCase();
   const hasShort=Boolean(normalized.match(shortFormat));
   const hasLong=Boolean(normalized.match(longFormat));
-  if(hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
+  if(requestedFormat==='auto' && hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
   const amounts=[...clearFormats.matchAll(durationPattern)];
   const clock=!amounts.length?clearFormats.match(/\b(\d{1,2}):([0-5]\d)\b/u):null;
   const stated=amounts.length?Math.round(amounts.reduce((total,match)=>total+numberValue(match[1])*(/^m/i.test(match[2])?60:1),0))
     :clock?Number(clock[1])*60+Number(clock[2]):null;
   const cuesLong=amounts.some((match)=>/^m/i.test(match[2])) || stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
-  const format=hasShort?'short':hasLong || cuesLong?'long':'short';
+  const inferred=hasShort?'short':hasLong || cuesLong?'long':'short';
+  const format=requestedFormat==='auto' ? inferred : requestedFormat;
   const durationSeconds=stated??(format==='long'?900:42);
   const [minimum,maximum]=format==='long'?[600,1200]:[30,58];
   if(durationSeconds<minimum || durationSeconds>maximum) {
@@ -69,14 +70,16 @@ function durationAndStyle(raw) {
     :/\b(?:relax(?:ing|ation)?|calm(?:ing)?|soothing|sleep)\b/iu.test(normalized)?'relaxing'
     :/\b(?:documentary|dramatic|cinematic)\b/iu.test(normalized)?'documentary'
     :format==='long'?'ambient':'fast-fact';
-  return {format,durationSeconds,vibe,text:clearFormats.replace(durationPattern,' ').replace(clock?.[0]??'',' ')};
+  const untimed=clearFormats.replace(durationPattern,' ').replace(clock?.[0]??'',' ');
+  const brief=stated===null ? untimed : untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'');
+  return {format,durationSeconds,vibe,text:brief};
 }
 
 function simplifyBrief(value) {
   const noCommand=value.replace(/^(?:\s*(?:please|kindly|hey|would you|could you|can you|I (?:need|want|would like)|(?:make|create|produce|render|generate|build|show) (?:me\s+)?|do\s+me)\s*[,;:]?\s*)+/iu,'')
-    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary)\s+(?:about|of|showing|on|featuring)\s+/iu,'')
+    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary)\s+(?:about|of|showing|on|featuring|with|using)\s+/iu,'')
     .replace(/^\s*(?:with\s+)?(?:a|an|the)\s+/iu,'')
-    .replace(/^\s*(?:of|about|featuring|showing)\s+/iu,'');
+    .replace(/^\s*(?:of|about|featuring|showing|with|using)\s+/iu,'');
   return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080×1920|720p|1920×1080|4k|30fps)\b/giu,' ')
     .replace(/(?:[;,]\s*|\s+)(?:set to|in the style of|format as)\s*$/iu,'')
     .replace(/\b(?:for|lasting|at about|and)\s*$/iu,''));
@@ -163,12 +166,12 @@ function selectQueries({full,subject,setting,location,audioKind,audioContext,sty
   return {queries,visualQueries,audioQueries};
 }
 
-export function parseOpenIntent(prompt) {
+export function parseOpenIntent(prompt, requestedFormat='auto') {
   if(typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) {
     throw new Error('Enter a video brief of up to 600 characters.');
   }
   const raw=prompt.trim();
-  const {format,durationSeconds,vibe,text}=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')));
+  const {format,durationSeconds,vibe,text}=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
   const {scene,location}=getLocation(simplifyBrief(text));
   if(!/\p{L}/u.test(scene) || /^(?:and|or|with|around|from|please|a|an|the)$/iu.test(scene)) {
     throw new Error('Add a subject, scene, or concept to the brief.');

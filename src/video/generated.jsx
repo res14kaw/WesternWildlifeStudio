@@ -1,0 +1,303 @@
+import {
+  Atom, AudioLines, Baby, Bird, BookOpen, Building2, Camera, CarFront, ChartNoAxesCombined,
+  CircleCheck, CircleDollarSign, CloudMoon, CloudRain, Coffee, Cpu, Earth, Fish, FlaskConical,
+  Flower2, Focus, Gamepad2, Hourglass, Landmark, Laptop, Layers3, Map, Mountain, Music2,
+  Network, Orbit, Palette, PawPrint, Plane, Rocket, Ship, Sparkles, Sun, TrainFront, TreePine, Utensils, Waves, Wind,
+} from 'lucide-react';
+import {AbsoluteFill, Easing, Img, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
+import {BrandMark, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
+
+const palettes = {
+  editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
+  explanatory: {bg:'#12211e', stage:'#1c342e', line:'#3e6657', accent:'#b8e489', text:'#f5f9e8', soft:'#c0d6cd'},
+  cinematic: {bg:'#161727', stage:'#252637', line:'#444863', accent:'#d1b8ff', text:'#fff4f7', soft:'#cccadc'},
+  archival: {bg:'#201c19', stage:'#382d26', line:'#6c5441', accent:'#f3c688', text:'#fbf0d8', soft:'#e1c9ae'},
+};
+
+const motifs = [
+  [/\b(?:comet|moon|orbit|planet|mars|saturn|jupiter|gravity|eclipse|asteroid|galaxy|solar system)\w*\b/i, Orbit],
+  [/\b(?:rocket|spacecraft|astronaut|spaceship|satellite)\w*\b/i, Rocket],
+  [/\b(?:world|earth|continent|geography)\b/i, Earth],
+  [/\b(?:coffee|espresso|cacao|chocolate|tea leaves)\b/i, Coffee],
+  [/\b(?:recipe|meal|cooking|baking|pizza|kitchen|bread|sourdough|chefs?)\b/i, Utensils],
+  [/\b(?:water|tide|waves?|river|ocean|surf|whales?|dolphin|sea)\b/i, Waves],
+  [/\b(?:fish|salmon|trout|shark|octopus|reef)\w*\b/i, Fish],
+  [/\b(?:rain|rainfall|rainwater|thunder|storm|snow)\w*\b/i, CloudRain],
+  [/\b(?:wind|breeze|airflow)\b/i, Wind],
+  [/\b(?:forest|woods|trees?|pine|redwood)\w*\b/i, TreePine],
+  [/\b(?:flower|seed|garden|bloom|pollinat|plant|photosynth)\w*\b/i, Flower2],
+  [/\b(?:mountain|hiking|trail|alpine|volcano|lava)\w*\b/i, Mountain],
+  [/\b(?:bird|eagle|chickadee|blackbird|robin|owl|hawk|swan|loon)\w*\b/i, Bird],
+  [/\b(?:baby|babies|infants?|newborn|toddler)\w*\b/i, Baby],
+  [/\b(?:gorilla|bear|wildlife|dog|cat|wolf|coyote|elk|bison|raccoon|fox)\w*\b/i, PawPrint],
+  [/\b(?:sunlight|sunrise|sunset|solar panel|heat)\b/i, Sun],
+  [/\b(?:sleep|night|dream|darkness|starry)\w*\b/i, CloudMoon],
+  [/\b(?:ship|boat|sail|harbor|dock|submarin)\w*\b/i, Ship],
+  [/\b(?:train|locomotive|railway|railroad|carriage)\w*\b/i, TrainFront],
+  [/\b(?:plane|flight|airplane|aircraft|airport|aviation)\w*\b/i, Plane],
+  [/\b(?:car|engine|automobile|traffic|brake|truck|drive)\w*\b/i, CarFront],
+  [/\b(?:forest map|geographic|route|navigation|travel|map)\w*\b/i, Map],
+  [/\b(?:house|building|architecture|city|skyline|apartment)\w*\b/i, Building2],
+  [/\b(?:history|civilization|palace|museum|archaeol|dynasty|empire)\w*\b/i, Landmark],
+  [/\b(?:hourglass|time|clock|ancient)\w*\b/i, Hourglass],
+  [/\b(?:atom|molecule|particle|physics|electron|quantum)\w*\b/i, Atom],
+  [/\b(?:chemical|experiment|science lab|solution|compound|laborator)\w*\b/i, FlaskConical],
+  [/\b(?:chip|computer|robot|processor|circuit|artificial intelligence)\w*\b/i, Cpu],
+  [/\b(?:data|internet|network|website|server|workflow|system)\w*\b/i, Network],
+  [/\b(?:laptop|software|spreadsheet|app|keyboard|coding|programming)\w*\b/i, Laptop],
+  [/\b(?:income|price|money|cash|finance|budget|savings|bank)\w*\b/i, CircleDollarSign],
+  [/\b(?:statistics|chart|graph|trend|business|growth|decline)\w*\b/i, ChartNoAxesCombined],
+  [/\b(?:gaming|video game|console|arcade|controller)\w*\b/i, Gamepad2],
+  [/\b(?:song|music|piano|guitar|rhythm|synthesizer|jazz|pop)\w*\b/i, Music2],
+  [/\b(?:sound|audio|listen|noise|recording|speaker)\w*\b/i, AudioLines],
+  [/\b(?:camera|photograph|film lens|filming|zoom)\w*\b/i, Camera],
+  [/\b(?:art|paint|draw|illustrat|color|palette)\w*\b/i, Palette],
+  [/\b(?:book|read|story|writing|script|literature|study)\w*\b/i, BookOpen],
+];
+
+const fallbacks = {diagram:Network, timeline:Hourglass, comparison:Layers3, checklist:CircleCheck, summary:Sparkles};
+const easing = {extrapolateLeft:'clamp', extrapolateRight:'clamp', easing:Easing.bezier(.2,.66,.32,1)};
+
+export function hasGeneratedScenes(assets) {
+  return Array.isArray(assets?.generatedPlan?.scenes) && assets.generatedPlan.scenes.length > 0;
+}
+
+function motifFor(scene, title) {
+  for (const phrase of [scene.visual, scene.heading, title]) {
+    const match = motifs.find(([pattern]) => pattern.test(phrase || ''));
+    if (match) return match[1];
+  }
+  return fallbacks[scene.kind] || Focus;
+}
+
+function labelList(scene) {
+  return Array.isArray(scene.labels) ? scene.labels.filter(label => typeof label === 'string' && label.trim()).slice(0, 4) : [];
+}
+
+function Emblem({Icon, phase, reveal, palette, kind}) {
+  const orbitAngle = phase * Math.PI * 2;
+  const track = kind === 'summary' ? [-1.25, .3, 2.35] : [-.88, 1.24, 2.9];
+  return (
+    <svg viewBox="0 0 600 470" aria-hidden width="100%" height="100%" style={{display:'block'}}>
+      <g fill="none" stroke={palette.line} strokeWidth="1.6">
+        <path d="M67 231h466M300 40v384" opacity=".68" />
+        <path d="M79 97V68h29m384 0h29v29M79 367v30h29m384 0h29v-30" />
+        <ellipse cx="300" cy="231" rx="203" ry="168" strokeDasharray="2 8" />
+        <ellipse cx="300" cy="231" rx="154" ry="128" />
+      </g>
+      <g fill="none" stroke={palette.accent} strokeWidth="2.5" transform={`rotate(${orbitAngle * 22} 300 231)`}>
+        <path d="M456 166a178 151 0 0 1 18 75M127 262a178 151 0 0 1 -2 -68" opacity=".52" />
+      </g>
+      {track.map((offset, index) => <circle key={offset} cx={300 + 201 * Math.cos(offset + orbitAngle * .18)}
+        cy={231 + 166 * Math.sin(offset + orbitAngle * .18)} r={index === 0 ? 6 : 4} fill={palette.accent} opacity={index === 0 ? 1 : .55} />)}
+      <circle cx="300" cy="231" r="106" fill={palette.stage} stroke={palette.line} strokeWidth="1.4" />
+      <g transform={`translate(300 231) scale(${.88 + .12 * reveal}) translate(-300 -231)`}>
+        <Icon x="232" y="163" size={136} strokeWidth={1.28} color={palette.accent} />
+      </g>
+    </svg>
+  );
+}
+
+function DiagramLabels({labels, Icon, reveal, palette}) {
+  const nodes = [
+    {x:23,y:30}, {x:77,y:30}, {x:26,y:72}, {x:74,y:72},
+  ];
+  return (
+    <AbsoluteFill style={{opacity:reveal}}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" width="100%" height="100%" aria-hidden>
+        {labels.map((label, index) => <path key={index} d={`M50 50 L${nodes[index].x} ${nodes[index].y}`} stroke={palette.accent} strokeWidth=".4" strokeDasharray="1 1.3" />)}
+      </svg>
+      <div style={{position:'absolute',left:'50%',top:'50%',translate:'-50% -50%',borderRadius:'50%',padding:28,background:palette.stage,border:`2px solid ${palette.accent}`}}>
+        <Icon size={83} strokeWidth={1.45} color={palette.accent} />
+      </div>
+      {labels.map((label,index) => <div key={index} style={{
+        position:'absolute',left:`${nodes[index].x}%`,top:`${nodes[index].y}%`,translate:'-50% -50%',maxWidth:'37%',
+        padding:'13px 19px',border:`1.5px solid ${palette.line}`,borderRadius:20,background:palette.bg,
+        fontFamily:sans,fontSize:34,fontWeight:700,color:palette.text,lineHeight:1.08,textAlign:'center',
+      }}>{label}</div>)}
+    </AbsoluteFill>
+  );
+}
+
+function LabeledCards({labels, kind, reveal, palette}) {
+  const row = kind === 'timeline' || kind === 'comparison';
+  const stack = !row || (kind === 'comparison' && labels.length > 2);
+  return (
+    <AbsoluteFill style={{display:'grid',alignContent:'center',padding:'10% 8%',boxSizing:'border-box'}}>
+      <div style={{
+        display:'grid',gridTemplateColumns:stack ? (labels.length > 2 ? '1fr 1fr' : '1fr') : `repeat(${labels.length}, minmax(0, 1fr))`,
+        gap:16,width:'100%',opacity:reveal,
+      }}>
+        {labels.map((label, index) => {
+          const active = index <= Math.floor(reveal * labels.length);
+          return (
+            <div key={index} style={{
+              display:'flex', flexDirection:row?'column':'row', alignItems:'center',justifyContent:'center',gap:14,
+              minHeight:row?134:82,padding:'14px 13px',boxSizing:'border-box',border:`1px solid ${active?palette.accent:palette.line}`,
+              borderRadius:18,backgroundColor:palette.bg,textAlign:'center',color:palette.text,fontFamily:sans,
+              fontSize:labels.length > 3 && row ? 26 : 34,fontWeight:700,lineHeight:1.06,overflowWrap:'anywhere',
+            }}>
+              {kind === 'checklist' ? <CircleCheck size={34} color={palette.accent} strokeWidth={1.7} /> :
+                <div aria-hidden style={{display:'grid',placeItems:'center',minWidth:35,minHeight:35,borderRadius:24,
+                  border:`1px solid ${palette.line}`,color:palette.accent,fontSize:20,fontVariantNumeric:'tabular-nums'}}>{index+1}</div>}
+              {label}
+            </div>
+          );
+        })}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+function PaperFold({scene, phase, palette}) {
+  const text = [scene.heading, scene.visual, scene.caption].join(' ');
+  const finished = /\b(?:glide|launch|test|result|throw|ready)\b/i.test(text);
+  const wings = finished || /\b(?:wings?|wingtips?)\b/i.test(text);
+  const corners = wings || /\b(?:corners?|nose|point|tip)\b/i.test(text);
+  const paper = '#fff4d9';
+  const shift = finished ? Math.sin(phase * Math.PI) * 28 : 0;
+  return (
+    <svg viewBox="0 0 600 470" aria-hidden width="100%" height="100%" style={{display:'block'}}>
+      <path d="M79 99V70h29m384 0h29v29M79 371v29h29m384 0h29v-29" fill="none" stroke={palette.line} strokeWidth="2" />
+      {finished && <path d="M89 260Q225 319 385 218" stroke={palette.accent} fill="none" strokeWidth="3" strokeDasharray="6 11" opacity=".55" />}
+      <g transform={`translate(${shift}, ${-shift * .7})`}>
+        {wings
+          ? <>
+            <path d="M95 293L486 96l-66 275-118-67-63 53 8-79z" fill={paper} stroke={palette.accent} strokeWidth="3" />
+            <path d="M486 96L247 278l55 26zm0 0L239 357l8-79z" fill="#d9c9a9" stroke={palette.bg} strokeWidth="2.5" />
+          </>
+          : <>
+            <path d={corners?'M300 67l103 112v222H197V179z':'M197 67h206v334H197z'} fill={paper} stroke={palette.accent} strokeWidth="3" />
+            <path d="M300 67v334" stroke={palette.line} strokeWidth="3" strokeDasharray="7 9" />
+            {corners && <path d="M197 179l103 1V67zm206 0l-103 1V67z" fill="#d9c9a9" stroke={palette.line} strokeWidth="2" />}
+            {!corners && <path d="M226 234h54m-12-11 12 11-12 11m106-11h-54m12-11-12 11 12 11" fill="none" stroke={palette.line} strokeWidth="3" strokeLinecap="round" />}
+          </>}
+      </g>
+    </svg>
+  );
+}
+
+function CloudRail({phase, palette}) {
+  const travel = 205 + phase * 330;
+  return (
+    <svg viewBox="0 0 600 470" aria-hidden width="100%" height="100%" style={{display:'block'}}>
+      <circle cx="454" cy="109" r="55" fill={palette.accent} opacity=".64" />
+      <circle cx="454" cy="109" r="76" fill="none" stroke={palette.accent} opacity=".20" />
+      <g fill={palette.soft} opacity=".24" transform={`translate(${phase * 26}, 0)`}>
+        <path d="M-58 213q24-54 72-38 7-48 60-58 51-11 74 40 51-4 68 31 16-7 41 25zM307 214q37-45 77-30 20-49 71-34 31-51 84-26 39 13 49 43 42-8 65 47z" />
+        <path d="M-100 391q54-66 116-54 20-58 97-38 68 6 98 47 40-9 75 45zM264 424q45-51 102-45 11-34 55-37 42-7 65 20 55-42 107-26 51 12 73 88z" opacity=".67" />
+      </g>
+      <g fill="none" stroke={palette.accent} strokeWidth="3">
+        <path d="M-5 251H605M-5 268H605" />
+        <path d="M15 269l78 91 77-91 78 91 78-91 78 91 78-91 78 91 78-91M-5 361H605" opacity=".45" />
+      </g>
+      <g transform={`translate(${travel}, 194)`} fill={palette.bg} stroke={palette.accent} strokeWidth="2">
+        <path d="M-159 7h148q6 0 6 7v35h-154a9 9 0 0 1-9-9V16a9 9 0 0 1 9-9zM9 0h75q35 0 61 34v15H3V6a6 6 0 0 1 6-6z" />
+        {[4, 35, 65, -151, -117, -83, -49].map(offset => <rect key={offset} x={offset + 7} y="15" width="21" height="17" rx="4" fill="#ffd987" />)}
+        {[-135, -41, 23, 111].map(offset => <circle key={offset} cx={offset} cy="48" r="9" />)}
+        <path d="M144 36l73-16v32z" fill="#ffd987" stroke="none" opacity=".26" />
+      </g>
+    </svg>
+  );
+}
+
+function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
+  const labels = labelList(scene);
+  const Icon = motifFor(scene, title);
+  const reveal = Math.min(1, .52 + phase * 3.8);
+  const usesPhoto = photo && (scene.kind === 'opening' || scene.kind === 'scene');
+  const useCards = labels.length > 1 && ['comparison','timeline','checklist'].includes(scene.kind);
+  const diagram = labels.length > 1 && scene.kind === 'diagram';
+  const copy = title + ' ' + scene.visual;
+  const paperPlane = /\bpaper (?:air(?:plane|craft)|plane)s?\b/i.test(copy);
+  const cloudTrain = /\b(?:train|locomotive)\b/i.test(copy) && /\b(?:clouds?|sky|glass bridge)\b/i.test(copy);
+  return (
+    <AbsoluteFill style={{
+      overflow:'hidden',borderRadius:34,border:`2px solid ${palette.line}`,boxSizing:'border-box',
+      backgroundColor:palette.stage, backgroundImage:`radial-gradient(ellipse at 45% 38%, ${palette.line} 0%, transparent 68%)`,
+    }}>
+      <AbsoluteFill aria-hidden style={{
+        opacity:.28,backgroundImage:`linear-gradient(${palette.line} 1px, transparent 1px), linear-gradient(90deg, ${palette.line} 1px, transparent 1px)`,
+        backgroundSize:'42px 42px',backgroundPosition:`${phase * 20}px ${phase * -13}px`,
+      }} />
+      {usesPhoto ? <>
+        <Img src={publicUrl(photo.url)} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',
+          objectPosition:`${Number.isFinite(photo.focusX) ? photo.focusX * 100 : 50}% ${Number.isFinite(photo.focusY) ? photo.focusY * 100 : 48}%`,
+          scale:1.02+phase*.08}} />
+        <AbsoluteFill style={{background:'linear-gradient(180deg, transparent 70%, #0009)'}} />
+        <div style={{position:'absolute',right:23,bottom:22,background:'#101820dd',borderRadius:14,padding:'10px 13px'}}>
+          <Eyebrow fontSize={18} color={palette.text}>Source photo</Eyebrow>
+        </div>
+      </> : paperPlane ? <PaperFold scene={scene} phase={phase} palette={palette} /> :
+        cloudTrain ? <CloudRail phase={sequenceProgress} palette={palette} /> :
+        useCards ? <LabeledCards labels={labels} kind={scene.kind} reveal={reveal} palette={palette} /> :
+        diagram ? <DiagramLabels labels={labels} Icon={Icon} reveal={reveal} palette={palette} /> :
+          <Emblem Icon={Icon} phase={phase} reveal={reveal} palette={palette} kind={scene.kind} />}
+    </AbsoluteFill>
+  );
+}
+
+function headingStyle(text, landscape, thumbnail) {
+  const length = text.length;
+  const size = thumbnail ? (length > 52 ? 61 : length > 32 ? 72 : 86)
+    : length > 54 ? 73 : length > 35 ? 88 : landscape ? 110 : 113;
+  return {fontFamily:serif,fontWeight:700,fontSize:size,letterSpacing:'-.047em',lineHeight:.98,textWrap:'balance',overflowWrap:'anywhere'};
+}
+
+function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, palette, landscape, thumbnail}) {
+  const heading = thumbnail ? title : scene.heading || title;
+  const inset = thumbnail ? 60 : 92;
+  const badge = plan.fictional ? 'Animated fiction' : 'Illustrated video';
+  const wide = landscape || thumbnail;
+  const panel = wide ? {left:'52%',right:inset,top:thumbnail?129:215,bottom:thumbnail?75:136}
+    : {left:inset,right:149,top:354,height:650};
+  const copy = wide ? {left:inset,right:thumbnail?'53%':'51%',top:thumbnail?222:305,bottom:94}
+    : {left:inset,right:155,top:1103,bottom:247};
+  return (
+    <AbsoluteFill style={{backgroundColor:palette.bg,color:palette.text}}>
+      <AbsoluteFill style={{background:`radial-gradient(ellipse at 83% 20%, ${palette.stage}, transparent 62%)`}} />
+      <div style={{position:'absolute',top:thumbnail?58:landscape?85:143,left:inset}}><BrandMark size={thumbnail?40:51} /></div>
+      <div style={{position:'absolute',top:thumbnail?114:landscape?169:234,left:inset}}>
+        <Eyebrow fontSize={thumbnail?21:26} color={palette.accent}>{badge}</Eyebrow>
+      </div>
+      <div style={{position:'absolute',...panel}}><PanelArtwork scene={scene} title={title} photo={photo}
+        phase={phase} sequenceProgress={sequenceProgress} palette={palette} /></div>
+      <div style={{position:'absolute',...copy,display:'flex',flexDirection:'column',justifyContent:thumbnail?'start':'center'}}>
+        <div style={headingStyle(heading, landscape, thumbnail)}>{heading}</div>
+        {!thumbnail && scene.caption && <div style={{
+          marginTop:31,fontSize:scene.caption.length > 95 ? 42 : 48,fontFamily:sans,color:palette.soft,lineHeight:1.16,
+          maxWidth:760,overflowWrap:'anywhere',textWrap:'pretty',
+        }}>{scene.caption}</div>}
+      </div>
+    </AbsoluteFill>
+  );
+}
+
+export function GeneratedVideo({project, assets, landscape = false, thumbnail = false}) {
+  const {durationInFrames,fps} = useVideoConfig();
+  const currentFrame = useCurrentFrame();
+  const plan = assets.generatedPlan;
+  const {scenes, style} = plan;
+  const palette = palettes[style] || palettes.editorial;
+  const title = plan.title || project?.subject || '';
+  const frame = landscape && currentFrame === durationInFrames - 1 ? 0 : currentFrame;
+  const sceneIndex = Math.min(scenes.length - 1, Math.floor(frame * scenes.length / durationInFrames));
+  const nextBoundary = Math.ceil((sceneIndex + 1) * durationInFrames / scenes.length);
+  const boundary = Math.ceil(sceneIndex * durationInFrames / scenes.length);
+  const elapsed = frame - boundary;
+  const phase = thumbnail ? .22 : elapsed / Math.max(1, nextBoundary-boundary);
+  const entering = sceneIndex > 0 ? interpolate(elapsed, [0, fps*.32], [0, 1], easing) : 1;
+  const seam = landscape && sceneIndex === scenes.length - 1 && frame > 0
+    ? interpolate(frame, [durationInFrames - fps*.6, durationInFrames - 2], [0, 1], easing) : 0;
+  const photos = plan.fictional ? [] : photosFor(assets);
+  const current = (index, progress) => <SceneLayout scene={scenes[index]} title={title} photo={photos.length ? photos[index % photos.length] : undefined}
+    plan={plan} phase={progress} sequenceProgress={thumbnail ? .22 : (index + progress) / scenes.length}
+    palette={palette} landscape={landscape} thumbnail={thumbnail} />;
+  return (
+    <AbsoluteFill style={{overflow:'hidden',backgroundColor:palette.bg}}>
+      {entering < 1 && current(sceneIndex - 1, 1)}
+      <AbsoluteFill style={{opacity:entering}}>{current(sceneIndex, phase)}</AbsoluteFill>
+      {seam > 0 && <AbsoluteFill style={{opacity:seam}}>{current(0, 0)}</AbsoluteFill>}
+    </AbsoluteFill>
+  );
+}

@@ -3,7 +3,7 @@ import {matchScore,normalizedName,resolveTaxon} from './taxon.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 
 export const roster = [
-  ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
+  ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle|eagle|eagles','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
   ['Grizzly Bear','Ursus arctos','Mountain forests and alpine meadows','grizzly bears|grizzly bear|grizzlies|grizzly|brown bear','Grizzlies are North American brown bears. Western habitat includes mountain forests and open meadows.','Northern Rockies'],
   ['Gray Wolf','Canis lupus','Forests and open valleys','gray wolves|grey wolves|gray wolf|grey wolf|wolves|wolf','Howling can help wolves maintain contact across distance.','Northern forests and Rocky Mountains'],
   ['Elk','Cervus canadensis','Mountain meadows and forest edges','wapiti|elk','Elk move between open feeding areas and nearby cover.','Rocky Mountains'],
@@ -29,8 +29,9 @@ const wordMinutes=Object.freeze({ten:10,eleven:11,twelve:12,thirteen:13,fourteen
 const filler=/(?<![\p{L}-])(?:fast-fact(?:-viral)?|mini-documentary|long-form|please|can you|could you|make|create|generate|build|produce|render|give|show|me|a|an|the|for|of|about|on|with|real|wildlife|animal|video|clip|shorts?|reels?|landscape|vertical|horizontal|long|form|documentary|cinematic|dramatic|asmr|ambient|ambience|soundscape|sound|sounds|call|calls|calling|howls?|howling|chirps?|chirping|singing|relaxing|relaxation|relax|calm|calming|soothing|fast|facts?|viral|educational|footage|hd|uhd|nature|seconds?|secs?|minutes?|mins?|loop|looping)(?![\p{L}-])/giu;
 const commandWords=/(?<![\p{L}-])(?:fast-fact(?:-viral)?|mini-documentary|long-form|please|can you|could you|make|create|generate|build|produce|render|give|show|me|a|an|the|for|of|about|on|with|video|clip|shorts?|reels?|landscape|vertical|horizontal|documentary|seconds?|secs?|minutes?|mins?)(?![\p{L}-])/giu;
 
-function readBrief(prompt) {
+function readBrief(prompt, requestedFormat) {
   if (typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) throw new Error('Enter a video prompt of up to 600 characters.');
+  if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
   const raw=prompt.trim(), normalized=raw.toLowerCase().replace(/[–—]/g,'-');
   const locationMatch=requestedLocationMatch(raw);
   const location=locationMatch?.location ?? null;
@@ -43,7 +44,8 @@ function readBrief(prompt) {
   const hasMinuteDuration=Boolean(min || spokenMin);
   const statedDuration=hasMinuteDuration || sec ? Math.round(minutes*60+Number(sec?.[1] ?? 0)) : clock ? Number(clock[1])*60+Number(clock[2]) : null;
   const longIntent=hasMinuteDuration || statedDuration>58 || /(?<![\p{L}-])(?:long(?:[ -]form)?|extended|soundscape|horizontal|landscape)(?![\p{L}-])/u.test(normalized);
-  const format=explicitShort || !longIntent && !/\bdocumentary\b/.test(normalized) ? 'short' : 'long';
+  const inferredFormat=explicitShort || !longIntent && !/\bdocumentary\b/.test(normalized) ? 'short' : 'long';
+  const format=requestedFormat==='auto' ? inferredFormat : requestedFormat;
   const durationSeconds=statedDuration ?? (format==='long'?900:42);
   const [minLength,maxLength]=format==='long'?[600,1200]:[30,58];
   if(durationSeconds<minLength || durationSeconds>maxLength) throw new Error(format==='long'?'Choose a long-form duration from 10 to 20 minutes.':'Choose a Shorts duration from 30 to 58 seconds.');
@@ -70,6 +72,9 @@ function readBrief(prompt) {
 }
 
 function localSpecies(brief) {
+  if(/^(?:any birds?|birds? (?:of )?(?:your|our) choice|random birds?)$/i.test(brief.core)){
+    return roster.find(item=>item.scientific==='Buteo jamaicensis');
+  }
   const choices=[brief.literal,brief.core,brief.alternative];
   const matches=roster.filter(item=>[item.scientific,...item.terms].some(term=>choices.includes(normalizedName(term))));
   if(matches.length>1) return null;
@@ -116,16 +121,16 @@ function speciesProject(brief,intent,species) {
     visualQueries,audioQueries,audioContext:specific.location.habitat};
 }
 
-export function parsePrompt(prompt) {
-  const brief=readBrief(prompt);
-  const intent=parseOpenIntent(prompt);
+export function parsePrompt(prompt, requestedFormat='auto') {
+  const brief=readBrief(prompt,requestedFormat);
+  const intent=parseOpenIntent(prompt,requestedFormat);
   const species=localSpecies(brief);
   return species ? speciesProject(brief,intent,species) : openProject(brief,intent);
 }
 
-export async function resolvePrompt(prompt) {
-  const brief=readBrief(prompt);
-  const intent=parseOpenIntent(prompt);
+export async function resolvePrompt(prompt, requestedFormat='auto') {
+  const brief=readBrief(prompt,requestedFormat);
+  const intent=parseOpenIntent(prompt,requestedFormat);
   const local=localSpecies(brief);
   if(local) return speciesProject(brief,intent,local);
   for(const query of new Set([brief.literal,brief.core,brief.alternative])) {
@@ -161,7 +166,8 @@ function titleFor(project,assets) {
   if(!project.species || !assets.call) {
     const duration=project.format==='long' ? ' | '+formatClock(project.durationSeconds) : '';
     const label=verifiedSubject(project,assets);
-    const suffix=!project.species && assets.ambience?.audioRole==='music' ? ' | Music' : ' | Soundscape';
+    const suffix=assets.call || assets.ambience?.audioRole==='featured' ? ' | Real Recorded Sound' :
+      assets.ambience?.audioRole==='music' ? ' | Music' : ' | Soundscape';
     return label.slice(0,100-duration.length-suffix.length)+suffix+duration;
   }
   const inRequestedRegion=location?.requested && assets.call.location && termPattern(location.state || location.label).test(assets.call.location);
@@ -172,17 +178,35 @@ function titleFor(project,assets) {
 }
 
 export function seoFor(project,assets) {
+  if (assets.generatedPlan) {
+    const plan=assets.generatedPlan;
+    const mode=plan.fictional?'Original fictional animation':'Original illustrated video';
+    const audio=assets.generatedAudio?.narration?'Computer-generated narration and an original synthesized score.':'Original synthesized score.';
+    const name=plan.title.replace(/[<>]/g,'');
+    const outline=plan.scenes.map(scene=>scene.heading).join(' · ');
+    const credits=assets.photos?.length
+      ? '\n\nPhotographs and source credits\n'+assets.photos.map(sourceLine).join('\n')
+        +(assets.photos.some(photo=>photo.shareAlike)?'\n\nAdaptations of CC BY-SA material keep the source’s stated share-alike license.':'') : '';
+    const description=mode+' about '+name+'.\n\n'+outline+'\n\n'+audio
+      +(assets.sourceGap?' The soundtrack was generated for this illustration.':'')
+      +credits+'\n\nProduced in Western Wildlife Studio. #IllustratedVideo';
+    return {title:project.metadataEdits?.title || (name+' | '+(plan.fictional?'Animated Story':'Illustrated Video')).slice(0,100),
+      description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
+      tags:[name,plan.fictional?'animated story':'illustrated video','Quiet Interval'],chapters:''};
+  }
   const name=projectSubject(project), location=project.location;
   const call=assets.call;
   const isSpeciesRecording=project.species && call;
+  const featured=call || (assets.ambience?.audioRole==='featured' ? assets.ambience : null);
   const intro=isSpeciesRecording
     ? (project.format==='short'?'Hear a real '+name.toLowerCase()+' recording and learn one field clue.':
       'A '+formatClock(project.durationSeconds)+' listening session with real '+name.toLowerCase()+' field audio, layered natural ambience and repeating field notes.')
+    : featured ? name+' with separately sourced recorded sound. Listen for '+featured.label.toLowerCase()+'.'
     : name+' with '+(assets.ambience?.label || 'separately sourced ambience')+'.'+
       (project.species ? ' This soundtrack uses environmental sound.' : '');
   const assetGroups=[
-    [project.species?'Species recording':'Featured sound',[call].filter(Boolean)],
-    [assets.ambience?.audioRole==='music'?'Music':'Ambience',[assets.ambience,assets.background].filter(Boolean)],
+    [project.species&&call?'Species recording':'Featured sound',[featured].filter(Boolean)],
+    [assets.ambience?.audioRole==='music'?'Music':'Ambience',[assets.ambience,assets.background].filter(asset=>asset && asset!==featured)],
     ['Photographs and footage',[...assets.photos,...(assets.clips??[])]],
   ];
   const all=assetGroups.flatMap(([,records])=>records);
@@ -207,7 +231,8 @@ export function seoFor(project,assets) {
     (topicTag?'\n\n#'+topicTag:'\n\n')+' #'+(project.species?'WildlifeSounds':'Soundscape')+' #QuietInterval';
   const tags=[...new Set([name,name+' sound',project.species?.scientific,project.species?'wildlife sounds':project.primarySubject,
     !project.species?project.audioContext:null,location?.label,'Quiet Interval'].filter(Boolean))].slice(0,8);
-  return {title:titleFor(project,assets),description,tags,chapters};
+  const custom=project.metadataEdits;
+  return {title:custom?.title || titleFor(project,assets),description:custom?.intro ? custom.intro+'\n\n'+description : description,tags,chapters};
 }
 
 export function enhancementPrompt(prompt) {

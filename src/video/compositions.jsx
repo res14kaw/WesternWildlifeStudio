@@ -4,6 +4,7 @@ import {
   BrandMark, CinematicMedia, Eyebrow, FilmGrade, LocationLabels, clipWindow, clipsFor,
   colors, locationName, photosFor, publicUrl, sans, serif,
 } from './visuals.jsx';
+import {GeneratedVideo, hasGeneratedScenes} from './generated.jsx';
 
 export const FPS = 30;
 export const LOOP_SECONDS = 90;
@@ -205,6 +206,16 @@ function ShortCopy({project, assets, visual, frame, durationInFrames, fps}) {
 }
 
 export function WildlifeShort({project, assets, playAudio = true}) {
+  if (!hasGeneratedScenes(assets)) return <FieldShort project={project} assets={assets} playAudio={playAudio} />;
+  return (
+    <>
+      <GeneratedVideo project={project} assets={assets} />
+      {playAudio && assets?.mixUrl && <Html5Audio src={publicUrl(assets.mixUrl)} />}
+    </>
+  );
+}
+
+function FieldShort({project, assets, playAudio}) {
   const frame = useCurrentFrame();
   const {fps, durationInFrames} = useVideoConfig();
   const reel = useMemo(() => visualReel(assets), [assets]);
@@ -317,6 +328,12 @@ function FieldNote({project, assets, phase, visual}) {
 }
 
 export function WildlifeLoop({project, assets}) {
+  return hasGeneratedScenes(assets)
+    ? <GeneratedVideo project={project} assets={assets} landscape />
+    : <FieldLoop project={project} assets={assets} />;
+}
+
+function FieldLoop({project, assets}) {
   const currentFrame = useCurrentFrame();
   const {durationInFrames, fps} = useVideoConfig();
   // Reuse the exact same frame state at the boundary, including noise and source labels.
@@ -339,6 +356,7 @@ export function WildlifeLoop({project, assets}) {
 }
 
 export function WildlifeThumbnail({project, assets}) {
+  if (hasGeneratedScenes(assets)) return <GeneratedVideo project={project} assets={assets} landscape thumbnail />;
   const photo = photosFor(assets)[0];
   const clip = clipsFor(assets)[0];
   const name = project?.species?.common || project?.subject || '';

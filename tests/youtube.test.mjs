@@ -21,6 +21,7 @@ function mockGoogle(){
   let putCalls=0;
   let mediaSends=0;
   let thumbnails=0;
+  let visibilityWrites=0;
   let pauseTransfer=false;
   let inspectPartial=false;
   let denyThumbnail=false;
@@ -80,6 +81,7 @@ function mockGoogle(){
       return Response.json(resource,{status:201});
     }
     if(target==='/youtube/v3/videos'&&request.method==='PUT'){
+      visibilityWrites++;
       const data=JSON.parse(request.body);
       assert.equal(data.id,videoId);
       resource.status={...resource.status,...data.status};
@@ -97,6 +99,7 @@ function mockGoogle(){
     throw Error('Unexpected connector request '+target);
   };
   return {store,api,inserts:()=>inserts,putCalls:()=>putCalls,mediaSends:()=>mediaSends,thumbnails:()=>thumbnails,
+    visibilityWrites:()=>visibilityWrites,setRemoteStatus:status=>{resource.status={...resource.status,...status};},
     setChannel:id=>{channelId=id;},setUploadUri:uri=>{uploadUri=uri;},
     setPause:on=>{pauseTransfer=on;},setInspectPartial:on=>{inspectPartial=on;},setDenyThumbnail:on=>{denyThumbnail=on;}};
 }
@@ -134,7 +137,7 @@ async function fixture(run){
   }
 }
 
-test('OAuth requires the right state and the exact Quiet Interval channel',async ()=>{
+test('OAuth requires the right state and the exact Wild Calls of North America channel',async ()=>{
   const google=mockGoogle();
   google.setChannel('UCwrong-other-channel-id');
   const {connector,permission}=await connect(google);
@@ -169,6 +172,34 @@ test('authorizes, resumes a partial upload, attaches a thumbnail, then schedules
     assert.equal(scheduled.visibilityConfirmed,true);
     assert.equal(scheduled.videoId,saved.videoId);
     assert.equal(google.inserts(),1);
+  });
+});
+
+test('refreshing a saved receipt reads changes made in Studio without another transfer or visibility write',async ()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    const receipt=await connector.uploadYoutube(input);
+    const request={projectId:input.projectId,format:input.format,receipt};
+    const publishAt=new Date(epoch+600000).toISOString();
+    google.setRemoteStatus({privacyStatus:'private',publishAt});
+    const scheduled=await connector.readYoutubeUpload(request);
+    assert.equal(scheduled.visibility,'scheduled');
+    assert.equal(scheduled.publishAt,publishAt);
+    google.setRemoteStatus({privacyStatus:'public',publishAt:null});
+    const published=await connector.readYoutubeUpload(request);
+    assert.equal(published.visibility,'public');
+    assert.equal(published.visibilityConfirmed,true);
+    assert.equal(published.videoId,receipt.videoId);
+    assert.equal(published.thumbnailSaved,true);
+    assert.equal(published.pendingProcessing,false);
+    await assert.rejects(connector.readYoutubeUpload({...request,projectId:'different-project'}),{code:'missing_upload_receipt'});
+    await google.store.write('uploads',{});
+    await assert.rejects(connector.uploadYoutube({...input,existingVideoId:receipt.videoId}),{code:'missing_upload_receipt'});
+    assert.equal(google.inserts(),1);
+    assert.equal(google.thumbnails(),1);
+    assert.equal(google.visibilityWrites(),0);
   });
 });
 

@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
+import {isMissingSource,sourceMatchError} from './production-mode.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -283,6 +284,14 @@ function trustedMedia(value) {
   try { url = new URL(value); }
   catch { return false; }
   if (url.username || url.password || url.protocol !== 'https:' || url.port) return false;
+  if (url.hostname==='journals.plos.org') {
+    return url.pathname==='/plosone/article/file' && url.searchParams.get('type')==='supplementary' &&
+      url.searchParams.get('id')==='10.1371/journal.pone.0144197.s001';
+  }
+  if (url.hostname==='corpus-prod.f505aadad1e46610c8f8563037eb3c4b.r2.cloudflarestorage.com') {
+    // PLOS's signed redirect for the checksum-verified S1 recording.
+    return url.pathname==='/10.1371/journal.pone.0144197/1/pone.0144197.s001.wav';
+  }
   if (['cdn.stocksnap.io','live.staticflickr.com','images-assets.nasa.gov'].includes(url.hostname) ||
       /^prod-[1-9][0-9]{0,3}\.storage\.jamendo\.com$/.test(url.hostname)) return true;
   return /^(?:(?:[a-z0-9-]+\.)*(?:wikimedia\.org|nps\.gov|fws\.gov|inaturalist\.org|inaturalist\.ca|gbif\.org|archive\.org|xeno-canto\.org|freesound\.org|bigsoundbank\.com|pexels\.com|pixabay\.com)|inaturalist-open-data\.s3(?:[.-]us-east-1)?\.amazonaws\.com|inaturalist-open-data\.s3\.amazonaws\.com)$/.test(url.hostname);
@@ -625,8 +634,9 @@ function uniqueCandidates(candidates) {
   const seen = new Set();
   return candidates.filter((candidate) => {
     if (!trustedMedia(candidate.mediaUrl) || !candidate.source || !candidate.credit || !candidate.licenseUrl) return false;
+    const media=new URL(candidate.mediaUrl);
     const id = candidate.mediaUrl.match(/\/photos\/(\d+)\//)?.[1] ??
-      new URL(candidate.mediaUrl).pathname.toLowerCase();
+      (media.hostname==='journals.plos.org'?media.href:media.hostname+media.pathname.toLowerCase());
     if (seen.has(id)) return false;
     seen.add(id);
     return true;
@@ -826,7 +836,7 @@ async function preparePhotos(species, settings, context, scope, placeId) {
     const alternatives = await validateCandidates(await optionalStock(species, settings), 'photo', context, wanted - photos.length);
     for (const photo of alternatives) if (!photos.some((item) => item.sha256 === photo.sha256)) photos.push(photo);
   }
-  if (!photos.length) throw new Error('No verified 1920×1080-equivalent photo was found for ' + species.common + '. Choose another species or retry when a provider is available.');
+  if (!photos.length) throw sourceMatchError('No verified high-resolution photo was found for ' + species.common + '.');
   return photos;
 }
 
@@ -866,7 +876,7 @@ async function prepareCall(species, settings, context, scope, placeId) {
     const [result] = await validateCandidates(rankCandidates(await optional(), scope).slice(0, 6), 'call', context, 1);
     if (result) return result;
   }
-  throw new Error('No species-matched, commercially reusable field recording was found for ' + species.common + '. Try another species or add an optional Xeno-canto v3 key.');
+  throw sourceMatchError('No species-matched, commercially reusable field recording was found for ' + species.common + '.');
 }
 
 const curatedAmbience = {
@@ -896,7 +906,7 @@ async function prepareAmbience(species, settings, context, scope) {
     ...(useLicensedSearch ? [freesound(species, settings, scope, true)] : []),
   ]);
   const [fallback] = await validateCandidates(rankCandidates(flattenSettled(settled), scope).slice(0, 6), 'ambience', context, 1);
-  if (!fallback) throw new Error('No rights-cleared ' + character + ' ambience was available. Try another sound setting or retry later.');
+  if (!fallback) throw sourceMatchError('No rights-cleared ' + character + ' ambience was available.');
   return fallback;
 }
 
@@ -1019,7 +1029,7 @@ function universalHelpers(context) {
 async function prepareOpenAssets(project, settings, options, context) {
   const helpers=universalHelpers(context);
   const cacheFolder=join(options.root ?? process.cwd(),'data','open-asset-selections');
-  const cacheKey=sha256(JSON.stringify([3,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
+  const cacheKey=sha256(JSON.stringify([4,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
     ...['pexels','pixabay','freesound','freesoundCommercial','jamendo','jamendoCommercial'].map(key=>Boolean(settings[key]))])).slice(0,24);
   const file=join(cacheFolder,cacheKey+'.json');
   await mkdir(cacheFolder,{recursive:true});
@@ -1041,16 +1051,21 @@ async function prepareOpenAssets(project, settings, options, context) {
       }
     } catch { /* changed or unavailable assets are rediscovered */ }
   }
-  options.emit?.('Searching licensed footage, photographs and sound in parallel');
+  options.emit?.('Searching online catalogs for licensed footage, photographs and sound');
   const [picture,sound]=await Promise.allSettled([
     discoverUniversalVisuals(project,settings,helpers),discoverUniversalAudio(project,settings,helpers),
   ]);
   if(picture.status==='rejected') throw picture.reason;
-  if(sound.status==='rejected') throw sound.reason;
   const {photos=[],clips=[],discovery}=picture.value;
+  if(sound.status==='rejected') {
+    if(isMissingSource(sound.reason)) {
+      sound.reason.verifiedPhotos=photos.filter(photo=>photo.visualMatch==='subject-matched');
+    }
+    throw sound.reason;
+  }
   const {call=null,ambience,background=null}=sound.value;
-  if(!photos.length && !clips.length) throw new Error('No licensed high-resolution visual matched “'+project.subject+'”. Try a related prompt or add an optional stock media key.');
-  if(!ambience) throw new Error('No licensed recording matched this scene or its sound environment. Try a more specific sound cue.');
+  if(!photos.length && !clips.length) throw sourceMatchError('No licensed high-resolution visual matched “'+project.subject+'”.');
+  if(!ambience) throw sourceMatchError('No licensed recording matched this scene or its sound environment.');
   const cite=asset=>{
     if(!asset) return null;
     const {path:_path,url:_url,...record}=asset;

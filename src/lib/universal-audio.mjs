@@ -1,3 +1,5 @@
+import {sourceMatchError} from './production-mode.mjs';
+
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const searchBudgetMs = 7000;
 const npsLicense = 'https://www.nps.gov/aboutus/disclaimer.htm';
@@ -10,9 +12,11 @@ const wordsToIgnore = new Set([
   'recordings', 'relax', 'relaxing', 'scene', 'short', 'sound', 'soundscape',
   'sounds', 'the', 'vintage', 'video', 'with',
 ]);
-const syntheticAudio = /\b(?:ai[ -]generated|recreation|recreated|simulated|synthesized|sound[ -]design|stock music|music composition generated|text[ -]to[ -]speech)\b/i;
+const syntheticAudio = /\b(?:ai[ -]generated|recreation|recreated|simulated|synthesized|sound[ -]design|stock music|music composition generated|text[ -]to[ -]speech|foley|imitat(?:ed|ion)|human[ -]made vocalization)\b/i;
 const unwantedSpeech = /\b(?:podcast|audiobook|interview|dialogue|narration|spoken word|documentary audio|pronunciation)\b/i;
 const recordingEvidence = /\b(?:field[ -]recording|hydrophone|recorded (?:at|in|by|on|with|from|using)|soundscape|environmental sound|ambient sound|outdoor recording|nature recording)\b/i;
+const featuredSound = /\b(?:coo(?:s|ed|ing)?|babbl(?:e|es|ing)|gabbl(?:e|es|ing)|vocalizations?|calls?|calling|howl(?:s|ing)?|hoots?|hooting|chirp(?:s|ing)?|grunts?|grunting|hums?|humming|roar(?:s|ing)?|screech(?:es|ing)?|chest[ -]beat(?:s|ing)?|cries|crying|laughter)\b/i;
+const explicitlyAudio = /\b(?:sound(?:s|scape)?|audio|(?:field )?recording)\b/i;
 
 const ocean = /\b(?:seawater|sea|ocean|marine|coastal|reef|offshore|seabed|undersea|bathypelagic|abyssal|hadal)\b/i;
 
@@ -68,6 +72,73 @@ const referenceAmbience = {
   },
 };
 
+const neutralRoomTone = {
+  provider:'BigSoundBank', source:'https://bigsoundbank.com/inside-a-house-s0750.html',
+  mediaUrl:'https://bigsoundbank.com/UPLOAD/mp3/0750.mp3', credit:'Joseph Sardin / BigSoundBank',
+  location:'', label:'Indoor room tone, sourced separately',
+  license:'CC0 1.0', licenseUrl:'https://creativecommons.org/publicdomain/zero/1.0/', audioRole:'ambience',
+  expectedHash:'600897faf1e63eeba987e027ea48b5b35592187ac00258bb5625c77214ed8e28',
+};
+
+const infant = /\b(?:bab(?:y|ies)|infants?|newborns?)\b/i;
+const infantCoo = /\b(?:coo(?:s|ed|ing)?|babbl(?:e|es|ing)|gabbl(?:e|es|ing)|gurgles?|gurgling)\b/i;
+const gorilla = /\b(?:gorillas?|silverbacks?)\b/i;
+const eagle = /\beagles?\b/i;
+const otherAnimal = /\b(?:gorillas?|gibbons?|apes?|chimpanzees?|monkeys?|orangutans?|birds?|eagles?|dogs?|cats?|whales?|dolphins?|calv(?:es|e)|pups?|kittens?|chicks?|ducklings?)\b/i;
+const soundCues = [
+  infantCoo, /\b(?:cr(?:y|ies|ying))\b/i, /\b(?:laughter|laughing)\b/i,
+  /\b(?:grunt(?:s|ing)?|grunted)\b/i, /\bchest[ -]beat(?:s|ing)?\b/i,
+  /\b(?:humming|hum|singing)\b/i, /\b(?:roar(?:s|ing)?|roared)\b/i,
+  /\b(?:howl(?:s|ing)?|howled)\b/i, /\b(?:chirp(?:s|ing)?|chirped)\b/i,
+  /\b(?:hoot(?:s|ing)?|hooted)\b/i, /\bscreech(?:es|ing|ed)?\b/i,
+];
+const babyAudioPage = 'https://commons.wikimedia.org/wiki/File:Gabbling_baby_2_months_old.ogg';
+const gorillaPaper = 'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0144197';
+const eagleLibrary = 'https://www.nps.gov/yell/learn/photosmultimedia/';
+const subjectRecordings = [
+  {
+    matches:(subject)=>infant.test(subject) && infantCoo.test(subject) && !otherAnimal.test(subject),
+    subject:infant, sound:infantCoo, query:'infant baby cooing', alternate:'infant baby babbling',
+    reject:/\b(?:crying|screeching|sneezing|toddler|dog|bird|gorilla|parrot)\b/i,
+    reference:{
+      provider:'Wikimedia Commons / PDSounds', source:babyAudioPage,
+      mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/2/2a/Gabbling_baby_2_months_old.ogg',
+      credit:'stephan', location:'', label:'Two-month-old infant gabbling',
+      license:'Public domain (released by the recordist)', licenseUrl:babyAudioPage+'#Licensing',
+      expectedHash:'9bd0e403ba420c4b478d7855d6bb01ee9cb3cef333cad55c0e2030bf1f08ae11',
+    },
+  },
+  {
+    matches:(subject)=>gorilla.test(subject), subject:gorilla,
+    sound:/\b(?:humming|singing|vocalizations?|calls?|calling|grunts?|grunting|chest[ -]beats?|chest[ -]beating)\b/i,
+    query:'gorilla vocalizations field recording', alternate:'gorilla grunts humming',
+    reject:/\b(?:chimpanzee|pronunciation|human imitation)\b/i,
+    referenceExcluded:/\b(?:eastern|mountain|cross river|chest[ -]beat(?:s|ing)?|grunt(?:s|ing)?|roar(?:s|ing)?)\b/i,
+    reference:{
+      provider:'PLOS One', source:gorillaPaper+'#sec015',
+      mediaUrl:'https://journals.plos.org/plosone/article/file?id=10.1371%2Fjournal.pone.0144197.s001&type=supplementary',
+      credit:'Eva Maria Luef, Thomas Breuer and Simone Pika / PLOS One, S1 File',
+      location:'Mondika, Republic of the Congo', label:'Wild western lowland gorilla singing while feeding',
+      license:'CC BY 4.0', licenseUrl:'https://creativecommons.org/licenses/by/4.0/',
+      expectedHash:'f5e0488b2c23e69cd11a58b74ec78ea6b2fe64cc815be5bdb74205b5cbd62f9b',
+    },
+  },
+  {
+    matches:(subject)=>eagle.test(subject), subject:eagle, sound:featuredSound,
+    query:'eagle call field recording', alternate:'eagle vocalizations',
+    reject:/\b(?:hawk|red-tailed|imitation|mimic)\b/i,
+    referenceExcluded:/\b(?:golden|harpy|steppe|martial|verreaux|booted|crowned|philippine|white[ -]tailed|stellers?)\b/i,
+    reference:{
+      ...nps(eagleLibrary+'sounds-goldeneagle.htm',
+        'https://www.nps.gov/nps-audiovideo/legacy/mp3/imr/avElement/yell-YELLBAEA20160912T07ms.mp3',
+        'Bald eagle calls in rain', 'Peale Island, Yellowstone National Park',
+        'Jennifer Jerrett / National Park Service and MSU Acoustic Atlas'),
+      licenseUrl:eagleLibrary+'soundlibrary.htm',
+      expectedHash:'048bac8d4534bed4dc7111e2a9a266bce5f6e7cce7cfaf1afba9ae83c32aad2e',
+    },
+  },
+];
+
 const rainBackup = {
   provider:'Wikimedia Commons', source:'https://commons.wikimedia.org/wiki/File:SV100344.ogg',
   mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/a/a0/SV100344.ogg',
@@ -109,18 +180,29 @@ function sourceLocation(value, plain) {
 function rationale(intent, plain) {
   const supplied = Array.isArray(intent.audioQueries) ? intent.audioQueries : [];
   const full = [intent.audioContext, intent.setting, intent.subject, intent.primarySubject].map(plain).join(' ');
+  const requested = [intent.prompt, intent.subject, intent.primarySubject].map(plain).join(' ');
+  const prompt = [requested, plain(intent.audioContext)].join(' ');
   const environment = environments.find(item => item.match.test(full));
   const marine = environment?.id === 'underwater' && ocean.test(full);
   const music = intent.audioKind === 'music';
   const subject = plain(intent.primarySubject || intent.subject);
+  const profile = music ? null : subjectRecordings.find(item=>item.matches(prompt));
+  const requestedCues = soundCues.filter(cue => cue.test(requested));
+  const requestedSubtype = profile?.referenceExcluded?.exec(requested)?.[0];
+  const explicitVocal = featuredSound.test(requested) || requestedCues.length > 0;
+  const soundRequested = explicitVocal || explicitlyAudio.test(requested);
+  const focusedRecording = !music && Boolean(profile || explicitVocal || !environment && soundRequested);
   const keywords = terms(music ? subject.replace(/\b(?:street|rainy|rain|city|fire|forest|river|cafe)\b/gi, '') : subject);
   const jazz = music && /\bjazz\b/i.test(full);
   const instrument = music ? full.match(/\b(?:pianos?|guitars?|saxophones?|trumpets?|clarinets?|violins?|cellos?|flutes?|drums?)\b/i)?.[0].toLowerCase().replace(/s$/, '') : null;
-  const specific = queryText(supplied[0] || subject, plain);
-  const broad = queryText(music ? (jazz ? (instrument ? instrument + ' ' : '') + 'instrumental jazz' : supplied[1] || subject)
-    : environment?.query || supplied[1] || subject + ' field recording', plain);
-  const queries = [...new Set([specific, broad].filter(Boolean))];
-  return {environment, marine, music, keywords, jazz, instrument, queries, location:plain(intent.location?.label)};
+  const specific = queryText(focusedRecording ? subject + ' field recording' : supplied[0] || subject, plain);
+  const broad = queryText(profile?.query || (music ? (jazz ? (instrument ? instrument + ' ' : '') + 'instrumental jazz' : supplied[1] || subject)
+    : environment?.query || supplied[1] || subject + ' field recording'), plain);
+  const queries = [...new Set([specific, broad, profile?.alternate].filter(Boolean))];
+  const reference = profile && !requestedSubtype && requestedCues.every(cue=>cue.test(profile.reference.label)) ? profile.reference : null;
+  return {environment, marine, music, keywords, jazz, instrument, queries, profile, focusedRecording, soundRequested, reference,
+    requestedCues, requestedSubtype,
+    location:plain(intent.location?.label)};
 }
 
 function matchScore(candidate, context) {
@@ -138,6 +220,18 @@ function matchScore(candidate, context) {
     // Music needs positive recording/composition ownership evidence from its own source.
     if (!candidate.originalMusic || /\b(?:digitized|remaster(?:ed)?|gramophone record|cover recording|cover of|national anthem)\b/i.test(evidence)) return 0;
     return 30 + matched * 5 + (/\binstrumental\b/i.test(evidence) ? 8 : 0);
+  }
+  if (context.focusedRecording) {
+    if (unwantedSpeech.test(evidence) || /\b(?:electronic music|soundtrack|playlist|audio drama)\b/i.test(title)) return 0;
+    if (!context.requestedCues.every(cue => cue.test(evidence))) return 0;
+    if (context.profile) {
+      const {subject,sound,reject}=context.profile;
+      if (!subject.test(evidence) || !sound.test(evidence) || reject.test(evidence)) return 0;
+      if (context.requestedSubtype && !evidence.toLowerCase().includes(context.requestedSubtype.toLowerCase())) return 0;
+      return 45 + matched * 6 + (subject.test(title) && sound.test(title) ? 10 : 0);
+    }
+    return matched >= Math.max(1, Math.ceil(context.keywords.length * 0.5)) &&
+      (recordingEvidence.test(evidence) || featuredSound.test(title)) ? 25 + matched*6 : 0;
   }
   if (/\b(?:song|instrumental|electronic music|soundtrack|piano music|playlist)\b/i.test(title)) return 0;
   if (context.environment) {
@@ -168,7 +262,7 @@ async function commonsAudio(query, {getJson, openLicense, plain}, deadline) {
   const data = await getJson('https://commons.wikimedia.org/w/api.php', {
     action:'query', generator:'search', gsrnamespace:6, gsrlimit:8, prop:'imageinfo',
     iiprop:'url|mime|size|extmetadata',
-    iiextmetadatafilter:'Artist|Credit|LicenseUrl|ImageDescription|ObjectName|Categories|Restrictions',
+    iiextmetadatafilter:'Artist|Credit|LicenseUrl|ImageDescription|ObjectName|Categories|Restrictions|Copyrighted|LicenseShortName',
     gsrsearch:query + ' filetype:audio', format:'json', formatversion:2,
   }, {attempts:1, deadline});
   return (data.query?.pages ?? []).flatMap(page => {
@@ -176,13 +270,15 @@ async function commonsAudio(query, {getJson, openLicense, plain}, deadline) {
     if (!/^(?:audio\/|application\/ogg$)/.test(item?.mime ?? '') || item.size > MAX_MEDIA_BYTES || !looksLikeAudio(item.url)) return [];
     const meta = item.extmetadata || {};
     const value = key => plain(meta[key]?.value);
-    const license = openLicense(value('LicenseUrl'));
+    const source=item.descriptionurl || 'https://commons.wikimedia.org/wiki/' + encodeURIComponent(page.title);
+    const license = openLicense(value('LicenseUrl')) || (/^false$/i.test(value('Copyrighted')) && /^public domain$/i.test(value('LicenseShortName'))
+      ? {license:'Public domain',licenseUrl:source+'#Licensing'} : null);
     const credit = value('Artist');
     const rightsFlags = value('Restrictions');
     if (!license || !credit || rightsFlags) return [];
     const label = value('ObjectName') || plain(page.title.replace(/^File:/, '').replace(/\.[^.]+$/, ''));
     const description = [value('ImageDescription'), value('Categories'), value('Credit')].join(' ');
-    return [{...license, mediaUrl:item.url, source:item.descriptionurl || 'https://commons.wikimedia.org/wiki/' + encodeURIComponent(page.title), credit,
+    return [{...license, mediaUrl:item.url, source, credit,
       label, description, provider:'Wikimedia Commons', location:sourceLocation(value('ImageDescription'), plain),
       originalMusic:/\b(?:own work|original composition|written and (?:recorded|played|performed) by)\b/i.test(value('Credit') + ' ' + value('ImageDescription'))}];
   });
@@ -242,7 +338,7 @@ async function freesoundAudio(query, context, settings, {getJson, openLicense, p
   const token = settings.freesound ?? settings.freesoundKey ?? settings.freesoundApiKey;
   if (!(token && settings.freesoundCommercial === true)) return [];
   const data = await getJson('https://freesound.org/apiv2/search/', {
-    query, filter:'license:("Creative Commons 0" OR "Attribution") duration:[9 TO 300]',
+    query, filter:'license:("Creative Commons 0" OR "Attribution") duration:['+(context.focusedRecording?'1.1':'9')+' TO 300]',
     fields:'id,name,description,tags,username,license,url,previews', page_size:10, sort:'score',
   }, {attempts:1, deadline, headers:{Authorization:'Token ' + token}});
   return (data.results ?? []).flatMap(item => {
@@ -304,12 +400,13 @@ function flatten(settled) {
 
 async function search(context, settings, helpers) {
   if (!context.queries.length) return [];
-  const [specific, broad = specific] = context.queries;
+  const [specific, broad = specific, alternate] = context.queries;
   // Search calls share a small budget. Slow public catalogs cannot hold the renderer indefinitely.
   const deadline = AbortSignal.timeout(searchBudgetMs);
   return flatten(await Promise.allSettled([
     commonsAudio(specific, helpers, deadline),
     ...(specific === broad ? [] : [commonsAudio(broad, helpers, deadline)]),
+    ...(alternate ? [commonsAudio(alternate,helpers,deadline)] : []),
     archiveAudio(specific, helpers, deadline),
     openverseAudio(broad, context, helpers, deadline),
     freesoundAudio(broad, context, settings, helpers, deadline),
@@ -320,16 +417,31 @@ async function search(context, settings, helpers) {
 export async function discoverUniversalAudio(intent, settings, helpers) {
   const context = rationale(intent, helpers.plain);
   const matches = rank(await search(context, settings, helpers), context).slice(0, 4);
-  const fallback = context.jazz && (!context.instrument || context.instrument === 'guitar') ? [jazzReference] : [];
-  const usable = matches.map(({description:_description, originalMusic:_originalMusic, ...asset}) => ({
-    ...asset, audioRole:context.music ? 'music' : 'ambience',
-  }));
   const environmental = context.environment?.id === 'rain' ? [referenceAmbience.rain, rainBackup]
     : (context.environment?.id === 'underwater' && !context.marine ? [] : [referenceAmbience[context.environment?.id]].filter(Boolean));
-  const [ambience] = await helpers.validate([...usable, ...(context.music ? fallback : environmental)], 'ambience', 1);
+  const media = ({description:_description, originalMusic:_originalMusic, ...asset}) => asset;
+  if(context.focusedRecording){
+    const candidates=[context.reference,...matches].filter(Boolean).map(asset=>({...media(asset),audioRole:'featured'}));
+    const [foreground]=await helpers.validate(candidates,'ambience',1);
+    if(foreground) return {call:null,ambience:foreground};
+    const [call]=await helpers.validate(candidates,'call',1);
+    if(call){
+      const [bed]=await helpers.validate([...environmental,neutralRoomTone],'ambience',1);
+      if(bed) return {call,ambience:bed};
+    }
+    if(context.soundRequested){
+      throw sourceMatchError('No verified, reusable recording matched the sound requested for '+helpers.plain(intent.primarySubject||intent.subject)+'.');
+    }
+  }
+  const fallback = context.jazz && (!context.instrument || context.instrument === 'guitar') ? [jazzReference] : [];
+  const usable = (context.focusedRecording ? [] : matches).map(asset => ({
+    ...media(asset), audioRole:context.music ? 'music' : 'ambience',
+  }));
+  const backgroundOnly = !context.environment && !context.soundRequested ? [neutralRoomTone] : [];
+  const [ambience] = await helpers.validate([...usable, ...(context.music ? fallback : [...environmental,...backgroundOnly])], 'ambience', 1);
   if (!ambience) {
     const requested = context.music ? 'music for this genre' : context.environment?.query ?? 'a soundscape for this topic';
-    throw new Error('No verified, reusable recording was available for ' + requested + '. Try a different sound setting.');
+    throw sourceMatchError('No verified, reusable recording was available for ' + requested + '.');
   }
   const [background] = context.music && environmental.length ? await helpers.validate(environmental, 'ambience', 1) : [];
   return {call:null, ambience, ...(background ? {background} : {})};

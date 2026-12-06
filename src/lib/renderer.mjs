@@ -50,11 +50,14 @@ function renderingProps(project) {
   const clips=(project.assets.clips??[]).map(toPublic);
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
-  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend},assets:{photos,clips,call,ambience,waveform:project.assets.waveform}};
+  const generated=project.assets.generatedPlan?{generatedPlan:project.assets.generatedPlan,generatedAudio:project.assets.generatedAudio}:{};
+  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend},
+    assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
 function revision(project) {
-  return createHash('sha256').update('2026-12-documentary-v2').update(JSON.stringify(renderingProps(project))).digest('hex').slice(0,18);
+  const template=project.assets.generatedPlan?'2026-12-illustrated-v2':'2026-12-documentary-v2';
+  return createHash('sha256').update(template).update(JSON.stringify(renderingProps(project))).digest('hex').slice(0,18);
 }
 
 function options(inputProps) {
@@ -225,7 +228,7 @@ export async function exportProject(project,work,emit) {
   const start=Date.now();
   const visual=await visualMaster(project,work,emit);
   const temp=path.join(work,'export.mp4');
-  emit(79,'Combining the recorded soundscape and H.264 video');
+  emit(79,'Combining the soundtrack and H.264 video');
   const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
   await mux(visual,audio,temp,project,time=>emit(79+Math.round(Math.min(1,time/project.durationSeconds)*9),'Packaging the MP4'));
   emit(90,'Checking every frame and measuring the encoded audio');
@@ -237,6 +240,8 @@ export async function exportProject(project,work,emit) {
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
+    ...(project.assets.generatedPlan?{generatedMedia:{plan:project.assets.generatedPlan,
+      audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
       .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})=>
         ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})),
