@@ -188,14 +188,14 @@ async function createNarration(project, plan, work, voice) {
     provider=await offlineSpeech(cues,work,preset);
     if (!provider&&!offline) {
       empty.failures.push('tts-unavailable');
-      empty.recoveries.push('switch-tts-provider');
+      empty.recoveries.push('tts-switch');
       provider=await edgeSpeech(cues,work,preset);
     }
   } else {
     provider=await edgeSpeech(cues,work,preset);
     if (!provider) {
       empty.failures.push('tts-unavailable');
-      empty.recoveries.push('switch-tts-provider');
+      empty.recoveries.push('tts-switch');
       provider=await offlineSpeech(cues,work,preset);
     }
   }

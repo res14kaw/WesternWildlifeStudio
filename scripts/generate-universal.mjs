@@ -16,13 +16,28 @@ async function request(endpoint, body) {
 
 async function main() {
   const args=process.argv.slice(2);
-  const prompt=args.filter(arg=>arg!=='--illustrated').join(' ').trim();
-  if(!prompt) throw new Error('Usage: npm run generate:universal -- "Your video prompt" [--illustrated]');
+  const options=new Set(['--illustrated','--publish','--dry-run','--made-for-kids','--not-made-for-kids','--synthetic','--no-synthetic']);
+  if(args.some(arg=>arg.startsWith('--')&&!options.has(arg))) throw new Error('Unrecognized generator option.');
+  const prompt=args.filter(arg=>!options.has(arg)).join(' ').trim();
+  if(!prompt) throw new Error('Usage: npm run generate:universal -- "Your video prompt" [--illustrated] [--publish | --dry-run]');
+  const publish=args.includes('--publish');
+  const dryRun=args.includes('--dry-run');
+  const selected=(yes,no)=>{
+    if(args.includes(yes)&&args.includes(no)) throw new Error('Choose one of '+yes+' or '+no+'.');
+    return args.includes(yes)?true:args.includes(no)?false:undefined;
+  };
+  const madeForKids=selected('--made-for-kids','--not-made-for-kids');
+  const synthetic=selected('--synthetic','--no-synthetic');
+  if(publish&&!dryRun&&(madeForKids===undefined||synthetic===undefined)) {
+    throw new Error('For Private upload, choose --made-for-kids or --not-made-for-kids and --synthetic or --no-synthetic.');
+  }
+  const automaticUpload=publish||dryRun?{mode:dryRun?'dry-run':'private',selfDeclaredMadeForKids:madeForKids??false,
+    containsSyntheticMedia:synthetic??false}:undefined;
   const {app}=await request('health').catch(()=>{throw new Error('Start Western Wildlife Studio on this computer before running the generator.');});
   if(app!=='Western Wildlife Studio') throw new Error('Port 3456 did not identify as Western Wildlife Studio.');
   const {id}=await request('projects',{
     prompt,productionMode:'universal_studio',sourceMode:args.includes('--illustrated')?'illustrated':'auto',
-    renderAfterPrepare:true,openOutput:false,
+    renderAfterPrepare:true,openOutput:false,automaticUpload,
   });
   const deadline=Date.now()+120*60_000;
   let last='';
@@ -30,17 +45,23 @@ async function main() {
     const {projects}=await request('studio');
     const job=projects.find(project=>project.id===id);
     if(!job) throw new Error('The queued Studio project could not be located.');
-    const current=job.status+' '+job.progress+'% '+job.message;
+    const current=job.status+' '+job.progress+'% '+job.message+(job.automaticUpload?.message?' · '+job.automaticUpload.message:'');
     if(current!==last){console.error(current);last=current;}
     if(job.status==='failed' || job.status==='interrupted') throw new Error(job.error || job.message);
     if(job.status==='finished') {
       const {files,sha256,compositionId,fullDecode,integratedLufs,generatedMedia}=job.export;
       if(!fullDecode || !['UniversalShort','UniversalVideo'].includes(compositionId)) throw new Error('The export did not pass the universal Remotion gate.');
+      if(job.mediaQa&&!job.mediaQa.passed) throw new Error('Media QA blocked the export: '+job.mediaQa.checks.filter(check=>!check.passed).map(check=>check.name).join(', '));
+      const upload=job.automaticUpload;
+      if(automaticUpload&&['blocked','interrupted'].includes(upload?.state)) throw new Error(upload.message);
+      if(automaticUpload&&!['dry-run','uploaded','review'].includes(upload?.state)){await pause(3000);continue;}
+      if(dryRun&&(upload.state!=='dry-run'||upload.simulation?.simulation!==true||upload.videoId)) throw new Error('No verified offline upload simulation was returned.');
       const hash=createHash('sha256');
       for await(const bytes of createReadStream(files.video)) hash.update(bytes);
       if(hash.digest('hex')!==sha256) throw new Error('The saved MP4 hash differs from the render receipt.');
       console.log(JSON.stringify({id,video:files.video,receipt:files.receipt,sha256,compositionId,integratedLufs,
-        voice:generatedMedia?.audio?.voiceProvider},null,2));
+        voice:generatedMedia?.audio?.voiceProvider,
+        ...(upload?{upload}:{}),mediaQa:job.mediaQa?.passed??null},null,2));
       return;
     }
     await pause(3000);

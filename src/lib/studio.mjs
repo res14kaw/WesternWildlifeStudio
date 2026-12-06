@@ -191,6 +191,9 @@ export async function projectAction(id, action, input={}) {
     void finishAutomaticUpload(project);
     return publicProject(project);
   }
+  if(project.youtubeUpload?.state==='uploading'||['auditing','uploading'].includes(project.automaticUpload?.state)) {
+    if(action!=='open-output') throw new Error('Wait for the current upload to finish before changing this project.');
+  }
   if(action==='metadata'){
     if(project.status!=='ready'||!project.assets||project.youtubeUpload?.receipt?.videoId){
       throw new Error('YouTube details can be edited on a prepared project before rendering or uploading.');
@@ -283,8 +286,11 @@ async function finishAutomaticUpload(project) {
   update('auditing','Checking the exact rendered file');
   try {
     if(project.status!=='finished') throw new Error('The final export is unavailable.');
-    await uploadGate(project);
+    if(job.sha256&&job.sha256!==project.export?.sha256) throw new Error('This automatic upload is pinned to an earlier export.');
+    job.sha256=project.export.sha256;
+    save();
     if(job.mode==='dry-run') {
+      await uploadGate(project);
       const result=await dryRunYoutubeUpload({...uploadInput(project,job),automationMode:UNIVERSAL_STUDIO,visibility:'private'});
       job.simulation=result;
       update('dry-run','Private upload protocol verified offline.');
@@ -328,6 +334,7 @@ export async function startYoutubeUpload(id,input,{automatic=false}={}) {
   await uploadGate(project);
   if(!(await youtubeStatus({refresh:true})).connected) throw new Error('Connect and verify Wild Calls of North America first.');
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
+  if(project.export!==proof||project.status!=='finished') throw new Error('The approved export changed while preparing the transfer.');
   youtubeActive=true;
   const audience={madeForKids:input.selfDeclaredMadeForKids,synthetic:input.containsSyntheticMedia};
   project.youtubeUpload={...audience,state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
@@ -408,7 +415,8 @@ async function prepareProduction(project, work, job, emit, evidence) {
     evidence.search.skipped=false;
     evidence.search.queries=[...new Set([...(evidence.search.queries??[]),...(queries??[])])];
     try {
-      const assets=await prepareAssets({...project,visualQueries:queries},
+      const assets=await prepareAssets({...project,visualQueries:queries,
+        preferredVisualQueries:project.productionMode===UNIVERSAL_STUDIO&&queries!==project.visualQueries?queries:undefined},
         {...assetSettings,xenocanto:assetSettings.xenoCanto},{...options,refresh});
       evidence.search.hits+=(assets.photos?.length??0)+(assets.clips?.length??0);
       evidence.search.discovery.push(...(assets.discovery??[]));
@@ -459,6 +467,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
     }
     if(!visuals.photos.length) {
       sourceGap='No verified photographs matched the brief. The video uses original graphics.';
+      evidence.recoveries.push('illustration-fallback');
     }
   }
   if (project.productionMode===WILDLIFE_YOUTUBE ||
@@ -492,11 +501,12 @@ async function processJobs() {
         project.message = message;
       };
       const evidence={failures:[],recoveries:[]};
+      if(job.action==='prepare') project.learningRunId=randomUUID();
       try {
         await mkdir(work,{recursive:true});
         emit(3,'Starting ' + status);
         if (job.action === 'prepare') {
-          project.learningRunId=randomUUID();
+          await recordLearning(project,{status:'started',qa:{status:'pending'}});
           const {assets,mix}=await prepareProduction(project,work,job,emit,evidence);
           const publicDir = path.join(root,'public/cache',project.id);
           await mkdir(publicDir,{recursive:true});
@@ -524,14 +534,15 @@ async function processJobs() {
           project.export = await exportProject(project,work,emit);
           emit(97,'Auditing the final MP4');
           project.mediaQa=await auditRenderedMedia(project.export,root);
-          await recordLearning(project,{status:'rendered',qa:learnerQa(project.mediaQa)});
+          await recordLearning(project,{status:'finished',qa:learnerQa(project.mediaQa),
+            failures:project.mediaQa.passed?[]:['qa-failed']});
           if(job.openOutput) {
             try {await openOutputFolder(project.export.files);}
             catch {project.export.openOutputError='The export was saved. Windows could not open the folder.';}
           }
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
-        emit(100,job.action === 'render' ? 'Exported and verified on Desktop' : 'Ready to preview or export');
+        emit(100,job.action === 'render' ? (project.mediaQa.passed?'Exported and verified on Desktop':'Exported. Media QA requires attention.') : 'Ready to preview or export');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();
           void finishAutomaticUpload(project);

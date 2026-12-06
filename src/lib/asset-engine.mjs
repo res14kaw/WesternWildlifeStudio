@@ -1078,12 +1078,14 @@ async function prepareOpenAssets(project, settings, options, context) {
   if(sound.status==='rejected') {
     if(isMissingSource(sound.reason)) {
       sound.reason.verifiedPhotos=photos.filter(photo=>photo.visualMatch==='subject-matched');
+      sound.reason.discovery=discovery;
     }
     throw sound.reason;
   }
   const {call=null,ambience,background=null}=sound.value;
-  if(!photos.length && !clips.length) throw sourceMatchError('No licensed high-resolution visual matched “'+project.subject+'”.');
-  if(!ambience) throw sourceMatchError('No licensed recording matched this scene or its sound environment.');
+  if(!photos.length && !clips.length) throw Object.assign(
+    sourceMatchError('No licensed high-resolution visual matched “'+project.subject+'”.'),{discovery});
+  if(!ambience) throw Object.assign(sourceMatchError('No licensed recording matched this scene or its sound environment.'),{discovery});
   const cite=asset=>{
     if(!asset) return null;
     const {path:_path,url:_url,...record}=asset;

@@ -335,6 +335,9 @@ export default function Studio() {
   const [format,setFormat] = useState('auto');
   const [sourceMode,setSourceMode] = useState('auto');
   const [productionMode,setProductionMode] = useState('');
+  const [autoPrivate,setAutoPrivate] = useState(false);
+  const [autoAudience,setAutoAudience] = useState('');
+  const [autoDisclosure,setAutoDisclosure] = useState('');
   const [previewFirst,setPreviewFirst] = useState(false);
   const [tab,setTab] = useState('queue');
   const [settingsOpen,setSettingsOpen] = useState(false);
@@ -411,6 +414,9 @@ export default function Studio() {
     setFormat('auto');
     setSourceMode('auto');
     setProductionMode('');
+    setAutoPrivate(false);
+    setAutoAudience('');
+    setAutoDisclosure('');
     setPreviewFirst(false);
     setRefineStatus('');
     goTo('create','prompt');
@@ -419,8 +425,11 @@ export default function Studio() {
     event.preventDefault();
     if(busy || !connected || !prompt.trim()) return;
     await perform(async()=>{
+      const automaticUpload=productionMode==='universal_studio'&&autoPrivate?{
+        mode:'private',selfDeclaredMadeForKids:autoAudience==='yes',containsSyntheticMedia:autoDisclosure==='yes',
+      }:undefined;
       const item=await api('projects',{prompt,format,sourceMode,productionMode:productionMode||undefined,
-        renderAfterPrepare:!previewFirst,openOutput:false});
+        renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
       await refresh();
@@ -525,9 +534,25 @@ export default function Studio() {
                   <option value="recorded">Real sources only</option>
                 </select>
                 <label className="terms-check">
-                  <input type="checkbox" checked={previewFirst} onChange={event=>setPreviewFirst(event.target.checked)}/>
+                  <input type="checkbox" checked={previewFirst} disabled={productionMode==='universal_studio'&&autoPrivate} onChange={event=>setPreviewFirst(event.target.checked)}/>
                   Preview before rendering
                 </label>
+                {productionMode==='universal_studio' && <>
+                  <label className="terms-check">
+                    <input type="checkbox" checked={autoPrivate} onChange={event=>{setAutoPrivate(event.target.checked);if(event.target.checked)setPreviewFirst(false);}}/>
+                    Upload privately after media QA
+                  </label>
+                  {autoPrivate&&<>
+                    <label htmlFor="auto-audience">Made for kids</label>
+                    <select id="auto-audience" required value={autoAudience} onChange={event=>setAutoAudience(event.target.value)}>
+                      <option value="">Choose audience</option><option value="yes">Yes</option><option value="no">No</option>
+                    </select>
+                    <label htmlFor="auto-disclosure">Contains realistic synthetic media</label>
+                    <select id="auto-disclosure" required value={autoDisclosure} onChange={event=>setAutoDisclosure(event.target.value)}>
+                      <option value="">Choose disclosure</option><option value="yes">Yes</option><option value="no">No</option>
+                    </select>
+                  </>}
+                </>}
               </div>
             </details>
             <button className="button-primary workflow-primary" disabled={busy || !prompt.trim() || !connected}>{busy?'Preparing project…':previewFirst?'Build preview':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
@@ -546,6 +571,15 @@ export default function Studio() {
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
             <ProjectProgress project={project} busy={busy} onRetry={()=>action('retry')}/>
+            {project?.mediaQa && <details className="project-sources">
+              <summary>{project.mediaQa.passed?'Media QA passed':'Media QA blocked upload'}</summary>
+              <ul>{project.mediaQa.checks.map(check=><li key={check.name}>{check.name} · {check.passed?'Passed':check.detail}</li>)}</ul>
+            </details>}
+            {project?.automaticUpload?.message && <div className="generation-note" role="status">
+              {project.automaticUpload.message}
+              {['blocked','interrupted'].includes(project.automaticUpload.state)&&project.mediaQa?.passed&&
+                <button type="button" className="subbutton" disabled={busy} onClick={()=>action('retry-upload')}>Retry exact private transfer</button>}
+            </div>}
             <div className={'preview-canvas ' + previewAr}>
               {finished ? <video className="rendered-player" key={project.export.sha256} controls playsInline preload="metadata" aria-label="Exact rendered video"
                 src={'/api/projects/'+project.id+'/playback?sha='+encodeURIComponent(project.export.sha256)}/> :

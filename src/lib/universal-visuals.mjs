@@ -84,7 +84,9 @@ function queryProfile(intent, plain) {
     westernGorillaReference ? ['western lowland gorilla','Gorilla gorilla gorilla'] :
       (livelyInfant ? ['smiling infant','laughing baby','happy baby portrait'] :
         infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
-  const queries = [...new Map([...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
+  const preferred=intent.productionMode===UNIVERSAL_STUDIO&&Array.isArray(intent.preferredVisualQueries)
+    ? intent.preferredVisualQueries.slice(0,2).map(value=>asVisual(plain(value))) : [];
+  const queries = [...new Map([...preferred,...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
   const wordVariants = [subject,...queries].map(words).filter(list => list.length > 0);
   const core = words(subject);
   const location = intent.location?.label ?? '';

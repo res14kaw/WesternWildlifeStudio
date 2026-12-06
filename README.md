@@ -38,6 +38,10 @@ npm run generate:universal -- "Make a 30-second short about funny babies laughin
 
 The command prints the MP4 path, render receipt, and SHA-256. Omit `--illustrated` to allow licensed photographs. Install the pinned narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. Set `WWS_OFFLINE_TTS=1` before starting the Studio to use its offline voice.
 
+Add `--publish --dry-run` to exercise the complete private upload workflow offline. For a real Private upload, use `--publish` with your audience and realistic synthetic media choices. For example, a general-audience illustrated explainer may use `--not-made-for-kids --no-synthetic`. In Studio, select **Universal Studio** and **Upload privately after media QA**. Open the resulting Private video in Review for any later release decision.
+
+The learner keeps recent generation and QA records in the local `data/studio-memory.json`. It uses verified search matches and passing voice and pacing records from similar projects. The media audit checks the Remotion receipt and MP4 hash before a real or simulated transfer.
+
 On the configured Windows PC, the **Western Wildlife Studio GitHub Backup** task starts the Studio auditor at sign-in. After 20 seconds without source edits, the auditor runs local checks, commits the verified snapshot on `main`, and confirms the matching commit on the existing private GitHub repository. View the last result in `.vscode/audit-report.md`. Credentials, caches, and exported media stay local.
 
 If GitHub is temporarily unreachable, the auditor keeps the verified commit locally and retries the push every minute while the task is running.
