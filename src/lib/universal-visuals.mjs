@@ -1,4 +1,5 @@
 import {isMaleDeerSubject,UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {apolloMissionConflict,apolloMissionIds,normalizeApolloMissionLabels} from './visual-identity.mjs';
 
 const maxBytes = 24 * 1024 * 1024;
 const maxArchiveBytes = 64 * 1024 * 1024;
@@ -140,6 +141,7 @@ function queryProfile(intent, plain) {
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
   return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,
+    projectMissionTerms:[rawSubject,intent.prompt],
     kennedyBiography:kennedyBiography.test(rawSubject+' '+(intent.prompt??'')),
     retroEventRequested:kennedyRetrospective.test(norm(intent.prompt))||kennedyRelatives.test(norm(intent.prompt)),
     maleDeer,deerTaxon,
@@ -154,9 +156,15 @@ function coreInfantSubject(subject) {
 function qualifies(candidate, profile) {
   const description = candidate.description ?? '';
   const detail=candidate.label+' '+description;
+  const directIdentity=[candidate.label,candidate.source];
+  const stableIdentity=apolloMissionIds(directIdentity).size?directIdentity:[...directIdentity,description.slice(0,220)];
+  const intendedIdentity=profile.beatSearch?.missionTerms??profile.projectMissionTerms;
   if (!candidate.label || !candidate.credit || !safeUrl(candidate.source) || !safeUrl(candidate.mediaUrl) ||
       excluded.test(detail)||unsuitable.test(detail)||unrelatedKennedyDepiction(candidate,profile)||
+      apolloMissionConflict(intendedIdentity,stableIdentity)||
       (profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
+  const missionIdentity=[...apolloMissionIds(stableIdentity)].map(number=>'Apollo '+number).join(', ');
+  if(missionIdentity)candidate={...candidate,missionIdentity};
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
   const metadata = [lead,description,candidate.keywords].join(' ');
   if(profile.beatSearch) return qualifyBeat(candidate,profile,candidate.label+' '+description.slice(0,480),metadata);
@@ -512,7 +520,7 @@ function unrelatedKennedyDepiction(candidate,profile) {
 }
 
 function beatVocabulary(value) {
-  return words(norm(value).replace(/\b(?:john (?:f|fitzgerald) kennedy|jfk)\b/g,'kennedy')
+  return words(normalizeApolloMissionLabels(norm(value)).replace(/\b(?:john (?:f|fitzgerald) kennedy|jfk)\b/g,'kennedy')
     .replace(/\b(?:inaugur\w*|sworn into office|sworn in|oath of office)\b/g,'inauguration').replace(/\bevaporat\w*\b/g,'evaporation')
     .replace(/\bcondens\w*\b/g,'condensation').replace(visualQueryNoise,' '));
 }
@@ -540,7 +548,7 @@ function qualifyBeat(candidate,profile,lead,metadata) {
   const numbers=tokens.filter(token=>/^\d{4}$/.test(token));
   if(!anchor.length||!anchor.every(token=>evidence.has(token))||!numbers.every(number=>evidence.has(number))||
       anchor.filter(token=>prominent.has(token)).length<Math.min(anchor.length,2))return [];
-  const exact=profile.beatSearch.exact;
+  const exact=profile.beatSearch.exact&&(!apolloMissionIds(profile.beatSearch.missionTerms).size||Boolean(candidate.missionIdentity));
   const score=65+anchor.filter(token=>prominent.has(token)).length*5+Number(!candidate.shareAlike)*8+
     anchor.filter(token=>beatVocabulary(candidate.label).includes(token)).length*12+
     Number(Math.max(candidate.width,candidate.height)>=1920)*5+Number(exact)*15;
@@ -773,9 +781,10 @@ function visualBeatGroups(intent) {
     const exact=scene.exactVisualEntities.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
       .map(value=>norm(value).slice(0,125)).slice(0,4);
     if(!exact.length)continue;
+    const missionTerms=apolloMissionIds(exact).size?exact:[scene.narrationText,scene.caption];
     const preference=['video','archival_photo','diagram'].includes(scene.mediaPreference)?scene.mediaPreference:'archival_photo';
-    const key=preference+'|'+exact[0];
-    const group=groups.get(key)??{exact,fallback:new Set(),sceneIds:[],preference};
+    const key=[preference,exact[0],[...apolloMissionIds(missionTerms)].join(',')].join('|');
+    const group=groups.get(key)??{exact,fallback:new Set(),sceneIds:[],preference,missionTerms};
     const fallback=Array.isArray(scene.fallbackSearchTerms)?scene.fallbackSearchTerms:[];
     for(const term of fallback.slice(0,3)) {
       if(typeof term==='string'&&beatVocabulary(term).length&&!exact.includes(norm(term)))group.fallback.add(norm(term).slice(0,125));
@@ -803,6 +812,8 @@ const cloudConcept=/\b(?:cumulonimbus|cumulus|cirrus|lenticular|stratus|orograph
 
 function fallbackVisualQuery(group,profile) {
   const specific=group.exact[0];
+  const mission=apolloMissionIds(group.missionTerms);
+  if(mission.size===1)return 'apollo '+[...mission][0]+' mission';
   if(profile.cloudFormation) {
     const concept=specific.match(cloudConcept)?.[0];
     if(concept)return /fog|water cycle/.test(concept)?concept:concept+' cloud';
@@ -833,9 +844,10 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
   async function collect(provider,kind,query,exact,find,{diagram=preference==='diagram',archival=true}={}) {
     if(!query||deadline.aborted)return;
     const retroEventRequested=profile.retroEventRequested||kennedyRetrospective.test(primary)||kennedyRelatives.test(primary);
-    const specific={...profile,retroEventRequested,beatSearch:{query,preference,exact}};
+    const specific={...profile,retroEventRequested,beatSearch:{query,preference,exact,missionTerms:group.missionTerms}};
     const row={provider,kind,query,requestedSceneIds:group.sceneIds};
-    const key=[provider,kind,query,exact,preference,diagram,archival,retroEventRequested].join('|');
+    const key=[provider,kind,query,exact,preference,diagram,archival,retroEventRequested,
+      [...apolloMissionIds(group.missionTerms)].join(',')].join('|');
     if(!lookupCache.has(key)) {
       const quality={lowResolutionRejected:0,qualityRejected:0};
       const options={quality,deadline,attempts:1,archival,diagram};

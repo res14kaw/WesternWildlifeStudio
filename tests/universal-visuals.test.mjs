@@ -9,6 +9,7 @@ import {prepareAssets} from '../src/lib/asset-engine.mjs';
 import {binaries} from '../src/lib/media.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 import {broadcastVisualRejection,describeVisualSearchFailure,discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
+import {apolloMissionConflict,apolloMissionIds} from '../src/lib/visual-identity.mjs';
 import {seoFor} from '../src/lib/wildlife.mjs';
 
 const licenseUrl='https://creativecommons.org/licenses/by/4.0/';
@@ -285,6 +286,30 @@ test('Kennedy biography context excludes later archival launches unless the beat
   const launch=await result(['John F Kennedy Library Digital Archives launch 2011']);
   assert.deepEqual(launch.photos[0].sceneIds,['scene-001']);
   assert.match(launch.photos[0].label,/2011/);
+});
+
+test('Apollo mission aliases agree while known conflicting missions are excluded from exact and contextual beats',async()=>{
+  assert.deepEqual([...apolloMissionIds(['Apollo XI','Apollo Eleven','Apollo 11'])],[11]);
+  assert.equal(apolloMissionConflict('Apollo 11','Apollo XII photograph'),true);
+  assert.equal(apolloMissionConflict('Apollo Eleven','Apollo Twelve on the lunar surface'),true);
+  assert.equal(apolloMissionConflict('Apollo XI','https://example.test/Apollo/AS12-47-6921.jpg'),true);
+  assert.equal(apolloMissionConflict('Apollo Eleven','Apollo program press portrait'),false);
+  assert.equal(apolloMissionConflict('Compare Apollo 11 and Apollo XII','Apollo Twelve'),false);
+  const wrong=publicFixturePhoto('Apollo XII lunar surface in 1969','Apollo 12 follows Apollo Eleven to the Moon.');
+  const right=publicFixturePhoto('Apollo 11 lunar surface in 1969','Apollo XI on the lunar surface.');
+  const both=visualSources([],[]);
+  both.getJson=async(url,params)=>url==='https://commons.wikimedia.org/w/api.php'&&/apollo/.test(params.gsrsearch??'')?
+    {query:{pages:[wrong,right]}}:{};
+  both.validateVisual=async asset=>({asset:{...asset,sha256:asset.mediaUrl,url:'/cache/'+asset.mediaUrl.split('/').at(-1)}});
+  const out=await discoverUniversalVisuals({productionMode:'universal_studio',prompt:'Historical documentary on John F. Kennedy',
+    subject:'John F Kennedy',generatedPlan:{genre:'history',scenes:[
+      {sceneId:'eleven',exactVisualEntities:['Apollo Eleven lunar surface 1969'],mediaPreference:'archival_photo'},
+      {sceneId:'twelve',exactVisualEntities:['Apollo Twelve lunar surface 1969'],mediaPreference:'archival_photo'},
+    ]}},{},both);
+  assert.deepEqual(out.photos.map(({missionIdentity,sceneIds})=>({missionIdentity,sceneIds})).sort((a,b)=>
+    a.missionIdentity.localeCompare(b.missionIdentity)),[
+    {missionIdentity:'Apollo 11',sceneIds:['eleven']},{missionIdentity:'Apollo 12',sceneIds:['twelve']},
+  ]);
 });
 
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{

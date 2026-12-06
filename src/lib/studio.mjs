@@ -134,9 +134,9 @@ function publicAssets(assets) {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
       bytes,sha256,sceneId,sceneIds,contextSceneIds,inPointSeconds,outPointSeconds,posterUrl,
-      audioRole,visualMatch,visualNote}=asset;
+      audioRole,visualMatch,visualNote,missionIdentity}=asset;
     return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
-      durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote};
+      durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote,missionIdentity};
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),

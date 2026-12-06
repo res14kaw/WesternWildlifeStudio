@@ -380,8 +380,8 @@ export async function exportProject(project,work,emit) {
     ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast&&project.requiresSubjectVisuals?renderingProps(project).assets.generatedPlan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
-      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds})=>
-        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds})),
+      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})=>
+        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',
   };
   const narration=isBroadcast&&project.assets.generatedAudio?.voiceover?path.join(work,'narration-track.wav'):null;
