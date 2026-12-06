@@ -1,5 +1,5 @@
 import {requestedLocationMatch} from './geography.mjs';
-import {inferProductionMode} from './production-mode.mjs';
+import {inferProductionMode,maleDeerSubjectName} from './production-mode.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -190,7 +190,8 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   const musicSubject=audioKind==='music'?tidy(scene.replace(/\b(?:rainy|snowy|stormy)\s+(?:night|evening|day|afternoon)\b.*$/iu,'')
     .replace(/\b(?:at|during)\s+(?:night|sunset|dawn|dusk)\b.*$/iu,'')):'';
   const thematicSubject=tidy(scene.replace(/^(?:history|origins?|evolution|restoration|process|art)\s+of\s+(?:(?:a|an|the)\s+)?/iu,''));
-  const primarySubject=musicSubject||boundary?.[1]||thematicSubject;
+  const deerFocus=maleDeerSubjectName(boundary?.[1]||thematicSubject);
+  const primarySubject=musicSubject||deerFocus||boundary?.[1]||thematicSubject;
   const season=scene.match(seasonWords)?.[0]?.toLowerCase();
   const context=boundary?.[2]??(deepOcean.test(scene)?'deep sea':null);
   const sceneDetails=[scenicTerrain,sceneWeather,sceneTime,season,location?.label].filter(Boolean);
@@ -198,7 +199,8 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   const setting=distinct([context,...uniqueDetails],4).join(' · ');
   const queryPlan=selectQueries({full:scene,subject:primarySubject,setting,location,audioKind,audioContext,style});
   const intent = {
-    prompt:raw,kind:'topic',subject:titleCase(scene),primarySubject,setting,location,format,durationSeconds,vibe,
+    prompt:raw,kind:'topic',subject:titleCase(deerFocus?scene.replace(/\blife\s+a\s+male deer\b/iu,'life of a male deer'):scene),
+    primarySubject,setting,location,format,durationSeconds,vibe,
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
   };
   return {...intent,productionMode:inferProductionMode(intent)};

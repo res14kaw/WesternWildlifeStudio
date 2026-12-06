@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
+import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals,requiresMaleDeerMedia} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
@@ -298,13 +298,18 @@ function trustedMedia(value) {
 }
 
 async function request(value, {media = false, headers = {}, attempts = 2, deadline, mediaTimeout = 12000} = {}) {
-  let url = new URL(value);
-  const origin = url.origin;
-  let status = 'timeout';
+  const requested = new URL(value);
+  const origin = requested.origin;
+  let status;
+  let providerReason='network error';
   for (let attempt = 0; attempt < attempts; attempt++) {
+    let url = requested;
     try {
       for (let redirects = 0; redirects < 4; redirects++) {
-        if ((!media && url.origin !== origin) || (media && !trustedMedia(url))) throw new Error('Unapproved redirect');
+        if ((!media && url.origin !== origin) || (media && !trustedMedia(url))) {
+          providerReason='redirect rejected';
+          break;
+        }
         const response = await fetch(url, {
           headers: {'user-agent': userAgent, ...headers},
           redirect: 'manual',
@@ -312,6 +317,7 @@ async function request(value, {media = false, headers = {}, attempts = 2, deadli
         });
         status = response.status;
         if (status >= 300 && status < 400 && response.headers.has('location')) {
+          if(redirects===3)providerReason='redirect rejected';
           url = new URL(response.headers.get('location'), url);
           await response.body?.cancel();
           continue;
@@ -322,15 +328,23 @@ async function request(value, {media = false, headers = {}, attempts = 2, deadli
         throw new Error('Transient provider response');
       }
       break;
-    } catch {
+    } catch(error) {
+      if(error.name==='TimeoutError'||error.name==='AbortError') providerReason='timed out';
       if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
-  throw new Error('Provider ' + new URL(value).hostname + ' unavailable (' + status + ')');
+  const failure=status>=400?'HTTP '+status:providerReason;
+  throw Object.assign(new Error('Provider '+requested.hostname+' unavailable ('+failure+')'),
+    {providerStatus:status,providerReason,providerFailure:requested.hostname+' '+failure});
 }
 
 async function json(base, params, options) {
-  return (await request(searchUrl(base, params), options)).json();
+  const response=await request(searchUrl(base, params), options);
+  try { return await response.json(); }
+  catch(error) {
+    if(!(error instanceof SyntaxError)) throw error;
+    throw Object.assign(new Error('Provider '+new URL(base).hostname+' returned invalid JSON'),{providerReason:'invalid API response'});
+  }
 }
 
 function commonsLocation(categories, description) {
@@ -764,7 +778,7 @@ async function buildAsset(source, kind, context, id) {
     const path = join(context.directory, saved.file);
     if (!new RegExp('^' + id + '\\.(?:jpg|png|webp|mp3|ogg|flac|wav|m4a|mp4|webm|ogv)$').test(saved.file)) throw new Error('Invalid cache name');
     const info = await stat(path);
-    if (info.size === saved.bytes && sha256(await readFile(path)) === saved.sha256) {
+    if (info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes && sha256(await readFile(path)) === saved.sha256) {
       return {...saved,...source,...(context.broadcast?{
         width:saved.width,height:saved.height,duration:saved.duration,bytes:saved.bytes,
       }:{}),path,url:'/cache/'+saved.file};
@@ -775,6 +789,7 @@ async function buildAsset(source, kind, context, id) {
     ? {attempts:1,deadline:context.clipDeadline,mediaTimeout:65000}
     : context.visualDeadline ? {attempts:1,deadline:context.visualDeadline} : {};
   const bytes = await maybeSeed(source) ?? await readResponseBytes(await request(source.mediaUrl,{media:true,...downloadOptions}));
+  if(bytes.length < (context.minimumVisualBytes??0)) throw new Error('The downloaded subject asset is smaller than 20 KB.');
   const digest = sha256(bytes);
   if (source.expectedHash && digest !== source.expectedHash) throw new Error('Curated asset no longer matches its verified checksum');
   const file = id + fileExtension(bytes, kind);
@@ -1084,17 +1099,18 @@ function pixabaySearch(root,base,{key,...params},options) {
 
 async function prepareBroadcastVisuals(project, settings, context, options) {
   const {emit}=options;
-  emit?.('Checking licensed footage first and photographs for remaining scenes');
+  emit?.('Checking licensed footage and photographs for the requested scenes');
   const helpers=universalHelpers(context);
+  const minimumVisualBytes=requiresMaleDeerMedia(project)?20_001:0;
   const result=await discoverUniversalVisuals(project,settings,{
     ...helpers,
     getPixabayJson:(base,params,request)=>pixabaySearch(options.root??process.cwd(),base,params,request),
     validateVisual:async (candidate,kind,deadline)=>{
       if(!uniqueCandidates([candidate]).length) return {reason:'quality'};
       try {
-        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,visualDeadline:deadline,clipDeadline:deadline})};
+        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,minimumVisualBytes,visualDeadline:deadline,clipDeadline:deadline})};
       } catch(error) {
-        return {reason:deadline.aborted?'unmeasured':error.visualRejection??'quality'};
+        return {reason:deadline.aborted?'unmeasured':error.visualRejection??'quality',failure:error.providerFailure};
       }
     },
   });

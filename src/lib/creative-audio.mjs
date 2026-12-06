@@ -1,12 +1,12 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync} from 'node:fs';
-import {mkdir, open, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, open, readFile, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {balanceProgram, binaries, measure, run} from './media.mjs';
 import {captionWords,planNarrationTimeline} from './broadcast-timing.mjs';
 import {framesPerSecond} from './scene-timing.mjs';
+import {normalizedSpeech,processCues,speechPython,synthesizeNarration} from './universal-audio.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
@@ -85,27 +85,6 @@ async function writeScore(plan, destination, broadcast) {
   return totalFrames / rate;
 }
 
-const speechCommand = Buffer.from([
-  "$ErrorActionPreference = 'Stop'",
-  'Add-Type -AssemblyName System.Speech',
-  '$synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()',
-  'try {',
-  "  $voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'en' }",
-  "  $voice = $voices | Where-Object { $_.VoiceInfo.Name -eq $env:WWS_CREATIVE_VOICE } | Select-Object -First 1",
-  '  if (-not $voice) { $voice = $voices | Select-Object -First 1 }',
-  "  if (-not $voice) { throw 'No enabled English voice.' }",
-  '  $synth.SelectVoice($voice.VoiceInfo.Name)',
-  '  $synth.Rate = [int]$env:WWS_CREATIVE_RATE',
-  '  $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:WWS_CREATIVE_NARRATION_MANIFEST | ConvertFrom-Json',
-  '  foreach ($cue in $manifest) {',
-  '    $synth.SetOutputToWaveFile($cue.destination)',
-  '    $synth.Speak([string]$cue.text)',
-  '    $synth.SetOutputToNull()',
-  '  }',
-  '  $voice.VoiceInfo.Name',
-  '} finally { $synth.Dispose() }',
-].join('\n'), 'utf16le').toString('base64');
-
 function voicePreset(project,plan,voice) {
   const prompt=[project.prompt,plan.style].join(' ');
   const genre=/\b(?:comedy|funny|humorous|skit|jokes?|laughing)\b/i.test(prompt)?'comedy'
@@ -115,95 +94,6 @@ function voicePreset(project,plan,voice) {
   const neural=['edge-tts','kokoro'].includes(voice.provider);
   return {...base,...voice,rate:limit(neural?voice.rate:undefined,base.rate,-20,20),
     pitch:limit(voice.provider==='edge-tts'?voice.pitch:undefined,base.pitch,-12,12)};
-}
-
-function speechPython() {
-  const venv=path.join(process.cwd(),'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
-  return process.env.WWS_TTS_PYTHON||(existsSync(venv)?venv:
-    (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
-}
-
-async function neuralSpeech(cues,work,preset,provider) {
-  const edge=provider==='edge-tts';
-  const name=edge?'edge':'kokoro';
-  const learned=preset.provider===provider&&
-    (edge?/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/:/^[ab][fm]_[a-z]+$/).test(preset.voiceName);
-  const voice=edge
-    ?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge)
-    :process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
-  const manifest=path.join(work,name+'-narration.json');
-  await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,scenes:cues.map(({text})=>text)}),'utf8');
-  try {
-    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts',name+'_narration.py'),manifest],{
-      windowsHide:true,timeout:edge?Math.min(725000,23000+cues.length*3000):Math.max(35000,10000+cues.length*7000),
-      maxBuffer:1024*1024,
-    });
-    const marks=JSON.parse(stdout);
-    if(!Array.isArray(marks)||marks.length!==cues.length) return {failed:true};
-    for(const [index,cue] of cues.entries()) {
-      cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
-      cue.words=marks[index];
-    }
-    return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
-      timingSource:edge?'edge-word-boundary':'kokoro-token-alignment'};
-  } catch(error) {
-    return {failed:edge||error.code!==78};
-  }
-}
-
-async function offlineSpeech(cues, work, preset) {
-  for(const cue of cues) {
-    cue.destination=path.join(work,'offline-'+cue.index+'.wav');
-    delete cue.words;
-  }
-  try {
-    if (process.platform !== 'win32') {
-      for (const cue of cues) {
-        await execute('espeak-ng', ['-s',String(Math.round(175*(1+preset.rate/100))),'-w',cue.destination,'--',cue.text], {timeout:10000});
-      }
-      return {voiceName:'eSpeak NG',voiceProvider:'espeak-ng',rate:preset.rate,pitch:0};
-    }
-    if (!process.env.SystemRoot) return null;
-    const manifest = path.join(work, 'narration-input.json');
-    await writeFile(manifest, JSON.stringify(cues), 'utf8');
-    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const {stdout} = await execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', speechCommand], {
-      env: {...process.env,WWS_CREATIVE_NARRATION_MANIFEST:manifest,WWS_CREATIVE_VOICE:String(preset.voiceName||''),
-        WWS_CREATIVE_RATE:String(Math.round(preset.rate/10))},
-      windowsHide: true,
-      timeout: 25000,
-      maxBuffer: 32 * 1024,
-    });
-    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10,pitch:0};
-  } catch {
-    return null;
-  }
-}
-
-async function normalizedSpeech(cue,work,tempo=1) {
-  const adjusted=tempo>1;
-  const output=path.join(work,(adjusted?'paced-':'pcm-')+cue.index+'.raw');
-  await run(binaries().ffmpeg,[...ffargs,
-    ...(adjusted?['-f','s16le','-ar',String(pcmRate),'-ac','1']:[]),'-i',adjusted?cue.pcm:cue.destination,
-    ...(adjusted?['-af','atempo='+tempo.toFixed(6)]:[]),'-ar',String(pcmRate),'-ac','1','-f','s16le',output],
-  {timeout:12000});
-  const pcm=await readFile(output);
-  if(pcm.length%2||pcm.length<pcmRate*.24) throw new Error('The speech provider returned an empty scene.');
-  let peak=0;
-  for(let offset=0;offset<pcm.length;offset+=38) {
-    peak=Math.max(peak,Math.abs(pcm.readInt16LE(offset)));
-  }
-  if(peak<75) throw new Error('The speech provider returned a silent scene.');
-  cue.pcm=output;
-  cue.durationMs=Math.ceil(pcm.length*1000/(pcmRate*2));
-}
-
-async function processCues(cues,processCue) {
-  const workers=await Promise.allSettled(Array.from({length:Math.min(cues.length,4)},async(_,worker)=>{
-    for(let index=worker;index<cues.length;index+=4) await processCue(cues[index]);
-  }));
-  const failure=workers.find(worker=>worker.status==='rejected');
-  if(failure) throw failure.reason;
 }
 
 async function alignLocalSpeech(cues,work) {
@@ -235,32 +125,10 @@ async function createNarration(project,plan,work,voice,timeline) {
   const cues=drafts.filter(cue=>cue.text);
   const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[]};
   const silent=/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i;
-  if(plan.narration===false||silent.test(project.prompt??'')||!cues.length) return empty;
+  if(plan.narration===false||silent.test(project.prompt??'')) return empty;
+  if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
   const preset=voicePreset(project,plan,voice);
-  const offlineOnly=process.env.WWS_OFFLINE_TTS==='1';
-  const options=offlineOnly?['kokoro','offline']
-    :preset.provider==='edge-tts'?['edge-tts','kokoro','offline']:['kokoro','edge-tts','offline'];
-  let provider;
-  for(const option of options) {
-    const result=option==='offline'?await offlineSpeech(cues,work,preset):await neuralSpeech(cues,work,preset,option);
-    if(result?.voiceProvider) {
-      try {
-        await processCues(cues,cue=>normalizedSpeech(cue,work));
-        provider=result;
-        break;
-      } catch {
-        empty.failures.push('tts-unavailable');
-        empty.recoveries.push('tts-switch');
-      }
-    } else if(result?.failed) {
-      empty.failures.push('tts-unavailable');
-      empty.recoveries.push('tts-switch');
-    }
-  }
-  if(!provider){
-    if(!empty.failures.length) empty.failures.push('tts-unavailable');
-    return empty;
-  }
+  const provider=await synthesizeNarration(cues,work,preset);
   const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
   const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;
   await processCues(cues,async cue=>{
@@ -332,34 +200,34 @@ function sfxEvents(plan,timings,fps,duration) {
   return events;
 }
 
-async function mixScore(score, scoreSeconds, narration, effects, duration, work) {
-  const {cues} = narration;
+async function mixScore(score, scoreSeconds, voiceTrack, effects, duration, work) {
   const {ffmpeg} = binaries();
   const inputArgs = ['-stream_loop', String(Math.ceil(duration / scoreSeconds) - 1), '-i', score];
   const fade = Math.min(0.35, duration * 0.1);
   const filters = [
-    '[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=' + duration
-      + ',volume=' + (cues.length ? ducking.bedGainDb : 0) + 'dB'
+    '[0:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=duration=' + duration
+      + ',volume=' + (voiceTrack ? ducking.bedGainDb : 0) + 'dB'
       + ',afade=t=in:d=' + fade + ',afade=t=out:st=' + (duration - fade) + ':d=' + fade + '[score]',
   ];
   let mix='[score]';
-  if (cues.length) {
-    const voiceTrack=await writePcmTrack(path.join(work,'narration-track.wav'),duration,cues);
+  if (voiceTrack) {
     inputArgs.push('-i',voiceTrack);
     filters.push('[1:a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
       + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4,asplit[sidechain][narration]');
     filters.push(`[score][sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
-    filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=first[program]');
+    filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=longest[program]');
     mix='[program]';
   }
   if(effects.length){
     const sfx=await writePcmTrack(path.join(work,'transition-fx.wav'),duration,effects);
     inputArgs.push('-i',sfx);
-    filters.push('['+(cues.length?2:1)+':a]aformat=channel_layouts=stereo,highpass=f=38,volume=-3dB[effects]');
+    filters.push('['+(voiceTrack?2:1)+':a]aformat=channel_layouts=stereo,highpass=f=38,volume=-3dB[effects]');
     filters.push(mix+'[effects]amix=inputs=2:normalize=0:duration=first[master]');
     mix='[master]';
   }
-  filters.push(mix+'alimiter=limit=0.78:level=disabled:latency=1[out]');
+  const exactSamples=Math.round(duration*pcmRate);
+  filters.push(mix+'alimiter=limit=0.78:level=disabled:latency=1,apad=whole_len='+exactSamples+
+    ',atrim=end_sample='+exactSamples+'[out]');
   const raw = path.join(work, 'creative-raw.flac');
   await run(ffmpeg, [...ffargs, '-abort_on', 'empty_output', ...inputArgs, '-filter_complex_threads', '2',
     '-filter_complex', filters.join(';'), '-map', '[out]', '-t', String(duration), '-c:a', 'flac', raw]);
@@ -383,12 +251,15 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
   const timeline=planNarrationTimeline(project,plan.scenes,fps);
-  const [scoreLength, narration] = await Promise.all([
-    writeScore(plan, score, broadcast),
-    createNarration(project, plan, work, voice, timeline),
-  ]);
+  const narration=await createNarration(project,plan,work,voice,timeline);
+  const voiceTrack=narration.cues.length
+    ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.cues) : null;
+  const voiceover=voiceTrack?{file:voiceTrack,bytes:(await stat(voiceTrack)).size,
+    verifiedCues:narration.cues.length,provider:narration.voiceProvider}:null;
+  if(voiceover&&voiceover.bytes<=10000) throw new Error('The verified voiceover file is undersized.');
+  const scoreLength=await writeScore(plan,score,broadcast);
   const effects=broadcast?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
-  const mixed = await mixScore(score, scoreLength, narration, effects, duration, work);
+  const mixed=await mixScore(score,scoreLength,voiceTrack,effects,duration,work);
   const preview = path.join(work, 'creative-preview.m4a');
   const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
@@ -405,7 +276,7 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
     return Number((peak / 32768).toFixed(4));
   });
   const hasNarration = narration.cues.length > 0;
-  return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,
+  return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,
     music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration,
       originalSfx:effects.length, sfxCues:[...new Set(effects.map(cue=>cue.kind))]},

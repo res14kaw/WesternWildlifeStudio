@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -7,6 +7,7 @@ import {createCreativeAudio} from '../src/lib/creative-audio.mjs';
 import {binaries, measure, probe, run} from '../src/lib/media.mjs';
 import {buildSceneTimings} from '../src/lib/scene-timing.mjs';
 import {captionWords,planNarrationTimeline} from '../src/lib/broadcast-timing.mjs';
+import {inspectSpeechPcm} from '../src/lib/universal-audio.mjs';
 
 test('measured narration determines contiguous frame boundaries and retains a gap before the next scene', () => {
   const marks=[{text:'Hello',startMs:110,endMs:370}];
@@ -45,6 +46,39 @@ test('uses valid source timestamps and identifies missing or non-monotonic bound
   assert.equal(captionWords('Here now',[],800).words.at(-1).endMs,800);
 });
 
+test('rejects undersized, silent, and recurring sine-wave narration', () => {
+  assert.throws(()=>inspectSpeechPcm(Buffer.alloc(5000)),/undersized/);
+  const samples=48000;
+  const audio=Buffer.alloc(2*samples);
+  assert.throws(()=>inspectSpeechPcm(audio),/silent/);
+  for(let index=0;index<samples;index++){
+    const beat=index%12000;
+    const envelope=Math.min(1,beat/480,(12000-beat)/480);
+    audio.writeInt16LE(Math.round(4000*Math.sin(2*Math.PI*440*index/samples)*envelope),index*2);
+  }
+  assert.throws(()=>inspectSpeechPcm(audio),/steady tone/);
+});
+
+test('missing speech providers prevent a score-only narrated export', {skip:process.platform!=='win32'}, async()=>{
+  const work=await mkdtemp(join(tmpdir(),'wws-missing-narration-'));
+  const originals={WWS_OFFLINE_TTS:process.env.WWS_OFFLINE_TTS,WWS_TTS_PYTHON:process.env.WWS_TTS_PYTHON,SystemRoot:process.env.SystemRoot};
+  process.env.WWS_OFFLINE_TTS='1';
+  process.env.WWS_TTS_PYTHON=join(work,'unavailable.exe');
+  delete process.env.SystemRoot;
+  try{
+    const project={productionMode:'universal_studio',format:'short',durationSeconds:5,prompt:'Male Deer'};
+    const plan={title:'Male Deer',scenes:[{heading:'A male deer is a buck.',durationSeconds:5}]};
+    await assert.rejects(createCreativeAudio(project,plan,work),{code:'NARRATION_UNAVAILABLE'});
+    await assert.rejects(stat(join(work,'generated-score.wav')),{code:'ENOENT'});
+  }finally{
+    for(const [name,value] of Object.entries(originals)){
+      if(value===undefined) delete process.env[name];
+      else process.env[name]=value;
+    }
+    await rm(work,{recursive:true,force:true});
+  }
+});
+
 test('creative soundtrack stays within the render limits after AAC encoding', {timeout: 60000}, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wws-creative-audio-test-'));
   const previousOffline=process.env.WWS_OFFLINE_TTS;
@@ -79,6 +113,10 @@ test('creative soundtrack stays within the render limits after AAC encoding', {t
     assert.equal(audio.sceneTimings.length,7);
     assert.equal(audio.sceneTimings.at(-1).endFrame,1800);
     assert.equal(audio.music.originalSfx,3);
+    assert.equal(audio.music.ducking,true);
+    assert.equal(audio.voiceover.verifiedCues,3);
+    assert.ok(audio.voiceover.bytes>10000);
+    assert.equal((await stat(audio.voiceover.file)).size,audio.voiceover.bytes);
     if (process.platform==='win32' && audio.voiceProvider==='windows-sapi') {
       assert.ok([0,2,4].every(index=>audio.sceneTimings[index].voiceDurationMs>0&&audio.sceneTimings[index].words.length));
       assert.equal(audio.sceneTimings[1].voiceStartMs,null);

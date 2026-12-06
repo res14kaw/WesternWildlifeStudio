@@ -186,15 +186,19 @@ export function seoFor(project,assets) {
       const footage=assets.clips??[];
       const photos=assets.photos??[];
       const illustratedLabel=plan.fictional?'Animated Story':'Illustrated Video';
-      const mediaType=footage.length?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
-      const treatment=footage.length?'with licensed illustrative footage and original graphics':'with original graphics'+(photos.length?' and licensed photographs':'');
+      const sourced=project.requiresSubjectVisuals&&(footage.length||photos.length);
+      const mediaType=footage.length||sourced?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
+      const realMedia=[footage.length?'footage':null,photos.length?'photographs':null].filter(Boolean).join(' and ');
+      const treatment=sourced?'with licensed '+realMedia:
+        footage.length?'with licensed illustrative footage and original graphics':'with original graphics'+(photos.length?' and licensed photographs':'');
       const outline=[...new Set(plan.scenes.map(scene=>scene.heading).filter(Boolean))].slice(0,8).join(' · ');
       const sources=[['Footage credits',footage],['Photograph credits',photos]].flatMap(([heading,items])=>
         items.length?[heading+'\n'+[...new Set(items.map(sourceLine))].join('\n')]:[]);
       const shareAlike=[...footage,...photos].some(asset=>asset.shareAlike)?
         'Adaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
       const soundtrack=assets.generatedAudio?.narration?'Computer-generated narration and an original score.':'Original score.';
-      const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike].filter(Boolean).join('\n\n');
+      const references=sourced&&plan.references?.length?'Research\n'+plan.references.map(({title,url})=>title+' — '+url).join('\n'):'';
+      const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike,references].filter(Boolean).join('\n\n');
       return {title:project.metadataEdits?.title||(name+' | '+mediaType).slice(0,100),
         description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
         tags:[name,mediaType.toLowerCase(),'Quiet Interval'],chapters:''};

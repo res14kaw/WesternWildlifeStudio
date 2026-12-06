@@ -5,7 +5,9 @@ import {
   Network, Orbit, Palette, PawPrint, Plane, Rocket, Ship, Sparkles, Sun, TrainFront, TreePine, Utensils, Waves, Wind,
 } from 'lucide-react';
 import {AbsoluteFill, Easing, Img, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {useMemo} from 'react';
 import {BrandMark, BroadcastGrade, BroadcastMedia, clipWindow, clipsFor, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
+import {subjectVisualShots} from './subject-media.mjs';
 
 const palettes = {
   editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
@@ -326,11 +328,12 @@ function broadcastAsset(assets, scene, sceneSeconds) {
   return clip?{asset:clip,clip:true}:{asset:photos.find(matches) || (scene.beatType==='hook'||!scene.sceneId?photos.find(unassigned):null),clip:false};
 }
 
-function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
+function BroadcastCaptions({scene,timing,elapsedMs,palette,useEstimatedWords}) {
   const words=timing?.words;
   const exact=['edge-word-boundary','kokoro-token-alignment','whisper-word-alignment',
     'edge-word-boundary-retimed','kokoro-token-alignment-retimed'].includes(timing?.timingSource);
-  if (!exact||!words?.length) return scene.narrationText || scene.caption;
+  const estimated=useEstimatedWords&&timing?.timingSource==='estimated';
+  if ((!exact&&!estimated)||!words?.length) return scene.narrationText || scene.caption;
   const time=elapsedMs-timing.voiceStartMs;
   const active=words.findIndex(({startMs,endMs})=>time>=startMs&&time<endMs);
   const preceding=words.findLastIndex(({startMs})=>time>=startMs);
@@ -342,12 +345,12 @@ function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
   }}>{index?' ':''}{text.trim()}</span>);
 }
 
-function BroadcastShot({project,scene,assets,elapsed,span,thumbnail,hold,plan,palette,title}) {
+function BroadcastShot({project,scene,assets,subjectVisual,elapsed,span,thumbnail,hold,plan,palette,title}) {
   const {fps,width,height}=useVideoConfig();
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
   const smooth=Easing.bezier(.3,.22,.38,.96)(phase);
-  const {asset,clip}=broadcastAsset(assets,scene,span/fps);
+  const {asset,clip}=subjectVisual??broadcastAsset(assets,scene,span/fps);
   const camera=scene.cameraMotion;
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*4;
   const zoom=camera==='pull-back'?1.095-smooth*.075:camera==='hold'?1.015:1.02+smooth*.065;
@@ -393,6 +396,10 @@ function BroadcastVideo({project,assets,thumbnail}) {
   const {scenes}=plan;
   const title=plan.title||project.subject||'';
   const palette=palettes[plan.style]||palettes.editorial;
+  const strictShots=useMemo(()=>{
+    if(!project.requiresSubjectVisuals) return null;
+    return scenes.every(scene=>scene.subjectVisual)?scenes.map(scene=>scene.subjectVisual):subjectVisualShots(project,assets);
+  },[project,assets,scenes]);
   const timings=assets.generatedAudio?.sceneTimings ?? [];
   const timingTotal=timings.at(-1)?.endFrame;
   const speed=timingTotal&&timings.length===scenes.length?durationInFrames/timingTotal:0;
@@ -410,20 +417,25 @@ function BroadcastVideo({project,assets,thumbnail}) {
         config:{damping:22,stiffness:170,mass:.7,overshootClamping:true}}))) : 1;
   const slide=transition==='whip-pan'?`translateX(${(1-enter)*10}%)`:
     transition==='zoom-punch'?`scale(${1+(1-enter)*.09})`:undefined;
-  const showSpeech=scene.narrationText||timings[index]?.text||scene.caption;
+  const speech=timings[index];
+  const elapsedMs=frame*1000/fps;
+  const speaksNow=!strictShots||!speech||(speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70&&
+    elapsedMs<=speech.voiceStartMs+speech.voiceDurationMs+180);
+  const showSpeech=speaksNow&&(scene.narrationText||speech?.text||scene.caption);
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
-    {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={scenes[index-1]} assets={assets} elapsed={ends(index-1)-boundaries(index-1)}
+    {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={scenes[index-1]} assets={assets}
+      subjectVisual={strictShots?.[index-1]} elapsed={ends(index-1)-boundaries(index-1)}
       span={ends(index-1)-boundaries(index-1)} thumbnail={false} hold plan={plan} palette={palette} title={title} />}
     <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter,transform:slide}}>
       <BroadcastShot project={project} scene={scene} assets={assets} elapsed={elapsed} span={span} thumbnail={thumbnail}
-        plan={plan} palette={palette} title={title} />
+        subjectVisual={strictShots?.[index]} plan={plan} palette={palette} title={title} />
     </Sequence>
     {!thumbnail&&showSpeech&&<div style={{
       position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,
       maxWidth:height>width?810:1340,width:'fit-content',boxSizing:'border-box',padding:'16px 22px',borderRadius:15,
       background:'#0b1018e8',color:palette.text,fontFamily:sans,fontWeight:770,
       fontSize:height>width?50:52,lineHeight:1.15,textWrap:'pretty',
-    }}><BroadcastCaptions scene={scene} timing={timings[index]} elapsedMs={frame*1000/fps} palette={palette} /></div>}
+    }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} useEstimatedWords={Boolean(strictShots)} /></div>}
   </AbsoluteFill>;
 }
 

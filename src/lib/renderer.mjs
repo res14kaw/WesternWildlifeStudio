@@ -2,13 +2,14 @@ import {bundle} from '@remotion/bundler';
 import {renderMedia,renderStill,selectComposition} from '@remotion/renderer';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync} from 'node:fs';
-import {access,copyFile,link,mkdir,mkdtemp,readdir,rename,rm,rmdir,writeFile} from 'node:fs/promises';
+import {createReadStream,existsSync} from 'node:fs';
+import {access,copyFile,link,mkdir,mkdtemp,readdir,rename,rm,rmdir,stat,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
+import {localVisualPath,subjectVisualShots} from '../video/subject-media.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -47,6 +48,7 @@ export function compositionId(project) {
 function renderingProps(project) {
   const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
     watermark,coverTitle,coverSide}=project;
+  const requiresSubjectVisuals=productionMode==='universal_studio'&&project.requiresSubjectVisuals===true;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
     ...record,url:new URL(record.url,origin).href,
@@ -56,16 +58,42 @@ function renderingProps(project) {
   const clips=(project.assets.clips??[]).map(toPublic);
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
-  const generated=project.assets.generatedPlan?{generatedPlan:project.assets.generatedPlan,generatedAudio:project.assets.generatedAudio}:{};
+  const {generatedPlan,generatedAudio}=project.assets;
+  const boundPlan=requiresSubjectVisuals?{
+    ...generatedPlan,
+    scenes:subjectVisualShots(project,{...project.assets,photos,clips}).map(({asset,clip},index)=>({
+      ...generatedPlan.scenes[index],subjectVisual:{asset,clip},
+    })),
+  }:generatedPlan;
+  const generated=boundPlan?{generatedPlan:boundPlan,generatedAudio}:{};
   return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
-    watermark,coverTitle,coverSide},
+    watermark,coverTitle,coverSide,...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
-function revision(project) {
+async function verifySubjectVisualFiles(props) {
+  if(!props.project.requiresSubjectVisuals) return;
+  const used=new Map(props.assets.generatedPlan.scenes.map(({subjectVisual:{asset}})=>[asset.url,asset]));
+  await Promise.all([...used.values()].map(async asset=>{
+    const relative=localVisualPath(asset.url);
+    if(!relative) throw new Error('A subject visual points outside the local cache. Reprepare the project.');
+    const file=path.join(root,'public/cache',relative);
+    const unavailable=()=>new Error('A verified subject visual is missing or changed in the local cache: '+path.basename(file)+'. Reprepare the project.');
+    const info=await stat(/*turbopackIgnore: true*/ file).catch(error=>{
+      if(error.code==='ENOENT') throw unavailable();
+      throw error;
+    });
+    if(!info.isFile()||info.size!==asset.bytes) throw unavailable();
+    const digest=createHash('sha256');
+    for await(const chunk of createReadStream(/*turbopackIgnore: true*/ file)) digest.update(chunk);
+    if(digest.digest('hex')!==asset.sha256) throw unavailable();
+  }));
+}
+
+function revision(project,props=renderingProps(project)) {
   const template=project.productionMode==='universal_studio'?broadcastProfile:
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
-  return createHash('sha256').update(template).update(JSON.stringify(renderingProps(project))).digest('hex').slice(0,18);
+  return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
 
 function options(inputProps) {
@@ -73,13 +101,15 @@ function options(inputProps) {
 }
 
 export async function thumbnail(project,work) {
-  const target=path.join(root,'public/cache',project.id,'thumbnail-'+revision(project)+'.png');
+  const props=renderingProps(project);
+  await verifySubjectVisualFiles(props);
+  const target=path.join(root,'public/cache',project.id,'thumbnail-'+revision(project,props)+'.png');
   await mkdir(path.dirname(target),{recursive:true});
   try{await access(target);return '/cache/'+project.id+'/'+path.basename(target);}
   catch{}
   const temp=path.join(work,'thumbnail.png');
   const serveUrl=await serveBundle();
-  const render=options(renderingProps(project));
+  const render=options(props);
   const composition=await selectComposition({serveUrl,id:'WildlifeThumbnail',...render});
   await renderStill({serveUrl,composition,...render,imageFormat:'png',output:temp});
   await rename(temp,target);
@@ -187,10 +217,11 @@ async function visualMaster(project,work,emit) {
 
 async function renderBroadcast(project,work,emit) {
   if (!project.assets.generatedPlan?.scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
-  const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
-  const programName='program-'+revision(project)+'.flac';
-  await copyFile(audio,path.join(root,'public/cache',project.id,programName));
   const props=renderingProps(project);
+  await verifySubjectVisualFiles(props);
+  const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
+  const programName='program-'+revision(project,props)+'.flac';
+  await copyFile(audio,path.join(root,'public/cache',project.id,programName));
   props.assets.programUrl=origin+'/cache/'+project.id+'/'+programName;
   const serveUrl=await serveBundle();
   const render=options(props);
@@ -286,7 +317,7 @@ export async function exportProject(project,work,emit) {
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
-    ...(project.assets.generatedPlan?{generatedMedia:{plan:project.assets.generatedPlan,
+    ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast&&project.requiresSubjectVisuals?renderingProps(project).assets.generatedPlan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
       .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds})=>

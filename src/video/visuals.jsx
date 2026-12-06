@@ -1,4 +1,7 @@
 import {AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, staticFile, useVideoConfig} from 'remotion';
+import {clipWindow} from './subject-media.mjs';
+
+export {clipWindow} from './subject-media.mjs';
 
 export const colors = {
   deep: '#081613',
@@ -22,13 +25,6 @@ export function photosFor(assets) {
 
 export function clipsFor(assets) {
   return (assets?.clips ?? []).filter((asset) => Boolean(asset?.url) && clipWindow(asset).seconds >= 2);
-}
-
-export function clipWindow(asset) {
-  const duration = Number(asset?.durationSeconds ?? asset?.duration) || 0;
-  const start = Math.min(duration, Math.max(0, Number(asset?.inPointSeconds) || 0));
-  const end = Math.max(start, Math.min(duration, Number(asset?.outPointSeconds) || duration));
-  return {start, seconds: end - start};
 }
 
 export function locationName(location) {

@@ -1,9 +1,10 @@
-import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {isMaleDeerSubject,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const maxBytes = 24 * 1024 * 1024;
 const stockWatermark = /\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i;
 const wikimediaAgent = 'WesternWildlifeStudio/1.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)';
 const commonsApi = 'https://commons.wikimedia.org/w/api.php';
+const wikipediaApi = 'https://en.wikipedia.org/w/api.php';
 const openverseApi = 'https://api.openverse.org/v1/images/';
 const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
@@ -23,6 +24,16 @@ const westernLowlandGorilla = /\b(?:western lowland gorillas?|gorilla g(?:orilla
 const unsuitableInfantScene = /\b(?:baby showers?|dolls?|toys?|baby (?:powder|shampoo|product)|nude|naked|nudity|medical procedure|hearing test|auditory technician|infant scales?|babies being weighed|size comparison|autopsy|dragged|abuse|abused|crying|injured|sick|terracotta|votive|statues?|statuettes?|engravings?|etchings?|paintings?|plaquettes?|nativity|advertisements?|out of focus|blur in photography)\b/i;
 const infantClothing = /\b(?:clothed|fully dressed|baby clothing|dress|outfit|onesies?|swaddl\w*|wrapped in (?:a |the )?blanket)\b/i;
 const animalInfant = /\b(?:animals?|gorillas?|monkeys?|apes?|dogs?|cats?|bears?|hippos?|elephants?|lions?|otters?|squirrels?|rabbits?|pupp(?:y|ies)|kittens?|cubs?|chicks?|hatchlings?|birds?)\b/i;
+const deerSubject = /\b(?:deer|cervids?|cervus|odocoileus|dama dama|whitetails?)\b/i;
+const maleDeerEvidence = /\b(?:male|males|bucks?|stags?|harts?)\b/i;
+const nonDeerPhoto = /\b(?:etchings?|engravings?|paintings?|drawings?|illustrations?|line art|woodcuts?|prints?|statues?|sculptures?|skulls?|antler sheds?|stag beetles?|car emblems?|Pearson Scott Foresman)\b/i;
+const deerTaxa = [
+  {label:'White-tailed deer',match:/\b(?:white[ -]?tailed|white[ -]?tail|odocoileus virginianus)\b/i},
+  {label:'Mule deer',match:/\b(?:mule deer|mule buck|odocoileus hemionus)\b/i},
+  {label:'Red deer',match:/\b(?:red deer|red stag|cervus elaphus)\b/i},
+  {label:'Fallow deer',match:/\b(?:fallow deer|fallow buck|dama dama)\b/i},
+  {label:'Sika deer',match:/\b(?:sika deer|cervus nippon)\b/i},
+];
 const ignoredWords = new Set(['about','ambient','ambience','and','at','based','calming','cinematic','creature','footage',
   'for','from','in','make','nasa','nature','noaa','of','on','over','photo','photograph','relaxing','short','the','under','video','with','wildlife']);
 
@@ -61,6 +72,28 @@ function matchesAll(tokenSet, sample) {
   return tokenSet.length > 0 && tokenSet.every(token => sample.has(token));
 }
 
+export function requiresMaleDeerMedia(intent) {
+  return [intent.primarySubject,intent.primary_subject,intent.subject,intent.prompt].some(isMaleDeerSubject);
+}
+
+function providerFailure(error) {
+  const status=error?.providerStatus;
+  if(Number.isInteger(status)&&status>=400&&status<=599) return 'HTTP '+status;
+  if(['timed out','network error','redirect rejected','invalid API response'].includes(error?.providerReason)) {
+    return error.providerReason;
+  }
+  return error?.name==='TimeoutError'||error?.name==='AbortError'?'timed out':'request failed';
+}
+
+export function describeVisualSearchFailure(discovery=[]) {
+  const failures=[...new Set(discovery.flatMap(row=>[
+    ...(row.failure?[row.provider+' '+row.failure]:[]),...(row.downloadFailures??[]),
+  ]))];
+  const sources=[...new Set(discovery.map(row=>row.provider))];
+  return failures.length?'Provider errors: '+failures.join(', ')+'.'
+    :sources.length?'Searched '+sources.join(', ')+' without enough verified subject media.':'No source results were returned.';
+}
+
 function queryProfile(intent, plain) {
   const rawSubject = plain(intent.primarySubject ?? intent.primary_subject ?? intent.subject ?? '');
   const setting = plain(intent.setting ?? intent.settingContext ?? intent.setting_context ?? '');
@@ -74,25 +107,30 @@ function queryProfile(intent, plain) {
     return withoutSound.replace(livelyInfant?/\b(?:human|funny|laugh\w*|giggl\w*|smil\w*|grinn\w*)\b/gi:/\bhuman\b/gi,' ')
       .replace(/\s+/g,' ').trim() || value;
   };
-  const subject = asVisual(rawSubject);
+  const maleDeer=requiresMaleDeerMedia(intent);
+  const deerTaxon=maleDeer?deerTaxa.find(taxon=>taxon.match.test([intent.prompt,rawSubject].join(' '))):null;
+  const subject = maleDeer?(deerTaxon?deerTaxon.label+' male':'Male deer'):asVisual(rawSubject);
   const eagleIsBird = words(subject).includes('eagle') && !nonBirdEagle.test(rawSubject+' '+setting+' '+(intent.prompt ?? ''));
   // The reference recording for a general gorilla brief documents western lowland gorillas.
   const westernGorillaReference = /^gorillas?$/i.test(norm(subject)) && !/\b(?:eastern|mountain|cross river)\b/i.test(intent.prompt ?? '');
   const alternates = sourceQueries.map(value => asVisual(plain(typeof value === 'string' ? value : value.text ?? value.query)))
     .filter(query => query.length > 2);
   const infantPortrait = isBaby && coreInfantSubject(subject);
-  const additions = eagleIsBird ? ['eagle bird of prey','eagle bird'] :
+  const additions = maleDeer ? (deerTaxon?[subject,deerTaxon.label+' stag',deerTaxon.label+' buck']:
+    ['male deer','stag deer','white-tailed deer buck','deer wildlife']) :
+    eagleIsBird ? ['eagle bird of prey','eagle bird'] :
     westernGorillaReference ? ['western lowland gorilla','Gorilla gorilla gorilla'] :
       (livelyInfant ? ['smiling infant','laughing baby','happy baby portrait'] :
         infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
   const preferred=intent.productionMode===UNIVERSAL_STUDIO&&Array.isArray(intent.preferredVisualQueries)
     ? intent.preferredVisualQueries.slice(0,2).map(value=>asVisual(plain(value))) : [];
-  const queries = [...new Map([...preferred,...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
+  const queries = [...new Map([...(maleDeer?[]:preferred),...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
   const wordVariants = [subject,...queries].map(words).filter(list => list.length > 0);
   const core = words(subject);
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
   return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,
+    maleDeer,deerTaxon,
     illustrated:intent.productionMode===UNIVERSAL_STUDIO,
     explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
 }
@@ -107,6 +145,17 @@ function qualifies(candidate, profile) {
       excluded.test(candidate.label + ' ' + description) || unsuitable.test(candidate.label + ' ' + description)) return [];
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
   const metadata = [lead,description,candidate.keywords].join(' ');
+  if(profile.maleDeer) {
+    const deer=norm(metadata);
+    const location=norm(profile.location);
+    const photographedAt=norm([candidate.location,lead,description].join(' '));
+    if(!deerSubject.test(deer)||!maleDeerEvidence.test(deer)||nonDeerPhoto.test(deer+' '+candidate.credit)||
+        (profile.deerTaxon&&!profile.deerTaxon.match.test(deer))||
+        (location&&!(' '+photographedAt+' ').includes(' '+location+' '))) return [];
+    const score=25+Number(maleDeerEvidence.test(lead))*18+Number(deerSubject.test(lead))*12+
+      Number(Math.max(candidate.width,candidate.height)>=1920)*5+Number(!candidate.shareAlike)*10;
+    return [{...candidate,score,visualMatch:'subject-matched'}];
+  }
   const tokens = new Set(words(lead));
   const title = new Set(words(candidate.label));
   if (profile.eagleIsBird && (nonBirdEagle.test(lead) || !birdEagle.test(lead+' '+(candidate.keywords ?? '')))) return [];
@@ -216,12 +265,13 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
   const selection = referenceTitles ? {titles:referenceTitles.join('|')} : {
     generator:'search',gsrnamespace:6,gsrlimit:18,gsrsearch:query+' filetype:'+(kind === 'photo' ? 'bitmap' : 'video')+hdFilter,
   };
-  const photoSize = kind === 'photo' && profile.isBaby ? {iiurlwidth:1920} : {};
+  const photoSize = kind === 'photo' && (profile.isBaby||profile.maleDeer) ? {iiurlwidth:1920} : {};
   const body = await getJson(commonsApi,{
-    action:'query',format:'json',formatversion:2,...selection,...photoSize,prop:'imageinfo',
+    action:'query',format:'json',formatversion:2,redirects:1,...selection,...photoSize,prop:'imageinfo',
     iiprop:'url|size|mime|extmetadata',
     iiextmetadatafilter:'LicenseUrl|LicenseShortName|Artist|Credit|ImageDescription|Restrictions|Categories',
   },{...options,headers:{'user-agent':wikimediaAgent}});
+  if(body.error) throw Object.assign(new Error('Commons rejected the media query.'),{providerReason:'invalid API response'});
   const selected = [...(body.query?.pages ?? [])].sort((a,b)=>(a.index ?? 99)-(b.index ?? 99)).flatMap(page => {
     const info = page.imageinfo?.[0], meta = info?.extmetadata;
     if (!meta || meta.Restrictions?.value || !eligibleDimensions(kind,info.width,info.height,options)) return [];
@@ -230,7 +280,9 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
     const source = info.descriptionurl;
     const thumbnail = kind === 'photo' && photoSize.iiurlwidth && dimensions(kind,info.thumbwidth,info.thumbheight)
       ? cleanCommonsMedia(info.thumburl) : null;
-    const mediaUrl=thumbnail ?? cleanCommonsMedia(info.url);
+    // Keep ordinary dereferenceable originals. Use a derivative for files above the download cap.
+    const useThumbnail=Boolean(thumbnail&&(!profile.maleDeer||info.size>maxBytes));
+    const mediaUrl=useThumbnail?thumbnail:cleanCommonsMedia(info.url);
     if (!safeUrl(source,'commons.wikimedia.org') || !mediaUrl) return [];
     const license = commonsLicense(meta,source,openLicense);
     if (!license) return [];
@@ -243,8 +295,8 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
     const fieldExcerpt=clipPresentation({equivalence:'commons-video-'+clipReference,duration:info.duration});
     return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
       keywords:plain(meta.Categories?.value),fileTitle:page.title,location:commonsPlace(description),...fieldExcerpt,
-      width:thumbnail?info.thumbwidth:info.width,height:thumbnail?info.thumbheight:info.height,
-      bytes:thumbnail?undefined:info.size,duration:info.duration,
+      width:useThumbnail?info.thumbwidth:info.width,height:useThumbnail?info.thumbheight:info.height,
+      bytes:useThumbnail?undefined:info.size,duration:info.duration,
       ...(clipReference ? {equivalence:'commons-video-'+clipReference} : {}),
     },profile);
   });
@@ -263,6 +315,21 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
       bytes:Number.isFinite(best.bandwidth)&&Number.isFinite(src.duration)?Math.ceil(best.bandwidth*src.duration/8):undefined}] : [];
   });
   return [...direct,...smaller];
+}
+
+async function wikipediaLeadImages(profile,tools,options) {
+  const titles=profile.maleDeer
+    ? (profile.deerTaxon?[profile.deerTaxon.label]:['Deer','White-tailed deer','Mule deer','Red deer'])
+    : [profile.subject];
+  const body=await tools.getJson(wikipediaApi,{
+    action:'query',format:'json',formatversion:2,redirects:1,titles:titles.join('|'),
+    prop:'pageimages',piprop:'name',pilicense:'free',pilimit:titles.length,
+  },{...options,headers:{'user-agent':wikimediaAgent}});
+  if(body.error) throw Object.assign(new Error('Wikipedia rejected the page-image query.'),{providerReason:'invalid API response'});
+  const files=[...new Set((body.query?.pages??[]).map(page=>page.pageimage).filter(file=>
+    typeof file==='string'&&/^[^|#<>\\]{1,210}\.(?:jpe?g|png|webp)$/i.test(file))
+    .map(file=>'File:'+file.replace(/_/g,' ')))];
+  return files.length?commons('photo',profile.subject,profile,tools,options,files):[];
 }
 
 async function openverse(query, profile, tools, options) {
@@ -461,7 +528,7 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
   const primary=profile.queries[0]??profile.subject;
   const pexelsKey=settings.pexels??settings.pexelsKey??settings.pexelsApiKey;
   const pixabayKey=settings.pixabay??settings.pixabayKey??settings.pixabayApiKey;
-  for(const {query,sceneIds} of sceneLookups(intent,kind)) {
+  for(const {query,sceneIds} of profile.maleDeer?[]:sceneLookups(intent,kind)) {
     const pending=sceneIds.filter(id=>!skipSceneIds.has(id));
     if(!pending.length||norm(query)===norm(primary)) continue;
     const focused=queryProfile({...intent,primarySubject:query,visualQueries:[query],preferredVisualQueries:[],setting:''},tools.plain);
@@ -470,7 +537,12 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
   }
   // Wikimedia's search is also keyless for video. Openverse supplies photographs.
   const variants=profile.queries.slice(0,3).map(query=>query.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu,' ').trim()).filter(Boolean);
-  if(variants.length) {
+  if(profile.maleDeer) {
+    for(const query of profile.queries.slice(0,4)) {
+      const scopedQuery=profile.location?query+' '+profile.location:query;
+      job('Wikimedia Commons',scopedQuery,opts=>commons(kind,scopedQuery,profile,tools,opts));
+    }
+  } else if(variants.length) {
     const query=variants.length===1?variants[0]:'('+variants.map(value=>'('+value+')').join(' OR ')+')';
     job('Wikimedia Commons',query,opts=>commons(kind,query,profile,tools,opts));
     const head=profile.core.at(-1);
@@ -479,6 +551,7 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
     }
   }
   if(kind==='photo') {
+    job('Wikipedia PageImages',primary,opts=>wikipediaLeadImages(profile,tools,opts));
     if(profile.infantPortrait&&!profile.livelyInfant&&!profile.settingTokens.length) {
       job('Wikimedia Commons','documented newborn infant portrait',
         opts=>commons(kind,primary,profile,tools,opts,infantPhotoReferences));
@@ -487,7 +560,7 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
       job('Openverse',query,opts=>openverse(query,profile,tools,opts));
     }
   }
-  job('NASA Image and Video Library',primary,opts=>nasa(primary,kind,profile,tools,opts));
+  if(!profile.maleDeer)job('NASA Image and Video Library',primary,opts=>nasa(primary,kind,profile,tools,opts));
   if(pexelsKey)job('Pexels',primary,opts=>pexels(primary,kind,pexelsKey,profile,tools,opts));
   if(pixabayKey)job('Pixabay',primary,opts=>pixabay(primary,kind,pixabayKey,profile,tools,opts));
   return Promise.all(sourceJobs.map(async ({provider,query,find,sceneIds})=>{
@@ -496,14 +569,15 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
       const assets=(await find({...options,quality})).filter(asset=>
         ['subject-matched','documented-light-emission'].includes(asset.visualMatch));
       return {provider,kind,query,assets,sceneIds,state:'searched',...quality};
-    } catch {
-      return {provider,kind,query,assets:[],sceneIds,state:'unavailable',...quality};
+    } catch(error) {
+      return {provider,kind,query,assets:[],sceneIds,state:'unavailable',failure:providerFailure(error),...quality};
     }
   }));
 }
 
-async function verifyBroadcastRows(rows,kind,tools,limit) {
+async function verifyBroadcastRows(rows,kind,tools,limit,timeout=kind==='clip'?22000:11000) {
   const attempts=new Map();
+  const downloadFailures=new Map();
   const candidates=new Map();
   for(const row of rows) {
     for(const asset of row.assets) {
@@ -515,7 +589,7 @@ async function verifyBroadcastRows(rows,kind,tools,limit) {
   const ranked=rank([...candidates.values()]).slice(0,kind==='clip'?7:9);
   const selected=[];
   const covered=new Set();
-  const deadline=AbortSignal.timeout(kind==='clip'?22000:11000);
+  const deadline=AbortSignal.timeout(timeout);
   while(ranked.length&&selected.length<limit&&!deadline.aborted) {
     const next=ranked.findIndex(item=>item.sceneIds.some(id=>!covered.has(id)));
     const [candidate]=ranked.splice(Math.max(0,next),1);
@@ -523,6 +597,7 @@ async function verifyBroadcastRows(rows,kind,tools,limit) {
       ? await tools.validateVisual(candidate,kind,deadline)
       : {asset:(await tools.validate([candidate],kind,1))[0],reason:'quality'};
     attempts.set(candidate.mediaUrl,verification.asset?'verified':verification.reason??'quality');
+    if(verification.failure)downloadFailures.set(candidate.mediaUrl,verification.failure);
     if(!verification.asset) continue;
     candidate.sceneIds.forEach(id=>covered.add(id));
     const duplicate=selected.find(item=>item.sha256&&item.sha256===verification.asset.sha256);
@@ -530,10 +605,11 @@ async function verifyBroadcastRows(rows,kind,tools,limit) {
     else selected.push({...verification.asset,sceneIds:candidate.sceneIds,
       ...(kind==='clip'?{durationSeconds:verification.asset.duration}: {})});
   }
-  return {selected,covered,discovery:rows.map(({provider,query,assets,state,lowResolutionRejected,qualityRejected})=>{
+  return {selected,covered,discovery:rows.map(({provider,query,assets,state,failure,lowResolutionRejected,qualityRejected})=>{
     const outcomes=[...new Set(assets.map(item=>item.mediaUrl))].map(url=>attempts.get(url));
+    const downloadErrors=[...new Set(assets.map(item=>downloadFailures.get(item.mediaUrl)).filter(Boolean))];
     const verifiedMatches=outcomes.filter(value=>value==='verified').length;
-    return {provider,kind,query,state,possibleMatches:assets.length,
+    return {provider,kind,query,state,...(failure?{failure}:{}),...(downloadErrors.length?{downloadFailures:downloadErrors}:{}),possibleMatches:assets.length,
       verifiedMatches:verifiedMatches||(state==='searched'&&outcomes.every(value=>value&&value!=='unmeasured')?0:null),
       hdMatches:kind==='clip'?verifiedMatches:0,
       lowResolutionRejected:lowResolutionRejected+outcomes.filter(value=>value==='low-resolution').length,
@@ -541,14 +617,10 @@ async function verifyBroadcastRows(rows,kind,tools,limit) {
   })};
 }
 
-async function discoverBroadcastVisuals(intent,settings,tools,profile) {
-  const clipRows=await broadcastCatalogRows(intent,profile,'clip',settings,tools);
-  const clips=await verifyBroadcastRows(clipRows,'clip',tools,3);
-  const hasCoverage=(intent.generatedPlan?.scenes??[]).every(scene=>clips.covered.has(scene.sceneId));
-  if(clips.selected.length>=3&&hasCoverage) return {clips:clips.selected,photos:[],discovery:clips.discovery};
-  const photoRows=await broadcastCatalogRows(intent,profile,'photo',settings,tools,clips.covered);
+async function verifiedBroadcastPhotos(intent,settings,tools,profile,covered) {
+  const photoRows=await broadcastCatalogRows(intent,profile,'photo',settings,tools,covered);
   const primary=profile.queries[0]??profile.subject;
-  let photos=await verifyBroadcastRows(photoRows,'photo',tools,4);
+  let photos=await verifyBroadcastRows(photoRows,'photo',tools,4,profile.maleDeer?22000:11000);
   if(!photos.selected.length&&primary&&tools.getText) {
     const result=await duckDuckGoCommons(primary,profile,tools).catch(()=>({assets:[],state:'unavailable'}));
     const verified=await verifyBroadcastRows([{...result,provider:'DuckDuckGo Commons discovery',query:primary,
@@ -556,6 +628,20 @@ async function discoverBroadcastVisuals(intent,settings,tools,profile) {
     'photo',tools,4);
     photos={selected:verified.selected,discovery:[...photos.discovery,...verified.discovery]};
   }
+  return photos;
+}
+
+async function discoverBroadcastVisuals(intent,settings,tools,profile) {
+  // The keyless male-deer footage search often returns night traps and adjacent cuts
+  // from the same yard. Use clearer field photographs for narrated briefs when available.
+  const preferPhotos=profile.maleDeer&&!/\b(?:footage|trail cam(?:era)?|video clips?)\b/i.test(intent.prompt??'');
+  const firstPhotos=preferPhotos?await verifiedBroadcastPhotos(intent,settings,tools,profile):null;
+  if(firstPhotos?.selected.length>=3) return {photos:firstPhotos.selected,clips:[],discovery:firstPhotos.discovery};
+  const clipRows=await broadcastCatalogRows(intent,profile,'clip',settings,tools);
+  const clips=await verifyBroadcastRows(clipRows,'clip',tools,3);
+  const hasCoverage=(intent.generatedPlan?.scenes??[]).every(scene=>clips.covered.has(scene.sceneId));
+  if(!firstPhotos&&clips.selected.length>=3&&hasCoverage) return {clips:clips.selected,photos:[],discovery:clips.discovery};
+  const photos=firstPhotos??await verifiedBroadcastPhotos(intent,settings,tools,profile,clips.covered);
   return {photos:photos.selected,clips:clips.selected,discovery:[...clips.discovery,...photos.discovery]};
 }
 

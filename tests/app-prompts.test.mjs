@@ -47,6 +47,18 @@ test('resolution and frame rate are output descriptors rather than parts of the 
   assert.match(project.subject,/opening chess trap/i);
 });
 
+test('Male Deer and the original life-of prompt search for the animal and route to narration',()=>{
+  const bare=parseOpenIntent('Male Deer');
+  assert.equal(bare.productionMode,'universal_studio');
+  assert.equal(bare.primarySubject,'Male Deer');
+  const failedPrompt=parseOpenIntent('make a video on the life a male deer','long');
+  assert.equal(failedPrompt.productionMode,'universal_studio');
+  assert.equal(failedPrompt.primarySubject,'male deer');
+  assert.equal(failedPrompt.durationSeconds,900);
+  assert.ok(failedPrompt.visualQueries.includes('male deer'));
+  assert.equal(parseOpenIntent('Male deer field recording Short').productionMode,'wildlife_youtube');
+});
+
 test('dynamic species keep geographic and biological words intact',async(t)=>{
   const realFetch=globalThis.fetch;
   const lookups=[];

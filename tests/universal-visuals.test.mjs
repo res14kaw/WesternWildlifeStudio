@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 import {prepareAssets} from '../src/lib/asset-engine.mjs';
 import {binaries} from '../src/lib/media.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
-import {broadcastVisualRejection,discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
+import {broadcastVisualRejection,describeVisualSearchFailure,discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
 import {seoFor} from '../src/lib/wildlife.mjs';
 
 const licenseUrl='https://creativecommons.org/licenses/by/4.0/';
@@ -127,6 +127,62 @@ test('broadcast source dimensions accept native full-HD in either orientation an
   assert.equal(broadcastVisualRejection(1920,800),'low-resolution');
   assert.equal(broadcastVisualRejection(3500,1080),'aspect-ratio');
   assert.equal(broadcastVisualRejection(1920,Number.NaN),'invalid-dimensions');
+});
+
+test('Male Deer uses independent buck and stag searches and verifies Wikipedia leads through Commons',async()=>{
+  const requests=[];
+  const providers=visualSources([],requests);
+  const file=(title,description,{license=licenseUrl}={})=>({title:'File:'+title,imageinfo:[{
+    width:2500,height:1700,mime:'image/jpeg',size:580_000,
+    url:'https://upload.wikimedia.org/wikipedia/commons/1/11/'+encodeURIComponent(title),
+    descriptionurl:'https://commons.wikimedia.org/wiki/File:'+encodeURIComponent(title),
+    extmetadata:{LicenseUrl:{value:license},Artist:{value:'Field photographer'},ImageDescription:{value:description}},
+  }]});
+  providers.getJson=async(url,params,options)=>{
+    requests.push({url,params,headers:options?.headers});
+    if(url==='https://en.wikipedia.org/w/api.php') return {query:{pages:[
+      {title:'Mule deer',pageimage:'Mule_buck_in_forest.jpg'},{title:'Red deer',pageimage:'Red_stag_stock.jpg'},
+    ]}};
+    if(url!=='https://commons.wikimedia.org/w/api.php') return {};
+    if(params.titles) return {query:{pages:[
+      file('Mule buck in forest.jpg','Mule deer buck in a forest'),
+      file('Red stag stock.jpg','Red deer stag',{license:'https://creativecommons.org/licenses/by-nc/4.0/'}),
+    ]}};
+    if(!params.gsrsearch.includes('filetype:bitmap')) return {};
+    return {query:{pages:[
+      file('White-tailed deer male outdoors.jpg','Adult male white-tailed deer'),
+      file('Red deer stag.jpg','Photograph of a red deer stag'),
+      file('White-tailed deer doe.jpg','A female deer without antlers'),
+      file('Engraving of a male deer.jpg','Engraving of a male red deer'),
+    ]}};
+  };
+  const result=await discoverUniversalVisuals({productionMode:'universal_studio',prompt:'Male Deer',
+    primarySubject:'Male Deer'}, {},providers);
+  assert.deepEqual(new Set(result.photos.map(asset=>asset.label)),new Set([
+    'White-tailed deer male outdoors','Red deer stag','Mule buck in forest',
+  ]));
+  assert.ok(result.photos.every(asset=>asset.visualMatch==='subject-matched'));
+  assert.ok(requests.some(({url,params,headers})=>url==='https://en.wikipedia.org/w/api.php'&&
+    params.pilicense==='free'&&params.prop==='pageimages'&&Boolean(headers['user-agent'])));
+  assert.ok(requests.some(({url,params})=>url==='https://commons.wikimedia.org/w/api.php'&&
+    params.titles?.includes('File:Mule buck in forest.jpg')));
+  assert.ok(requests.some(({params})=>params.gsrsearch?.startsWith('stag deer filetype:bitmap')));
+  assert.ok(requests.some(({params})=>params.gsrsearch?.startsWith('white-tailed deer buck filetype:bitmap')));
+});
+
+test('the strict deer search reports safe per-provider HTTP failures when no visual qualifies',async()=>{
+  const providers=visualSources([],[]);
+  providers.getJson=async(url)=>{
+    if(url==='https://commons.wikimedia.org/w/api.php')throw Object.assign(new Error('private api key'),{providerStatus:503});
+    if(url==='https://en.wikipedia.org/w/api.php')throw Object.assign(new Error('private api key'),{providerStatus:429});
+    return {};
+  };
+  const result=await discoverUniversalVisuals({productionMode:'universal_studio',prompt:'Male Deer',subject:'Male Deer'}, {},providers);
+  assert.equal(result.photos.length+result.clips.length,0);
+  const detail=describeVisualSearchFailure(result.discovery);
+  assert.match(detail,/Wikimedia Commons HTTP 503/);
+  assert.match(detail,/Wikipedia PageImages HTTP 429/);
+  assert.doesNotMatch(detail,/private api key/);
 });
 
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{

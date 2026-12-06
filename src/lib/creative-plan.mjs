@@ -1,3 +1,5 @@
+import {isMaleDeerSubject} from './production-mode.mjs';
+
 const styles = ['editorial', 'explanatory', 'cinematic', 'archival'];
 const kinds = ['opening', 'diagram', 'timeline', 'comparison', 'checklist', 'scene', 'summary'];
 const instructional = /\b(?:how to|guide to|tutorial|walkthrough|demonstrate|teach(?:ing)? (?:me|us) to|learn to|recipe)\b/iu;
@@ -42,6 +44,26 @@ function scene(heading, caption, visual, kind, labels) {
   const name = heading.replace(/^\s*scene\s+\d+\s*[:.)\u2013\u2014-]\s*/iu, '');
   return {heading:text(name, 52), caption:text(caption, 132), visual:text(visual, 100), kind,
     ...(labels?.length ? {labels:labels.slice(0, 4).map(label => text(label, 20))} : {})};
+}
+
+function maleDeerGuide() {
+  return {title:'Life of a Male Deer',style:'cinematic',fictional:false,provider:'local',
+    references:[
+      {title:'Horns vs. Antlers, National Park Service',url:'https://www.nps.gov/articles/hornsvantlers.htm'},
+      {title:'Mammals of Mammoth Cave, National Park Service',url:'https://www.nps.gov/maca/learn/nature/mammals.htm'},
+    ],
+    scenes:[
+      scene('Antlers are temporary','Those branching antlers will fall off. A buck grows another set.','An antlered buck facing the camera', 'opening'),
+      scene('Buck or stag','A male deer is often called a buck or a stag.','A side profile of a buck or stag', 'scene'),
+      scene('Spring growth','As a new set grows, soft velvet covers the bone.','A male deer with antlers', 'scene'),
+      scene('A living covering','The velvet carries blood and nutrients to the growing antlers.','A close view of antlers on a male deer', 'scene'),
+      scene('Hard antlers','When growth ends, the velvet sheds and exposes hard bone.','An adult male deer with branched antlers', 'scene'),
+      scene('The rut','During the breeding season, males can display or spar with them.','A mature buck or stag standing alert', 'scene'),
+      scene('Between seasons','A buck also spends much of its life looking for food.','A male deer in its habitat', 'scene'),
+      scene('The shed','After the breeding season, the older antlers come off.','A male deer viewed from the side', 'scene'),
+      scene('Back to spring','In many deer species, the cycle starts again every year.','A mature buck with antlers', 'summary'),
+    ],
+  };
 }
 
 function userSteps(prompt) {
@@ -450,6 +472,9 @@ export async function createCreativePlan(project, {
   geminiKey, useGemini = false, useOllama = true, fetchImpl = globalThis.fetch, transition,
 } = {}) {
   const universal=project.productionMode==='universal_studio';
+  if(universal && project.requiresSubjectVisuals && isMaleDeerSubject(project.prompt)) {
+    return broadcastPlan(project,maleDeerGuide(),transition);
+  }
   // Keep these fixed explanations synchronized with the matching diagrams.
   if(universal && !userSteps(project.prompt).length){
     if(standardAirplaneGuide.test(project.subject ?? '')) return broadcastPlan(project,airplaneGuide(),transition);

@@ -1,4 +1,184 @@
+import {execFile} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {readFile,rm,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {binaries,run} from './media.mjs';
 import {sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
+
+const execute=promisify(execFile);
+const speechRate=48000;
+const speechDecodeArgs=['-hide_banner','-nostdin','-v','error','-xerror','-y','-threads','2'];
+
+const speechCommand = Buffer.from([
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Speech',
+  '$synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()',
+  'try {',
+  "  $voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'en' }",
+  "  $voice = $voices | Where-Object { $_.VoiceInfo.Name -eq $env:WWS_CREATIVE_VOICE } | Select-Object -First 1",
+  '  if (-not $voice) { $voice = $voices | Select-Object -First 1 }',
+  "  if (-not $voice) { throw 'No enabled English voice.' }",
+  '  $synth.SelectVoice($voice.VoiceInfo.Name)',
+  '  $synth.Rate = [int]$env:WWS_CREATIVE_RATE',
+  '  $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:WWS_CREATIVE_NARRATION_MANIFEST | ConvertFrom-Json',
+  '  foreach ($cue in $manifest) {',
+  '    $synth.SetOutputToWaveFile($cue.destination)',
+  '    $synth.Speak([string]$cue.text)',
+  '    $synth.SetOutputToNull()',
+  '  }',
+  '  $voice.VoiceInfo.Name',
+  '} finally { $synth.Dispose() }',
+].join('\n'), 'utf16le').toString('base64');
+
+export function speechPython() {
+  const venv=path.join(process.cwd(),'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+  return process.env.WWS_TTS_PYTHON||(existsSync(venv)?venv:
+    (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
+}
+
+async function neuralSpeech(cues,work,preset,provider) {
+  const edge=provider==='edge-tts';
+  const name=edge?'edge':'kokoro';
+  const learned=preset.provider===provider&&
+    (edge?/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/:/^[ab][fm]_[a-z]+$/).test(preset.voiceName);
+  const voice=edge
+    ?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge)
+    :process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
+  const manifest=path.join(work,name+'-narration.json');
+  await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,scenes:cues.map(({text})=>text)}),'utf8');
+  try {
+    for(const [index,cue] of cues.entries()) {
+      cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
+      delete cue.words;
+      await rm(cue.destination,{force:true});
+    }
+    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts',name+'_narration.py'),manifest],{
+      windowsHide:true,timeout:edge?Math.min(725000,30000+cues.length*7000):Math.max(35000,10000+cues.length*7000),
+      maxBuffer:1024*1024,
+    });
+    const marks=JSON.parse(stdout);
+    if(!Array.isArray(marks)||marks.length!==cues.length) return {problem:'speech timing response was incomplete'};
+    for(const [index,cue] of cues.entries()) {
+      cue.words=marks[index];
+    }
+    return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
+      timingSource:edge?'edge-word-boundary':'kokoro-token-alignment'};
+  } catch(error) {
+    return {problem:error.code==='ENOENT'?'Python speech helper is unavailable':
+      error.code===78?'local model is unavailable':'speech synthesis failed'};
+  }
+}
+
+async function offlineSpeech(cues, work, preset) {
+  const mac=process.platform==='darwin';
+  for(const cue of cues) {
+    cue.destination=path.join(work,'offline-'+cue.index+(mac?'.aiff':'.wav'));
+    delete cue.words;
+    await rm(cue.destination,{force:true});
+  }
+  try {
+    if (mac) {
+      for(const cue of cues) {
+        const script=path.join(work,'say-'+cue.index+'.txt');
+        await writeFile(script,cue.text,'utf8');
+        await execute('say',['-r',String(Math.round(175*(1+preset.rate/100))),'-o',cue.destination,'-f',script],{timeout:15000});
+      }
+      return {voiceName:'macOS system voice',voiceProvider:'macos-say',rate:preset.rate,pitch:0};
+    }
+    if (process.platform !== 'win32') {
+      for (const cue of cues) {
+        await execute('espeak-ng', ['-v','en-us','-s',String(Math.round(175*(1+preset.rate/100))),'-w',cue.destination,'--',cue.text], {timeout:10000});
+      }
+      return {voiceName:'eSpeak NG',voiceProvider:'espeak-ng',rate:preset.rate,pitch:0};
+    }
+    if (!process.env.SystemRoot) return {problem:'Windows speech location is unavailable'};
+    const manifest = path.join(work, 'narration-input.json');
+    await writeFile(manifest, JSON.stringify(cues), 'utf8');
+    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const {stdout} = await execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', speechCommand], {
+      env: {...process.env,WWS_CREATIVE_NARRATION_MANIFEST:manifest,WWS_CREATIVE_VOICE:String(preset.voiceName||''),
+        WWS_CREATIVE_RATE:String(Math.round(preset.rate/10))},
+      windowsHide: true,
+      timeout: Math.min(480000,25000+cues.length*2000),
+      maxBuffer: 32 * 1024,
+    });
+    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10,pitch:0};
+  } catch(error) {
+    return {problem:error.code==='ENOENT'?'native speech command is unavailable':'native speech synthesis failed'};
+  }
+}
+
+export function inspectSpeechPcm(pcm,sampleRate=speechRate) {
+  if(!Buffer.isBuffer(pcm)||pcm.length%2||pcm.length<Math.max(5001,sampleRate*.24)) {
+    throw new Error('The speech provider returned an empty or undersized voiceover.');
+  }
+  // A stationary sinusoid obeys a second-order recurrence. In short active
+  // windows, speech contains a changing combination of frequencies instead.
+  const stride=Math.max(1,Math.floor(sampleRate/6000))*2;
+  const window=stride*Math.round(sampleRate*2/stride*.1);
+  let energized=0,varied=0;
+  for(let start=0;start+window<=pcm.length;start+=window) {
+    let x2=0,y2=0,xy=0,energy=0;
+    let before=pcm.readInt16LE(start),current=pcm.readInt16LE(start+stride);
+    for(let offset=start+2*stride;offset<start+window;offset+=stride) {
+      const next=pcm.readInt16LE(offset),joint=next+before;
+      x2+=current*current;
+      y2+=joint*joint;
+      xy+=current*joint;
+      energy+=(next-current)**2;
+      before=current;
+      current=next;
+    }
+    if(x2<65**2*(window/stride)||energy<16**2*(window/stride)||!y2) continue;
+    energized+=x2;
+    if(1-xy*xy/(x2*y2)>.0004) varied+=x2;
+  }
+  if(!energized) throw new Error('The speech provider returned silent or inaudible audio.');
+  if(varied<energized*.22) throw new Error('The speech provider returned a steady tone instead of spoken narration.');
+  return {bytes:pcm.length,durationMs:Math.ceil(pcm.length*1000/(sampleRate*2))};
+}
+
+export async function normalizedSpeech(cue,work,tempo=1) {
+  const adjusted=tempo>1;
+  const output=path.join(work,(adjusted?'paced-':'pcm-')+cue.index+'.raw');
+  await run(binaries().ffmpeg,[...speechDecodeArgs,
+    ...(adjusted?['-f','s16le','-ar',String(speechRate),'-ac','1']:[]),'-i',adjusted?cue.pcm:cue.destination,
+    ...(adjusted?['-af','atempo='+tempo.toFixed(6)]:[]),'-ar',String(speechRate),'-ac','1','-f','s16le',output],
+  {timeout:12000});
+  const verified=inspectSpeechPcm(await readFile(output));
+  cue.pcm=output;
+  cue.durationMs=verified.durationMs;
+}
+
+export async function processCues(cues,processCue) {
+  const workers=await Promise.allSettled(Array.from({length:Math.min(cues.length,4)},async(_,worker)=>{
+    for(let index=worker;index<cues.length;index+=4) await processCue(cues[index]);
+  }));
+  const failure=workers.find(worker=>worker.status==='rejected');
+  if(failure) throw failure.reason;
+}
+
+export async function synthesizeNarration(cues,work,preset) {
+  const offline=process.env.WWS_OFFLINE_TTS==='1';
+  const providers=offline?['native speech','kokoro']:['edge-tts','native speech','kokoro'];
+  const problems=[];
+  for(const provider of providers){
+    const result=provider==='native speech'?await offlineSpeech(cues,work,preset):await neuralSpeech(cues,work,preset,provider);
+    if(!result.voiceProvider) {
+      problems.push(provider+': '+result.problem);
+      continue;
+    }
+    try {
+      await processCues(cues,cue=>normalizedSpeech(cue,work));
+      return {...result,failures:problems.map(()=> 'tts-unavailable'),recoveries:problems.map(()=> 'tts-switch')};
+    } catch(error) {
+      const reason=/^The speech provider returned/.test(error.message)?error.message:'provider files could not be decoded';
+      problems.push(provider+': '+reason);
+    }
+  }
+  throw Object.assign(new Error('Spoken narration could not be verified. '+problems.join(' | ')),{code:'NARRATION_UNAVAILABLE'});
+}
 
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
 const searchBudgetMs = 7000;

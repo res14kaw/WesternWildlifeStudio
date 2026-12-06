@@ -400,7 +400,10 @@ export function WildlifePreview({project, assets}) {
 }
 
 export function UniversalBroadcast({project, assets}) {
-  if (!hasGeneratedScenes(assets)) return <AbsoluteFill style={{background:colors.deep}} />;
+  if (!hasGeneratedScenes(assets)) {
+    if(project.requiresSubjectVisuals) throw new Error('This video requires a prepared scene plan with verified subject visuals.');
+    return <AbsoluteFill style={{background:colors.deep}} />;
+  }
   return <>
     <GeneratedVideo project={project} assets={assets} landscape={isLandscape(project)} />
     {assets.programUrl && <Html5Audio src={publicUrl(assets.programUrl)} />}

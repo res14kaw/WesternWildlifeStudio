@@ -31,38 +31,47 @@ async def synthesize(
             rate=f"{rate:+d}%",
             pitch=f"{pitch:+d}Hz",
             boundary="WordBoundary",
-            connect_timeout=6,
-            receive_timeout=10,
+            connect_timeout=12,
+            receive_timeout=20,
             max_retries=0,
         )
         words: list[dict] = []
         target = directory / f"edge-{index}.mp3"
-        with target.open("wb") as output:
-            async for chunk in communication.stream():
-                if chunk["type"] == "audio":
-                    output.write(chunk["data"])
-                elif chunk["type"] == "WordBoundary":
-                    start = chunk["offset"]
-                    words.append(
-                        {
-                            "text": chunk["text"],
-                            "startMs": round(start / 10_000),
-                            "endMs": round((start + chunk["duration"]) / 10_000),
-                        }
-                    )
-        if not target.stat().st_size:
-            raise ValueError("Narration was empty.")
+        partial = target.with_suffix(".partial")
+        try:
+            with partial.open("wb") as output:
+                async for chunk in communication.stream():
+                    if chunk["type"] == "audio":
+                        output.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary":
+                        start = chunk["offset"]
+                        words.append(
+                            {
+                                "text": chunk["text"],
+                                "startMs": round(start / 10_000),
+                                "endMs": round((start + chunk["duration"]) / 10_000),
+                            }
+                        )
+            if not partial.stat().st_size:
+                raise ValueError("Narration was empty.")
+            partial.replace(target)
+        finally:
+            partial.unlink(missing_ok=True)
         return words
 
-    inflight = asyncio.Semaphore(4)
+    inflight = asyncio.Semaphore(2)
 
     async def bounded_render(index: int, text: str) -> list[dict]:
         async with inflight:
+            try:
+                return await render(index, text)
+            except (EdgeTTSException, aiohttp.ClientError, TimeoutError):
+                await asyncio.sleep(1)
             return await render(index, text)
 
     return await asyncio.wait_for(
         asyncio.gather(*(bounded_render(index, text) for index, text in enumerate(scenes))),
-        timeout=min(720, 18 + len(scenes) * 3),
+        timeout=min(720, 25 + len(scenes) * 7),
     )
 
 

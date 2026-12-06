@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createCreativePlan} from '../src/lib/creative-plan.mjs';
 import {parsePrompt} from '../src/lib/wildlife.mjs';
+import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 
 const airplane = parsePrompt('Make a short about how to fold a paper airplane');
 const lantern = parsePrompt('Make an imaginary short of a lantern train crossing a glass bridge in the clouds');
@@ -12,6 +13,19 @@ function originalBeats(plan) {
     ...scenes[0], caption:scenes.map(scene=>scene.narrationText).filter(Boolean).join(' '),
   }));
 }
+
+test('the real deer project has sourced narration and deer search queries',async()=>{
+  const project={...parseOpenIntent('Male Deer'),requiresSubjectVisuals:true};
+  const plan=await createCreativePlan(project,{fetchImpl:()=>{
+    throw new Error('The deer guide should use its grounded local storyboard.');
+  }});
+  assert.equal(plan.title,'Life of a Male Deer');
+  assert.equal(plan.fictional,false);
+  assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),42);
+  assert.ok(plan.scenes.filter(scene=>scene.narrationText).length>=9);
+  assert.ok(plan.scenes.every(scene=>scene.imageFallbackQueries.some(query=>/deer/i.test(query))));
+  assert.ok(plan.references.some(reference=>reference.url.startsWith('https://www.nps.gov/')));
+});
 
 test('the standard paper plane tutorial keeps its paired caption and fold diagrams even if a model is enabled', async () => {
   let contactedProvider = false;

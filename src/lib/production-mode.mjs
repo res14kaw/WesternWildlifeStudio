@@ -11,13 +11,28 @@ const humanScene = /\b(?:caf[eé]s?|coffee shops?|cities|city|streets?|offices?|
 const documentary = /\b(?:documentary|documentaries|document[ -]style)\b/i;
 const rawDocumentary = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|real calls?|(?:no|without) narration)\b/i;
 const noNarration = /\b(?:no|without(?: a)?)\s+(?:narration|voice[ -]?over|speech|talking)\b/gi;
+const maleDeer = /\b(?:male\s+(?:(?:white[- ]tailed|mule|red)\s+)?deer|stags?\s+deer|(?:deer|white[- ]tailed|mule deer)\s+bucks?|bucks?\s+deer)\b/i;
+const fieldDeer = /\b(?:calls|grunts?|vocalizations?|sounds?|recorded audio|instrumental only|ambience only)\b/i;
 
 export const WILDLIFE_YOUTUBE = 'wildlife_youtube';
 export const UNIVERSAL_STUDIO = 'universal_studio';
 
+export function maleDeerSubjectName(value) {
+  return typeof value==='string' ? value.match(maleDeer)?.[0] : undefined;
+}
+
+export function isMaleDeerSubject(value) {
+  return Boolean(maleDeerSubjectName(value));
+}
+
+export function hasRecordedWildlifeIntent(prompt) {
+  return rawDocumentary.test(prompt) || fieldDeer.test(prompt) || Boolean(prompt.match(noNarration));
+}
+
 export function isScriptedPrompt(prompt, subject = prompt) {
   const natureBrief = wildSubject.test(subject) || naturalSetting.test(subject);
   return creative.test(prompt) || scripted.test(prompt.replace(noNarration,'')) || people.test(subject) ||
+    (isMaleDeerSubject(prompt) && !hasRecordedWildlifeIntent(prompt)) ||
     (documentary.test(prompt) && !(natureBrief && rawDocumentary.test(prompt)));
 }
 
