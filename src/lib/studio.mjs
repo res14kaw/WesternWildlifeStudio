@@ -120,7 +120,7 @@ export function trends(refresh=false) {
   return trendSnapshot();
 }
 
-const downloadable=new Set(['video','thumbnail','title','description','tags','metadata','receipt']);
+const downloadable=new Set(['video','thumbnail','title','description','tags','metadata','review','receipt']);
 export function projectDownload(id,kind) {
   if(!downloadable.has(kind)) throw new Error('Unknown export file.');
   const file=projectById(id).export?.files?.[kind];
@@ -134,9 +134,10 @@ function publicAssets(assets) {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
       bytes,sha256,sceneId,sceneIds,contextSceneIds,inPointSeconds,outPointSeconds,posterUrl,
-      audioRole,visualMatch,visualNote,missionIdentity}=asset;
+      audioRole,visualMatch,visualNote,missionIdentity,generated,illustrative,mediaKind}=asset;
     return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
-      durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote,missionIdentity};
+      durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote,
+      missionIdentity,generated,illustrative,mediaKind};
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
@@ -469,62 +470,61 @@ async function prepareProduction(project, work, job, emit, evidence) {
     return {assets,mix:await createMix(project,assets,work)};
   }
   emit(52,'Writing the scenes');
-  const generatedPlan=await createCreativePlan(project,{transition:suggestion?.transition,avoidThemes:suggestion?.recentThemes});
+  const generatedPlan=await createCreativePlan(project,{
+    transition:suggestion?.transition,avoidThemes:suggestion?.recentThemes,providerSettings:assetSettings,
+  });
   if(generatedPlan.fictional&&project.sourceMode!=='recorded'&&productionChoice(project.prompt,project.sourceMode)!=='recorded') {
     project.requiresSubjectVisuals=false;
   }
   evidence.theme=generatedPlan.theme?.id;
   evidence.search.subjectAssets=[];
   const strictDeer=project.requiresSubjectVisuals&&isMaleDeerSubject(project.prompt);
-  const requiredCount=strictDeer?3:Math.min(2,generatedPlan.scenes.length);
-  const grounded=asset=>strictDeer
-    ?asset.visualMatch==='subject-matched'&&asset.bytes>20000
-    :!project.requiresSubjectVisuals||(['subject-matched','documented-light-emission'].includes(asset.visualMatch)&&asset.bytes>0
-      &&asset.width>=640&&typeof asset.sha256==='string');
+  const requiredCount=strictDeer?3:1;
   const sceneIds=new Set(generatedPlan.scenes.map(scene=>scene.sceneId));
-  const acceptable=asset=>grounded(asset)||(!strictDeer&&asset.visualMatch==='related-scene'&&
-    asset.bytes>0&&asset.width>=640&&typeof asset.sha256==='string'&&
-    asset.contextSceneIds?.some(id=>sceneIds.has(id)));
+  const verified=asset=>asset.bytes>0&&asset.width>=(asset.illustrative?1024:640)&&/^[a-f0-9]{64}$/i.test(asset.sha256??'');
+  const grounded=asset=>verified(asset)&&(!project.requiresSubjectVisuals
+    || (['subject-matched','documented-light-emission'].includes(asset.visualMatch)&&(!strictDeer||asset.bytes>20000)));
+  const acceptable=asset=>grounded(asset)||(!strictDeer&&verified(asset)&&(
+    (asset.visualMatch==='related-scene'&&asset.contextSceneIds?.some(id=>sceneIds.has(id)))||
+    (asset.illustrative===true&&asset.width>=1024&&asset.sceneIds?.some(id=>sceneIds.has(id)))));
   const visualCount=()=>new Set([...visuals.photos,...visuals.clips]
     .filter(grounded)
     .map(asset=>asset.sha256||asset.url).filter(Boolean)).size;
-  if (project.requiresSubjectVisuals || (project.sourceMode!=='illustrated' && !generatedPlan.fictional)) {
-    try {
-      visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries,job.refreshAssets,generatedPlan);
-    } catch(error) {
-      if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
-      evidence.failures.push('provider-unavailable');
-    }
-    if(visualCount()<requiredCount) {
-      evidence.failures.push('visual-no-match');
-      const retryQueries=suggestion?.recoveryQueries?.length?suggestion.recoveryQueries:project.visualQueries?.slice(0,3);
-      if(retryQueries?.length) {
-        emit(56,'Trying a simpler search for licensed footage and photos');
-        evidence.recoveries.push('query-simplification','asset-retry');
-        try {
-          visuals=mergeVisuals(visuals,await search(retryQueries,true,generatedPlan));
-        } catch(error) {
-          if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
-          evidence.failures.push('provider-unavailable');
-        }
+  try {
+    visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries,job.refreshAssets,generatedPlan);
+  } catch(error) {
+    if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
+    evidence.failures.push('provider-unavailable');
+  }
+  if(visualCount()<requiredCount) {
+    evidence.failures.push('visual-no-match');
+    const retryQueries=suggestion?.recoveryQueries?.length?suggestion.recoveryQueries:project.visualQueries?.slice(0,3);
+    if(retryQueries?.length) {
+      emit(56,'Trying a simpler search for licensed footage and photos');
+      evidence.recoveries.push('query-simplification','asset-retry');
+      try {
+        visuals=mergeVisuals(visuals,await search(retryQueries,true,generatedPlan));
+      } catch(error) {
+        if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
+        evidence.failures.push('provider-unavailable');
       }
     }
-    if(visualCount()<requiredCount) {
-      if(project.requiresSubjectVisuals) {
-        const reason=strictDeer
-          ? 'Found '+visualCount()+' of 3 required verified male deer assets.'
-          : 'Found '+visualCount()+' of '+requiredCount+' distinct verified real visuals for '+project.subject+'.';
-        throw sourceMatchError(reason+' '+describeVisualSearchFailure(evidence.search.discovery));
-      }
-      sourceGap='No verified footage or photographs matched the brief. The video uses original graphics.';
-      evidence.recoveries.push('illustration-fallback');
-    }
+  }
+  if(visualCount()<requiredCount) {
+    const reason=strictDeer?'Found '+visualCount()+' of 3 required verified male deer assets.'
+      : 'No verified visual is available for '+project.subject+'.';
+    throw sourceMatchError(reason+' '+describeVisualSearchFailure(evidence.search.discovery));
   }
   visuals.photos=visuals.photos.filter(acceptable);
   visuals.clips=visuals.clips.filter(acceptable);
   visuals.alternates=(visuals.alternates??[]).filter(acceptable);
-  evidence.search.subjectAssets=[...visuals.photos,...visuals.clips].map(({width,height,kind})=>({width,height,kind}));
-  if (/\b(?:no (?:voiceover|narration|talking)|without (?:a )?(?:voiceover|narration)|instrumental only|ambience only)\b/i.test(project.prompt)) {
+  const usedVisuals=[...visuals.photos,...visuals.clips];
+  if(usedVisuals.length && usedVisuals.every(asset=>asset.illustrative===true)) {
+    sourceGap='This video uses locally generated editorial illustrations.';
+    evidence.recoveries.push('illustration-fallback');
+  }
+  evidence.search.subjectAssets=usedVisuals.map(({width,height,kind})=>({width,height,kind}));
+  if (/\b(?:no (?:voiceover|narration|speech|talking)|without (?:a )?(?:voiceover|narration)|music only|instrumental only|ambience only)\b/i.test(project.prompt)) {
     generatedPlan.narration=false;
   }
   emit(62,generatedPlan.narration===false?'Creating the original soundtrack':'Preparing scene narration and music');
@@ -603,7 +603,9 @@ async function processJobs() {
           }
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
-        emit(100,job.action === 'render' ? (project.mediaQa.passed?'Exported and verified on Desktop':'Exported. Media QA requires attention.') : 'Ready to preview or export');
+        emit(100,job.action==='render'?(project.mediaQa.passed
+          ?project.productionMode===UNIVERSAL_STUDIO?'Exported and verified locally':'Exported and verified on Desktop'
+          :'Exported. Media QA requires attention.'):'Ready to preview or export');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();
           queueAutomaticUpload(project);

@@ -160,13 +160,14 @@ test('Gemini recognizes command verbs and reports validated fallback reasons',as
   t.after(()=>{globalThis.fetch=original;});
   const reply=text=>Response.json({candidates:[{content:{parts:[{text}]}}]});
   globalThis.fetch=async input=>{calls.push(new URL(input).hostname);return reply('Create a 42-second Coyote Short in California');};
-  assert.equal((await refineBrief(prompt,{gemini:'fixture-key'},'gemini')).provider,'gemini');
+  assert.equal((await refineBrief(prompt,{gemini:'fixture-key'},'gemini')).fallback[0].code,'free-tier-unconfirmed');
+  assert.equal((await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:true},'gemini')).provider,'gemini');
   globalThis.fetch=async input=>{calls.push(new URL(input).hostname);return reply('Create a 42-second Gray Wolf Short in California');};
-  const rejected=await refineBrief(prompt,{gemini:'fixture-key',openAI:'must-not-call'},'gemini');
+  const rejected=await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:true,openAI:'must-not-call'},'gemini');
   assert.equal(rejected.provider,'local');
   assert.equal(rejected.fallback[0].code,'intent-changed');
   globalThis.fetch=async input=>{calls.push(new URL(input).hostname);return Response.json({error:{message:'private-provider-detail'}},{status:429});};
-  const limited=await refineBrief(prompt,{gemini:'fixture-key',openAI:'must-not-call'},'gemini');
+  const limited=await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:true,openAI:'must-not-call'},'gemini');
   assert.equal(limited.fallback[0].httpStatus,429);
   assert.ok(!JSON.stringify(limited).includes('private-provider-detail'));
   assert.ok(calls.every(host=>host==='generativelanguage.googleapis.com'));

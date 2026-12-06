@@ -37,7 +37,7 @@ const providerGroups = [
   ]},
 ];
 const trendLabels = {baseline:'Editorial baseline',recent:'Recent snapshot',stale:'Past snapshot',unavailable:'Data unavailable'};
-const packageFiles = [['video','video.mp4'],['title','title.txt'],['description','description.txt'],['tags','tags.txt'],['thumbnail','thumbnail.png']];
+const packageFiles = [['video','video.mp4'],['title','title.txt'],['description','description.txt'],['tags','tags.txt'],['thumbnail','thumbnail.png'],['review','YouTube metadata and credits.md']];
 const vibeLabels = {ambient:'Ambient soundscape',asmr:'Ambient soundscape',dramatic:'Dramatic documentary',documentary:'Mini documentary','mini-documentary':'Mini documentary','fast-fact':'Fast facts','fast-fact-viral':'Fast facts',relaxing:'Relaxation',relaxation:'Relaxation'};
 
 async function api(path, body) {
@@ -276,7 +276,7 @@ function DownloadPackage({project}) {
   const files = project?.status === 'finished' ? project.export?.files : null;
   if (!files) return null;
   return <div className="package-block">
-    <h3>Upload package</h3>
+    <h3>{files.review?'Local export files':'Upload package'}</h3>
     <div className="package-grid">{packageFiles.map(([key,name])=>files[key] &&
       <a className="package-file" href={'/api/projects/' + project.id + '/download/' + key} download key={key}>
         {key==='video' ? <Film size={14} aria-hidden="true"/> : key==='thumbnail' ? <ImageIcon size={14} aria-hidden="true"/> : <FileText size={14} aria-hidden="true"/>}

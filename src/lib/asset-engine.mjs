@@ -6,6 +6,7 @@ import {promisify} from 'node:util';
 import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals,requiresMaleDeerMedia} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {illustrationArtwork} from './local-illustration.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -289,6 +290,7 @@ function trustedMedia(value) {
     return url.pathname==='/plosone/article/file' && url.searchParams.get('type')==='supplementary' &&
       url.searchParams.get('id')==='10.1371/journal.pone.0144197.s001';
   }
+  if(url.hostname==='oceanexplorer.noaa.gov')return url.pathname==='/wp-content/uploads/2022/07/ex2205-dive02-jelly-1280x720-1.mp4'&&!url.search;
   if (url.hostname==='corpus-prod.f505aadad1e46610c8f8563037eb3c4b.r2.cloudflarestorage.com') {
     // PLOS's signed redirect for the checksum-verified S1 recording.
     return url.pathname==='/10.1371/journal.pone.0144197/1/pone.0144197.s001.wav';
@@ -1101,28 +1103,67 @@ function pixabaySearch(root,base,{key,...params},options) {
   return pixabayQueriesInFlight.get(target);
 }
 
+async function localStudioIllustration(project,scene,context) {
+  const {svg,width,height,title,source}=illustrationArtwork(project,scene);
+  const {default:sharp}=await import('sharp');
+  const png=await sharp(Buffer.from(svg)).png().toBuffer();
+  if(fileExtension(png,'photo')!=='.png'||width<1024)throw new Error('Local illustration did not meet the native PNG format.');
+  const hash=sha256(png);
+  const file='photo-illustration-v1-'+hash.slice(0,24)+'.png';
+  const path=join(context.directory,file);
+  const temporary=join(context.directory,'.'+file+'.'+process.pid+'-'+Date.now()+'.png');
+  try {
+    await writeFile(temporary,png,{flag:'wx'});
+    const geometry=await probeAsset(temporary,'photo',{...context,broadcast:true});
+    if(geometry.width!==width||geometry.height!==height)throw new Error('Local illustration dimensions did not match the planned canvas.');
+    try {await rename(temporary,path);}
+    catch(error) {
+      if(error.code!=='EEXIST'&&error.code!=='EPERM')throw error;
+      if(sha256(await readFile(path))!==hash)throw error;
+    }
+    return {kind:'photo',path,url:'/cache/'+file,width,height,bytes:png.length,sha256:hash,
+      label:title,credit:'Western Wildlife Studio · original local illustration',source,license:'Original illustration',
+      provider:'Local illustration',visualMatch:'generated-illustration',generated:true,illustrative:true,
+      visualNote:'Original explanatory illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
+  } finally {
+    await rm(temporary,{force:true});
+  }
+}
+
 async function prepareBroadcastVisuals(project, settings, context, options) {
   const {emit}=options;
-  emit?.('Checking licensed footage and photographs for the requested scenes');
+  const scenes=project.generatedPlan?.scenes??[];
+  const illustrated=project.sourceMode==='illustrated'||project.generatedPlan?.fictional===true;
+  if(!illustrated)emit?.('Checking licensed footage and photographs for the requested scenes');
   const helpers=universalHelpers(context);
   const minimumVisualBytes=requiresMaleDeerMedia(project)?20_001:0;
-  const result=await discoverUniversalVisuals(project,settings,{
+  const result=illustrated?{clips:[],photos:[],discovery:[]}:await discoverUniversalVisuals(project,settings,{
     ...helpers,
     getPixabayJson:(base,params,request)=>pixabaySearch(options.root??process.cwd(),base,params,request),
     validateVisual:async (candidate,kind,deadline)=>{
       if(!uniqueCandidates([candidate]).length) return {reason:'quality'};
       try {
-        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,archivalVisual:candidate.archival===true,archiveVisual:candidate.provider==='Internet Archive',
+        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,archivalVisual:candidate.archival===true,
+          archiveVisual:['Internet Archive','NOAA Ocean Exploration'].includes(candidate.provider),
           minimumVisualBytes,visualDeadline:deadline,clipDeadline:deadline})};
       } catch(error) {
         return {reason:deadline.aborted?'unmeasured':error.visualRejection??'quality',failure:error.providerFailure};
       }
     },
   });
+  const exactPhotoIds=new Set(result.photos.filter(asset=>asset.visualMatch==='subject-matched').flatMap(asset=>asset.sceneIds??[]));
+  const illustrationScenes=scenes.filter(scene=>scene.sceneId&&
+    (illustrated||scene.visualMode==='ai_illustration'||(scene.visualMode==='diagram'&&!exactPhotoIds.has(scene.sceneId))));
+  const artifacts=[];
+  if(illustrationScenes.length)emit?.('Preparing original local illustrations');
+  for(const scene of illustrationScenes)artifacts.push(await localStudioIllustration(project,scene,context));
   if(result.clips.length||result.photos.length) {
     emit?.('Verified source credits and media for '+result.clips.length+' clips and '+result.photos.length+' photographs or diagrams');
   }
-  return {...result,alternates:[]};
+  const discovery=artifacts.length?[...result.discovery,{provider:'Local illustration',kind:'photo',query:'Scoped original diagrams and illustrations',
+    state:'searched',possibleMatches:illustrationScenes.length,verifiedMatches:artifacts.length,
+    requestedSceneIds:illustrationScenes.map(scene=>scene.sceneId)}]:result.discovery;
+  return {...result,photos:[...result.photos,...artifacts],discovery,alternates:[]};
 }
 
 async function prepareOpenAssets(project, settings, options, context) {

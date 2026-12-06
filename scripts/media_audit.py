@@ -29,8 +29,9 @@ UNIVERSAL_PROFILES = {
     "universal-broadcast-v1": BROADCAST_FRAME_RATE,
     "universal-cinematic-v1": FRAME_RATE,
 }
-POLICY_VERSION = 3
+POLICY_VERSION = 4
 BLACK_HOLD_SECONDS = 0.5
+MAX_VISUAL_CUT_SECONDS = 8
 SILENCE_LEVEL_DB = -55
 MAX_TRUE_PEAK_DBTP = -0.1
 SPEECH_RATE = 4000
@@ -152,7 +153,85 @@ def load_identity(receipt: Path) -> tuple[str, str, int, int, int, float, int]:
     return render_identity(load_receipt(receipt))
 
 
-def speech_pcm(ffmpeg: str, filename: Path, container: str) -> array:
+def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[int, float]:
+    cuts = proof["visualCuts"]
+    if not isinstance(cuts, list) or not 1 <= len(cuts) <= frames:
+        raise ValueError("The rendered timeline has no verified visual cuts.")
+    end = 0
+    longest = 0
+    previous = None
+    for cut in cuts:
+        if not isinstance(cut, dict):
+            raise ValueError("Invalid visual cut.")
+        start, stop = cut.get("startFrame"), cut.get("endFrameExclusive")
+        kind, identity = cut.get("kind"), cut.get("signature")
+        asset, offset = cut.get("assetSha256"), cut.get("sourceStartSeconds")
+        source_frame, source_end = cut.get("sourceStartFrame"), cut.get("sourceEndSeconds")
+        if (
+            type(start) is not int
+            or type(stop) is not int
+            or start != end
+            or not start < stop <= frames
+            or stop - start > MAX_VISUAL_CUT_SECONDS * fps
+            or not isinstance(cut.get("sceneId"), str)
+            or not cut["sceneId"].strip()
+            or not isinstance(identity, str)
+            or len(identity) > 120
+        ):
+            raise ValueError(
+                "Cuts must cover the timeline without holding a visual over eight seconds."
+            )
+        if asset is not None and (
+            not isinstance(asset, str) or not re.fullmatch(r"[a-f0-9]{64}", asset)
+        ):
+            raise ValueError("An invalid asset SHA-256 was recorded.")
+        if kind == "clip":
+            if (
+                asset is None
+                or type(source_frame) is not int
+                or source_frame < 0
+                or identity != f"clip:{asset}@{source_frame}"
+                or type(offset) not in (int, float)
+                or not math.isfinite(offset)
+                or offset < 0
+                or not math.isclose(source_frame / fps, offset, rel_tol=0, abs_tol=0.001)
+                or type(source_end) not in (int, float)
+                or not math.isfinite(source_end)
+                or source_end <= offset
+            ):
+                raise ValueError(
+                    "A clip cut must identify its verified source and starting offset."
+                )
+            key = (kind, asset, source_frame)
+        elif kind == "photo":
+            if (
+                asset is None
+                or identity != "photo:" + asset
+                or any(item is not None for item in (offset, source_frame, source_end))
+            ):
+                raise ValueError("A photograph cut must identify its verified source.")
+            key = ("still", asset)
+        elif kind in ("illustration", "diagram"):
+            if any(
+                item is not None for item in (offset, source_frame, source_end)
+            ) or not re.fullmatch(rf"{kind}:[a-f0-9]{{64}}", identity):
+                raise ValueError("Illustration cuts must identify their actual image or artwork.")
+            if asset is not None and identity.partition(":")[2] != asset:
+                raise ValueError("The illustration identity differs from its image SHA-256.")
+            key = ("still", identity.partition(":")[2])
+        else:
+            raise ValueError("Unknown visual cut type.")
+        if key == previous:
+            raise ValueError("Two consecutive cuts repeat the same visual.")
+        previous = key
+        longest = max(longest, stop - start)
+        end = stop
+    if end != frames:
+        raise ValueError("The cuts do not span all rendered frames.")
+    return len(cuts), longest / fps
+
+
+def speech_pcm(ffmpeg: str, filename: Path, container: str, *, bandpass: bool = True) -> array:
     proc = subprocess.run(
         [
             ffmpeg,
@@ -168,8 +247,7 @@ def speech_pcm(ffmpeg: str, filename: Path, container: str) -> array:
             str(filename),
             "-map",
             "0:a:0",
-            "-af",
-            "highpass=f=150,lowpass=f=1700",
+            *(["-af", "highpass=f=150,lowpass=f=1700"] if bandpass else []),
             "-ac",
             "1",
             "-ar",
@@ -192,15 +270,7 @@ def speech_pcm(ffmpeg: str, filename: Path, container: str) -> array:
     return samples
 
 
-def spoken_cue_score(stem: array, encoded: array, start_ms: float, duration_ms: float) -> float:
-    start = round((start_ms + min(100.0, duration_ms / 8)) * SPEECH_RATE / 1000)
-    length = min(round(duration_ms * SPEECH_RATE / 1000 * 0.76), 9600)
-    source = stem[start : start + length]
-    if len(source) < 600:
-        return 0.0
-    energy = sum(value * value for value in source)
-    if energy < 65**2 * len(source):
-        return 0.0
+def has_varying_waveform(source: array) -> bool:
     active_energy = varied_energy = 0
     for offset in range(0, len(source) - 399, 400):
         left = source[offset : offset + 398]
@@ -215,8 +285,16 @@ def spoken_cue_score(stem: array, encoded: array, start_ms: float, duration_ms: 
         active_energy += center_energy
         if neighboring and 1 - projection**2 / (center_energy * neighboring) > 0.0004:
             varied_energy += center_energy
-    if not active_energy or varied_energy < 0.22 * active_energy:
+    return active_energy > 0 and varied_energy >= 0.22 * active_energy
+
+
+def spoken_cue_score(stem: array, encoded: array, start_ms: float, duration_ms: float) -> float:
+    start = round((start_ms + min(100.0, duration_ms / 8)) * SPEECH_RATE / 1000)
+    length = min(round(duration_ms * SPEECH_RATE / 1000 * 0.76), 9600)
+    source = stem[start : start + length]
+    if len(source) < 600 or not has_varying_waveform(source):
         return 0.0
+    energy = sum(value * value for value in source)
     best = 0.0
     for shift in (0, -1, 1, -2, 2, -4, 4, -8, 8):
         offset = start + shift
@@ -350,7 +428,12 @@ def inspect_streams(
 
 
 def scan_media(
-    ffmpeg: str, video: Path, video_index: int, audio_index: int
+    ffmpeg: str,
+    video: Path,
+    video_index: int,
+    audio_index: int,
+    *,
+    black_hold_seconds: float = BLACK_HOLD_SECONDS,
 ) -> tuple[int, list[float], list[float], float, float]:
     scanned = run_media(
         [
@@ -376,7 +459,7 @@ def scan_media(
             "-map",
             f"0:{audio_index}",
             "-vf",
-            f"blackdetect=d={BLACK_HOLD_SECONDS}:pic_th=0.985:pix_th=0.055",
+            f"blackdetect=d={black_hold_seconds}:pic_th=0.985:pix_th=0.055",
             "-af",
             f"silencedetect=n={SILENCE_LEVEL_DB}dB:d=0.15,"
             "astats=measure_perchannel=none:measure_overall=RMS_level,ebur128=peak=true:framelog=verbose",
@@ -442,6 +525,21 @@ def audit_media(
         return result
     check("Remotion receipt", True, "Known composition and matching MP4 SHA-256.")
 
+    strict_visuals = identity.startswith("Universal") and proof.get("visualReviewVersion") == 1
+    if strict_visuals:
+        result["visualReviewVersion"] = 1
+        try:
+            visual_cuts, longest_cut = verify_visual_cuts(proof, frames, fps)
+        except (KeyError, OverflowError, TypeError, ValueError) as error:
+            check("Visual cut pacing", False, str(error))
+        else:
+            result.update(visualCuts=visual_cuts, longestVisualCutSeconds=longest_cut)
+            check(
+                "Visual cut pacing",
+                True,
+                f"{visual_cuts} verified cuts. Longest visual hold {longest_cut:.2f} seconds.",
+            )
+
     ffmpeg = tool_path("ffmpeg", root, ffmpeg)
     ffprobe = tool_path("ffprobe", root, ffprobe)
     if not ffmpeg or not ffprobe:
@@ -476,7 +574,11 @@ def audit_media(
 
     try:
         decoded, black_holds, silences, rms, peak = scan_media(
-            ffmpeg, video, video_index, audio_index
+            ffmpeg,
+            video,
+            video_index,
+            audio_index,
+            black_hold_seconds=0 if strict_visuals else BLACK_HOLD_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired, ValueError):
         check("Full decode", False, "The complete picture and soundtrack could not be decoded.")
@@ -502,13 +604,22 @@ def audit_media(
         if math.isfinite(peak):
             result["truePeakDbtp"] = peak
     longest_black = max(black_holds, default=0.0)
-    check(
-        "Black frames",
-        longest_black <= BLACK_HOLD_SECONDS,
-        f"No near-black hold longer than {BLACK_HOLD_SECONDS:g} seconds."
-        if longest_black <= BLACK_HOLD_SECONDS
-        else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
-    )
+    if strict_visuals:
+        check(
+            "Black frames",
+            not black_holds,
+            f"Detected a near-black interval of {longest_black:.3f} seconds."
+            if black_holds
+            else "No black or near-black frames detected.",
+        )
+    else:
+        check(
+            "Black frames",
+            longest_black <= BLACK_HOLD_SECONDS,
+            f"No near-black hold longer than {BLACK_HOLD_SECONDS:g} seconds."
+            if longest_black <= BLACK_HOLD_SECONDS
+            else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
+        )
     if identity.startswith("Universal") and proof.get("narrationVerification") == 1:
         result["narrationVerification"] = 1
         if proof.get("generatedMedia", {}).get("plan", {}).get("narration") is not False:
@@ -538,6 +649,26 @@ def audit_media(
                 )
                 result["verifiedSpeechCues"] = speech_cues
                 result["minimumSpeechMatch"] = round(correlation, 4)
+        elif strict_visuals:
+            try:
+                pcm = speech_pcm(ffmpeg, video, "mov", bandpass=False)
+                size = min(SPEECH_RATE * 2, len(pcm) // 3)
+                varied = (
+                    sum(
+                        has_varying_waveform(pcm[offset : offset + size])
+                        for offset in (0, (len(pcm) - size) // 2, len(pcm) - size)
+                    )
+                    >= 2
+                )
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                varied = False
+            check(
+                "Soundtrack variation",
+                varied,
+                "Verified a changing audio waveform."
+                if varied
+                else "The soundtrack is silent, tonal, or does not contain enough variation.",
+            )
     try:
         stable = hmac.compare_digest(media_hash, sha256(video))
     except OSError:

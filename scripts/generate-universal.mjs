@@ -132,7 +132,7 @@ async function main() {
       const hash=createHash('sha256');
       for await(const bytes of createReadStream(files.video)) hash.update(bytes);
       if(hash.digest('hex')!==sha256) throw new Error('The saved MP4 hash differs from the render receipt.');
-      console.log(JSON.stringify({id,video:files.video,thumbnail:files.thumbnail,metadata:files.metadataMarkdown??files.metadata,
+      console.log(JSON.stringify({id,video:files.video,thumbnail:files.thumbnail,metadata:files.review??files.metadata,
         receipt:files.receipt,sha256,compositionId,
         resolution:width+'x'+height,fps:frameRate,durationSec:actualDuration,integratedLufs,
         voice:generatedMedia?.audio?.voiceProvider,

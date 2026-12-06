@@ -9,8 +9,8 @@ import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
-import {localVisualPath,subjectVisualShots} from '../video/subject-media.mjs';
-import {broadcastRenderChunks} from '../video/broadcast-scenes.mjs';
+import {broadcastVisualShots,localVisualPath,shotLabel} from '../video/subject-media.mjs';
+import {broadcastRenderChunks,broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -62,9 +62,9 @@ function renderingProps(project) {
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
   const {generatedPlan,generatedAudio}=project.assets;
-  const boundPlan=requiresSubjectVisuals?{
+  const boundPlan=productionMode==='universal_studio'&&generatedPlan?{
     ...generatedPlan,
-    scenes:subjectVisualShots(project,{...project.assets,photos,clips}).map((subjectVisual,index)=>({
+    scenes:broadcastVisualShots(project,{...project.assets,photos,clips}).map((subjectVisual,index)=>({
       ...generatedPlan.scenes[index],subjectVisual,
     })),
   }:generatedPlan;
@@ -76,8 +76,9 @@ function renderingProps(project) {
 }
 
 async function verifySubjectVisualFiles(props) {
-  if(!props.project.requiresSubjectVisuals) return;
-  const used=new Map(props.assets.generatedPlan.scenes.map(({subjectVisual:{asset}})=>[asset.url,asset]));
+  if(props.project.productionMode!=='universal_studio') return;
+  const selected=props.assets.generatedPlan?.scenes?.map(scene=>scene.subjectVisual?.asset).filter(Boolean)??[];
+  const used=new Map(selected.map(asset=>[asset.url,asset]));
   await Promise.all([...used.values()].map(async asset=>{
     const relative=localVisualPath(asset.url);
     if(!relative) throw new Error('A subject visual points outside the local cache. Reprepare the project.');
@@ -99,7 +100,7 @@ async function fileDigest(file) {
 }
 
 function revision(project,props=renderingProps(project)) {
-  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v2':
+  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v3':
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
@@ -290,25 +291,44 @@ async function renderBroadcast(project,work,emit) {
   else await renderMedia({...common,outputLocation:output,
     onProgress:({progress})=>emit(12+Math.round(progress*77),'Rendering the 1080p'+fps+' Remotion master'),
   });
-  return {output,chunks};
+  const plan=props.assets.generatedPlan;
+  const spans=broadcastSceneSpans(plan.scenes,props.assets.generatedAudio?.sceneTimings,frameCount);
+  const visualCuts=spans.map(({start,end,scene},index)=>{
+    const shot=scene.subjectVisual;
+    const assetSha256=shot.asset?.sha256??null;
+    const material=assetSha256??createHash('sha256').update(shot.graphicsKey).digest('hex');
+    const sourceFrame=shot.clip?Math.round(shot.sourceStartSeconds*fps):null;
+    return {sceneId:scene.sceneId??'scene-'+(index+1),startFrame:start,endFrameExclusive:end,kind:shot.kind,
+      signature:shot.kind+':'+material+(shot.clip?'@'+sourceFrame:''),assetSha256,
+      sourceStartFrame:sourceFrame,sourceStartSeconds:shot.sourceStartSeconds??null,sourceEndSeconds:shot.sourceEndSeconds??null,
+      label:shotLabel(shot),calloutBadge:scene.calloutBadge??null};
+  });
+  return {output,chunks,plan,visualCuts};
 }
 
 function folderName(project) {
+  if(project.productionMode==='universal_studio') {
+    const timestamp=new Date().toISOString().replace(/[:.]/g,'');
+    const slug=projectSubject(project).normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
+      .replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,70).replace(/-+$/g,'');
+    return timestamp+'-'+(slug||'studio-video');
+  }
   const species=projectSubject(project).replace(/[<>:"/\\|?*\u0000-\u001f]/g,' ').trim().slice(0,70);
-  const kind=project.format==='short'?' Short':project.productionMode==='universal_studio'?' Video':' Wildlife Session';
+  const kind=project.format==='short'?' Short':' Wildlife Session';
   const date=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   return species+kind+' - '+date;
 }
 
-function folderFiles(directory,hasNarration) {
+function folderFiles(directory,hasNarration,isBroadcast) {
   const names={video:'video.mp4',thumbnail:'thumbnail.png',title:'title.txt',description:'description.txt',tags:'tags.txt',metadata:'YouTube upload copy.txt',receipt:'render receipt.json',
-    ...(hasNarration?{narration:'narration.wav'}:{})};
+    ...(hasNarration?{narration:'narration.wav'}:{}),...(isBroadcast?{review:'YouTube metadata and credits.md'}:{})};
   return {directory,...Object.fromEntries(Object.entries(names).map(([key,name])=>[key,path.join(directory,name)]))};
 }
 
 async function saveBundle(temporary,target,project,verification,narration) {
+  const isBroadcast=project.productionMode==='universal_studio';
   const pending=await mkdtemp(path.join(target,'.export-'));
-  const drafts=folderFiles(pending,Boolean(narration));
+  const drafts=folderFiles(pending,Boolean(narration),isBroadcast);
   let destination;
   try {
     const thumb=path.join(root,'public',project.thumbnailUrl.slice(1));
@@ -327,11 +347,12 @@ async function saveBundle(temporary,target,project,verification,narration) {
       writeFile(drafts.description,project.seo.description+'\n','utf8'),
       writeFile(drafts.tags,project.seo.tags.join(', ')+'\n','utf8'),
       writeFile(drafts.metadata,project.seo.title+'\n\n'+project.seo.description+'\n\nTags\n'+project.seo.tags.join(', ')+'\n','utf8'),
+      ...(isBroadcast?[writeFile(drafts.review,reviewCopy(project,verification),'utf8')]:[]),
     ]);
     const base=folderName(project);
     destination=path.join(target,base);
     for(let n=2;existsSync(/*turbopackIgnore: true*/ destination);n++) destination=path.join(target,base+' ('+n+')');
-    const files=folderFiles(destination,Boolean(narration));
+    const files=folderFiles(destination,Boolean(narration),isBroadcast);
     const result={...verification,files};
     await writeFile(drafts.receipt,JSON.stringify(result,null,2)+'\n','utf8');
     await rename(pending,destination);
@@ -342,6 +363,30 @@ async function saveBundle(temporary,target,project,verification,narration) {
       await rmdir(pending).catch(()=>{});
     }
   }
+}
+
+function markdownLink(value,label) {
+  return typeof value==='string'&&/^https?:\/\/[^<>\s]+$/i.test(value)?' ['+label+'](<'+value+'>)':'';
+}
+
+function reviewCopy(project,verification) {
+  const chapters=verification.generatedMedia?.plan?.chapters??[];
+  const usedImages=new Set(verification.visualCuts?.map(cut=>cut.assetSha256).filter(Boolean));
+  const time=seconds=>[Math.floor(seconds/3600),Math.floor(seconds/60)%60,Math.floor(seconds)%60]
+    .map(value=>String(value).padStart(2,'0')).join(':').replace(/^00:/,'');
+  const oneLine=value=>String(value??'').replace(/\s+/g,' ').trim();
+  const included=verification.sources.filter(source=>!['photo','clip'].includes(source.kind)||usedImages.has(source.sha256));
+  const sources=[...new Set(included.map(source=>'- '+(oneLine(source.label)||oneLine(source.kind)||'Media')+' · '+
+    (oneLine(source.credit)||'See source credit')+' · '+(oneLine(source.license)||'See source terms')+
+    markdownLink(source.source,'Source')+markdownLink(source.licenseUrl,'License')))];
+  const facts=[...new Set((verification.visualCuts??[]).flatMap(({calloutBadge:badge})=>{
+    if(!badge||typeof badge!=='object'||!markdownLink(badge.sourceUrl,'Reference')) return [];
+    return ['- '+oneLine(badge.value)+' · '+oneLine(badge.label)+markdownLink(badge.sourceUrl,'Reference')];
+  }))];
+  return ['# '+oneLine(project.seo.title),'','## Description','',project.seo.description,'','## Chapters','',
+    ...(chapters.length?chapters.map(chapter=>'- '+time(chapter.startSeconds??0)+' '+oneLine(chapter.title)):['Single chapter.']),
+    '','## Tags','',project.seo.tags.join(', '),'','## Credits and licenses','',
+    ...(sources.length?sources:['Original studio graphics.']),...facts,''].join('\n');
 }
 
 export function openOutputFolder(files) {
@@ -368,16 +413,18 @@ export async function exportProject(project,work,emit) {
   }
   emit(90,'Checking every frame and measuring the encoded audio');
   const verified=await mediaReceipt(temp,project);
-  const target=path.join(await desktop(),'Western Wildlife Exports');
+  const target=isBroadcast?path.resolve(process.env.WWS_EXPORTS_DIR||path.join(root,'exports')):
+    path.join(await desktop(),'Western Wildlife Exports');
   await mkdir(target,{recursive:true});
   const verification={
     ...verified,compositionId:compositionId(project),
-    ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,visualReviewVersion:1,
+      visualCuts:broadcast.visualCuts,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
     ...(broadcast?.chunks.length?{renderChunks:broadcast.chunks.map(({start,end,chapter,title})=>({startFrame:start,endFrameExclusive:end,chapter,title}))}:{}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
-    ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast&&project.requiresSubjectVisuals?renderingProps(project).assets.generatedPlan:project.assets.generatedPlan,
+    ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast?broadcast.plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
       .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})=>

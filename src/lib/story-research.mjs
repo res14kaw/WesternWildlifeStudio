@@ -18,21 +18,21 @@ const jellyfish={title:'How Deep-Sea Jellyfish Hunt in the Midnight Zone',genre:
   references:[midnightZone,crossota,jellyfishFeeding],context:'Deep sea jellyfish hydromedusa NOAA Ocean Exploration',
   dense45SecondCut:true,chapters:[
     {title:'A hunt without sunlight',sections:/lifestyle|feeding|ecology|habitat/i,beats:[
-      ['This deep-sea jelly can hunt without a chase.','NOAA deep sea jellyfish in black open water Okeanos Explorer','video'],
-      ['The midnight zone lies one to four kilometers down.','NOAA bathypelagic midnight zone ocean layers depth chart jellyfish','diagram'],
+      ['This deep-sea jelly can hunt without a chase.','NOAA deep sea jellyfish in black open water Okeanos Explorer','video',false,null,'A hunt without a chase'],
+      ['The midnight zone lies one to four kilometers down.','NOAA bathypelagic midnight zone ocean layers depth chart jellyfish','diagram',false,null,'The midnight zone'],
       ['NOAA filmed this Crossota at about thirty-seven hundred meters.','NOAA Crossota Enigma Seamount jellyfish 2016 3700 meters','video',false,
-        {value:'3,700 m',label:'NOAA · Enigma Seamount',sourceUrl:crossota.url}],
+        {value:'3,700 m',label:'NOAA · Enigma Seamount',sourceUrl:crossota.url},'An encounter at Enigma Seamount'],
     ]},
     {title:'The ambush clues',sections:/hunting|movement|prey|feeding|ecology/i,beats:[
-      ['Its bell was still. Its long tentacles were spread out.','NOAA Crossota Enigma Seamount still bell extended tentacles 2016','video'],
-      ['That posture suggests an ambush. The jelly may be waiting.','Crossota hydromedusa Enigma Seamount ambush tentacle diagram','diagram'],
-      ['The long tentacles reach well beyond the edge of its bell.','NOAA Crossota Enigma Seamount long tentacles extended 2016','video'],
-      ['In jellies, tentacles with stinging cells can catch prey on contact.','Jellyfish tentacle prey contact graphic stinging cells NOAA educational diagram','diagram'],
+      ['Its bell was still. Its long tentacles were spread out.','NOAA Crossota Enigma Seamount still bell extended tentacles 2016','video',false,null,'The bell stays still'],
+      ['That posture suggests an ambush. The jelly may be waiting.','Crossota hydromedusa Enigma Seamount ambush tentacle diagram','diagram',false,null,'An ambush posture'],
+      ['The long tentacles reach well beyond the edge of its bell.','NOAA Crossota Enigma Seamount long tentacles extended 2016','video',false,null,'Reaching into the water'],
+      ['In jellies, tentacles with stinging cells can catch prey on contact.','Jellyfish tentacle prey contact graphic stinging cells NOAA educational diagram','diagram',false,null,'Capture on contact'],
     ]},
     {title:'What the camera shows',sections:/locomotion|behavior|feeding/i,beats:[
-      ['Many jellies pulse their bells to swim through the water.','NOAA jellyfish bell pulsing swimming open ocean ROV','video'],
-      ['In this Crossota clip, the spread tentacles tell a different story.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video'],
-      ['A still bell and spread tentacles are clues to a possible ambush.','NOAA deep sea Crossota jellyfish with tentacles spread','video'],
+      ['Many jellies pulse their bells to swim through the water.','NOAA jellyfish bell pulsing swimming open ocean ROV','video',false,null,'Swimming with a pulse'],
+      ['In this Crossota clip, the spread tentacles tell a different story.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video',false,null,'The Enigma footage'],
+      ['A still bell and spread tentacles are clues to a possible ambush.','NOAA deep sea Crossota jellyfish with tentacles spread','video',false,null,'Clues in the dark'],
     ]},
   ]};
 

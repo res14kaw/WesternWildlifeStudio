@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {localVisualPath,subjectVisualShots} from '../src/video/subject-media.mjs';
+import {localVisualPath,shotLabel,subjectVisualShots} from '../src/video/subject-media.mjs';
 
 const scene=(id)=>({sceneId:id,durationSeconds:5});
 const stag=(mark, extra={})=>({
@@ -24,6 +24,33 @@ test('a short clip cannot make a required subject shot drop to graphics or run p
   ]};
   assert.equal(subjectVisualShots({durationSeconds:5},assets)[0].asset.sha256,'a'.repeat(64));
   assert.throws(()=>subjectVisualShots({durationSeconds:5},{...assets,photos:[]}),/No verified local subject/);
+});
+
+test('reusing an exact licensed video uses distinct bounded source intervals',()=>{
+  const ids=['opening','feeding','light'];
+  const clip=stag('b',{url:'/cache/deer/stag.mp4',duration:30,inPointSeconds:2,outPointSeconds:19,sceneIds:ids});
+  const shots=subjectVisualShots({durationSeconds:15},{generatedPlan:{scenes:ids.map(scene)},clips:[clip]});
+  assert.deepEqual(shots.map(({sourceStartSeconds,sourceEndSeconds,playbackRate})=>[sourceStartSeconds,sourceEndSeconds,playbackRate]),
+    [[2,7,1],[7,12,1],[12,17,1]]);
+  assert.equal(new Set(shots.map(shot=>shot.selectionKey)).size,3);
+  assert.ok(shots.every(shot=>shot.kind==='clip'&&shot.exact&&shotLabel(shot)==='Source footage'));
+});
+
+test('a same-source still cannot cover consecutive required beats when there is no distinct fallback',()=>{
+  const plan={scenes:[scene('opening'),scene('light')]};
+  assert.throws(()=>subjectVisualShots({durationSeconds:10},{generatedPlan:plan,photos:[stag('a')]}),/covers scene 2/);
+});
+
+test('diagram and illustrated scenes retain a truthful visual mode and real scenes use the real source',()=>{
+  const plan={scenes:[{...scene('art'),visualMode:'ai_illustration'},{...scene('diagram'),visualMode:'diagram'},scene('real')]};
+  const illustration=stag('a',{sceneIds:['art'],visualMatch:'generated-illustration',generated:true});
+  const genuine=stag('b',{sceneIds:['real']});
+  const shots=subjectVisualShots({durationSeconds:15},{generatedPlan:plan,photos:[illustration,genuine]});
+  assert.deepEqual(shots.map(shotLabel),['Illustration','Diagram','Source photo']);
+  assert.equal(shots[0].asset.sha256,illustration.sha256);
+  assert.equal(shots[1].asset,undefined);
+  assert.ok(shots[1].graphicsKey);
+  assert.equal(shots[2].asset.sha256,genuine.sha256);
 });
 
 test('the exact-scene image wins over unrelated novelty and scoped fallback is editorial context',()=>{

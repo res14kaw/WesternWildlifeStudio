@@ -1,7 +1,15 @@
 import {enhancementPrompt, resolvePrompt} from './wildlife.mjs';
+import {parseOpenIntent} from './universal-intent.mjs';
+import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 
-async function post(endpoint,headers,body,timeoutMs=7000) {
-  const reply=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...headers},
+const endpoints={ollama:'http://127.0.0.1:11434/api/chat',groq:'https://api.groq.com/openai/v1/chat/completions',
+  openRouter:'https://openrouter.ai/api/v1/chat/completions',
+  gemini:'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'};
+const zeroPriceRouter={max_price:{prompt:0,completion:0,request:0}};
+const standardOrder=['ollama','openRouter','groq','gemini'];
+
+async function post(endpoint,headers,body,timeoutMs=7000,fetchImpl=globalThis.fetch) {
+  const reply=await fetchImpl(endpoint,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',...headers},
     body:JSON.stringify(body),signal:AbortSignal.timeout(timeoutMs)});
   if (!reply.ok) {
     const error=new Error('Provider request failed.');
@@ -18,15 +26,42 @@ async function compatible(endpoint,key,model,input,options={}) {
   return result.choices?.[0]?.message?.content;
 }
 
+function freeProjectConfirmed(settings,provider) {
+  const flag='WWS_'+provider.toUpperCase()+'_FREE_TIER';
+  return settings?.[provider+'FreeTier']===true||process.env[flag]==='1';
+}
+
+function localModel() {
+  const configured=process.env.WWS_OLLAMA_MODEL;
+  return typeof configured==='string'&&/^[\w.:-]{2,80}$/u.test(configured)&&!/cloud/i.test(configured)?configured:'llama3.2:3b';
+}
+
+function assistantText(answer) {
+  return answer.choices?.[0]?.message?.content;
+}
+
+function geminiText(answer) {
+  return answer.candidates?.[0]?.content?.parts?.filter(part=>!part.thought&&typeof part.text==='string')
+    .map(part=>part.text).join('');
+}
+
+async function ollamaText(messages,{schema,maxTokens,fetchImpl}={}) {
+  const data=await post(endpoints.ollama,{}, {model:localModel(),messages,stream:false,keep_alive:0,
+    ...(schema?{format:schema}:{}),options:{temperature:.28,num_ctx:schema?4096:2048,num_predict:maxTokens??180}},
+    schema?65000:12000,fetchImpl);
+  return data.message?.content;
+}
+
 const provider = {
-  groq:(key,input)=>compatible('https://api.groq.com/openai/v1/chat/completions',key,'openai/gpt-oss-20b',input,
+  ollama:(_key,input)=>ollamaText([{role:'user',content:input}]),
+  groq:(key,input)=>compatible(endpoints.groq,key,'openai/gpt-oss-20b',input,
     {reasoning_effort:'low',max_tokens:320}),
-  openRouter:(key,input)=>compatible('https://openrouter.ai/api/v1/chat/completions',key,'openrouter/free',input),
+  openRouter:(key,input)=>compatible(endpoints.openRouter,key,'openrouter/free',input,{provider:zeroPriceRouter}),
   async gemini(key,input) {
-    const result=await post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{'x-goog-api-key':key},{
+    const result=await post(endpoints.gemini,{'x-goog-api-key':key},{
       contents:[{parts:[{text:input}]}],generationConfig:{maxOutputTokens:260,temperature:0.2,thinkingConfig:{thinkingLevel:'MINIMAL'}},
     },20000);
-    return result.candidates?.[0]?.content?.parts?.find(part=>!part.thought && typeof part.text==='string')?.text;
+    return geminiText(result);
   },
   async pollinations(key,input) {
     const response=await fetch('https://gen.pollinations.ai/v1/models',{signal:AbortSignal.timeout(4000)});
@@ -43,6 +78,36 @@ const provider = {
     return result.output?.flatMap(item=>item.content??[]).find(item=>item.type==='output_text')?.text;
   },
 };
+
+export async function freeStoryboard({instruction,input,schema,accept,settings={},fetchImpl=globalThis.fetch,
+  useOllama=true,maxTokens=2400}) {
+  const messages=[{role:'system',content:instruction},{role:'user',content:input}];
+  const json={type:'json_object'};
+  const candidates={
+    ollama:()=>ollamaText(messages,{schema,maxTokens,fetchImpl}),
+    openRouter:async()=>assistantText(await post(endpoints.openRouter,{Authorization:'Bearer '+settings.openRouter},{
+      model:'openrouter/free',provider:zeroPriceRouter,messages,response_format:json,max_tokens:maxTokens,temperature:.28,stream:false,
+    },18000,fetchImpl)),
+    groq:async()=>assistantText(await post(endpoints.groq,{Authorization:'Bearer '+settings.groq},{
+      model:'openai/gpt-oss-20b',messages,response_format:json,reasoning_effort:'low',max_completion_tokens:maxTokens,temperature:.28,stream:false,
+    },16000,fetchImpl)),
+    gemini:async()=>geminiText(await post(endpoints.gemini,{'x-goog-api-key':settings.gemini},{
+      systemInstruction:{parts:[{text:instruction}]},contents:[{parts:[{text:input}]}],generationConfig:{maxOutputTokens:maxTokens,
+        temperature:.28,responseMimeType:'application/json',responseJsonSchema:schema,thinkingConfig:{thinkingLevel:'MINIMAL'}},
+    },20000,fetchImpl)),
+  };
+  for(const name of standardOrder) {
+    if(name==='ollama'?!useOllama:!settings[name]||(['groq','gemini'].includes(name)&&!freeProjectConfirmed(settings,name))) continue;
+    let raw;
+    try {raw=await candidates[name]();} catch {continue;}
+    if(typeof raw!=='string'||!raw||raw.length>12000) continue;
+    let parsed;
+    try {parsed=JSON.parse(raw);} catch {continue;}
+    const plan=accept(parsed,name);
+    if(plan) return plan;
+  }
+  return null;
+}
 
 function makeLocalBrief(project) {
   if(!project.species) return project.prompt;
@@ -65,16 +130,25 @@ function providerFailure(name,error) {
   return {provider:name,code:'unavailable',detail:'Provider did not return a usable response.'};
 }
 
-export async function refineBrief(prompt,settings,explicitProvider) {
-  const project=await resolvePrompt(prompt);
+async function enhancementIntent(prompt) {
+  const intent=parseOpenIntent(prompt);
+  return intent.productionMode===UNIVERSAL_STUDIO?intent:resolvePrompt(prompt);
+}
+
+export async function refineBrief(prompt,settings={},explicitProvider) {
+  const project=await enhancementIntent(prompt);
   const baseline=makeLocalBrief(project);
   const task=enhancementPrompt(project.prompt)+'\n\nA phrasing that preserves the intended format and details: '+baseline;
-  const order=explicitProvider ? (Object.hasOwn(provider,explicitProvider)?[explicitProvider]:[]) : ['openRouter','groq','gemini','pollinations'];
+  const order=explicitProvider?(Object.hasOwn(provider,explicitProvider)?[explicitProvider]:[]):standardOrder;
   const attempts=[];
   for(const name of order) {
     const key=settings[name];
-    if(!key){
+    if(name!=='ollama'&&!key){
       if(explicitProvider) attempts.push({provider:name,code:'key-needed',detail:'No key is configured for this provider.'});
+      continue;
+    }
+    if(['groq','gemini'].includes(name)&&!freeProjectConfirmed(settings,name)) {
+      if(explicitProvider) attempts.push({provider:name,code:'free-tier-unconfirmed',detail:'Configure a confirmed free-tier project before enabling inference.'});
       continue;
     }
     let result;
@@ -84,12 +158,13 @@ export async function refineBrief(prompt,settings,explicitProvider) {
       attempts.push({provider:name,code:'invalid-response',detail:'Provider returned empty text or exceeded the brief length limit.'});
       continue;
     }
-    const rewritten=await resolvePrompt(result).catch(()=>null);
+    const rewritten=await enhancementIntent(result).catch(()=>null);
     const sameSubject=project.species ? rewritten?.species?.scientific===project.species.scientific
       : rewritten && !rewritten.species && rewritten.subject?.toLowerCase()===project.subject?.toLowerCase()
         && rewritten.setting?.toLowerCase()===project.setting?.toLowerCase() && rewritten.audioKind===project.audioKind;
     const same=sameSubject && rewritten.durationSeconds===project.durationSeconds && rewritten.format===project.format &&
-      rewritten.location?.label===project.location?.label && rewritten.vibe===project.vibe && rewritten.season===project.season;
+      rewritten.location?.label===project.location?.label && rewritten.vibe===project.vibe && rewritten.season===project.season&&
+      rewritten.productionMode===project.productionMode;
     if(same) return {prompt:result,provider:name};
     attempts.push({provider:name,code:'intent-changed',detail:'Provider replied, but its rewrite changed the interpreted subject, setting, format, length or style.'});
   }

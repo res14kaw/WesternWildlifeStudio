@@ -80,19 +80,19 @@ const catalog=[
         value=>value?.headers?.status==='success'&&Array.isArray(value?.results)),
     }),
   providerRecord('groq','Groq','assistant','optional-key','https://console.groq.com/docs/rate-limits',
-    'Use a free-tier account for text inference. Catalog health does not make inference calls.',{
+    'Optional Studio text inference on a confirmed free-tier account. Set WWS_GROQ_FREE_TIER=1 only for an unbilled organization.',{
       env:['GROQ_API_KEY'],
       signupUrl:'https://console.groq.com/keys',
       check:key=>probe('https://api.groq.com/openai/v1/models',arrayAt('data'),bearer(key)),
     }),
   providerRecord('gemini','Google Gemini','assistant','optional-key','https://ai.google.dev/gemini-api/docs/models',
-    'Use a project with free-tier access. Catalog health does not check billing status.',{
+    'Optional Studio text inference on a confirmed free-tier project. Set WWS_GEMINI_FREE_TIER=1 only for an unbilled project.',{
       env:['GEMINI_API_KEY','GOOGLE_GEMINI_API_KEY'],
       signupUrl:'https://aistudio.google.com/app/apikey',
       check:key=>probe(url('https://generativelanguage.googleapis.com/v1beta/models',{pageSize:'1'}),arrayAt('models'),{'x-goog-api-key':key}),
     }),
   providerRecord('openRouter','OpenRouter','assistant','optional-key','https://openrouter.ai/openrouter/free',
-    'Refinement uses OpenRouter’s Free Models Router when configured.',{
+    'Refinement and story planning use OpenRouter’s Free Models Router with a zero-price cap.',{
       env:['OPENROUTER_API_KEY'],
       signupUrl:'https://openrouter.ai/keys',
       check:key=>probe('https://openrouter.ai/api/v1/key',recordAt('data'),bearer(key)),

@@ -1,4 +1,5 @@
 import {apolloMissionConflict,apolloMissionIds} from '../lib/visual-identity.mjs';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
 
 const localOrigin='http://127.0.0.1:3456';
 
@@ -30,13 +31,48 @@ function matchesScene(asset, scene) {
 }
 
 export function subjectVisualShots(project, assets) {
+  return broadcastVisualShots({...project,requiresSubjectVisuals:true},assets);
+}
+
+function generatedArt(asset) {
+  return asset.visualMatch==='generated-illustration'||asset.generated===true;
+}
+
+function clipSlices(asset,duration,fps) {
+  if(!Number.isFinite(duration)||duration<=0) return [];
+  const window=clipWindow(asset);
+  if(window.seconds<Math.max(2,duration*.55+.12)) return [];
+  const first=Math.ceil(window.start*fps-1e-7);
+  const end=Math.floor((window.start+window.seconds-.08)*fps+1e-7);
+  const available=(end-first)/fps;
+  const playbackRate=Math.min(1,available/duration);
+  if(playbackRate<.55) return [];
+  const span=Math.max(1,Math.ceil(duration*playbackRate*fps-1e-7));
+  const result=[];
+  for(let start=first;start+span<=end;start+=span) {
+    result.push({asset,clip:true,kind:'clip',sourceStartSeconds:start/fps,sourceEndSeconds:(start+span)/fps,
+      playbackRate,selectionKey:'clip:'+asset.sha256+'@'+start});
+  }
+  return result;
+}
+
+function artwork(scene,plan) {
+  const kind=scene.visualMode==='diagram'?'diagram':'illustration';
+  const graphicsKey=JSON.stringify([kind,plan.style,plan.theme,plan.title,scene.kind,scene.visual,scene.heading,scene.labels]);
+  return {kind,graphicsKey,selectionKey:graphicsKey,contextual:false,exact:false};
+}
+
+export function broadcastVisualShots(project,assets) {
   const scenes=assets?.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('This video requires a prepared scene plan with verified subject visuals.');
-  const clips=(assets.clips??[]).filter(verifiedLocal).map(asset=>({asset,clip:true}));
-  const photos=(assets.photos??[]).filter(verifiedLocal).map(asset=>({asset,clip:false}));
-  if(![...clips,...photos].some(({asset})=>groundedSubject(asset))) {
+  const clips=(assets.clips??[]).filter(verifiedLocal);
+  const photos=(assets.photos??[]).filter(verifiedLocal).map(asset=>({asset,clip:false,
+    kind:generatedArt(asset)?'illustration':'photo',selectionKey:'photo:'+asset.sha256}));
+  const strict=project.requiresSubjectVisuals===true;
+  if(strict&&![...clips,...photos.map(({asset})=>asset)].some(groundedSubject)) {
     throw new Error('No verified local subject image or footage was found. Recheck the asset search before rendering.');
   }
+  const fps=framesPerSecond(project);
   const lastShown=new Map();
   let previous;
   const timings=assets.generatedAudio?.sceneTimings;
@@ -45,31 +81,48 @@ export function subjectVisualShots(project, assets) {
   return scenes.map((scene,index)=>{
     const duration=timed?project.durationSeconds*(timings[index].endFrame-timings[index].startFrame)/frameCount
       :scene.durationSeconds??project.durationSeconds/scenes.length;
-    const candidates=scene.mediaPreference==='archival_photo'||scene.mediaPreference==='diagram'?[...photos,...clips]:[...clips,...photos];
+    const slices=clips.flatMap(asset=>clipSlices(asset,duration,fps));
+    const candidates=scene.mediaPreference==='archival_photo'||scene.mediaPreference==='diagram'?[...photos,...slices]:[...slices,...photos];
     const missionTerms=apolloMissionIds(scene.exactVisualEntities).size
       ?scene.exactVisualEntities:[scene.narrationText,scene.caption];
-    const usable=candidates.filter(({asset,clip})=>
-      !apolloMissionConflict(missionTerms,[asset.label,asset.source,asset.missionIdentity])&&
-      (!clip||clipWindow(asset).seconds>=Math.max(2,duration*.55+.12)));
-    const exact=usable.filter(({asset})=>groundedSubject(asset)&&matchesScene(asset,scene));
-    const contextual=usable.filter(({asset})=>scene.sceneId&&asset.contextSceneIds?.includes(scene.sceneId));
-    const broad=usable.filter(({asset})=>groundedSubject(asset)&&!asset.sceneIds?.length&&!asset.sceneId);
-    const other=usable.filter(({asset})=>groundedSubject(asset));
+    const usable=candidates.filter(({asset})=>!apolloMissionConflict(missionTerms,[asset.label,asset.source,asset.missionIdentity]));
+    const illustrations=usable.filter(({asset})=>generatedArt(asset)&&matchesScene(asset,scene));
+    const exact=usable.filter(({asset})=>!generatedArt(asset)&&(groundedSubject(asset)||!strict)&&matchesScene(asset,scene));
+    const contextual=usable.filter(({asset})=>!generatedArt(asset)&&scene.sceneId&&asset.contextSceneIds?.includes(scene.sceneId));
+    const broad=usable.filter(({asset})=>!generatedArt(asset)&&(groundedSubject(asset)||!strict)&&!asset.sceneIds?.length&&!asset.sceneId);
+    const other=usable.filter(({asset})=>!generatedArt(asset)&&groundedSubject(asset));
     const fallback=[...contextual,...broad];
     const following=scenes[index+1];
     const next=(group)=>group.reduce((best,shot)=>{
-      const sha=shot.asset.sha256;
-      if(sha===previous) return best;
-      return !best||(lastShown.get(sha)??-1)<(lastShown.get(best.asset.sha256)??-1)?shot:best;
+      const identity=shot.selectionKey;
+      if(identity===previous) return best;
+      return !best||(lastShown.get(identity)??-1)<(lastShown.get(best.selectionKey)??-1)?shot:best;
     },undefined);
     const exactShot=next(exact);
     const availableNow=({asset})=>!groundedSubject(asset)||!matchesScene(asset,following);
-    const shot=exactShot??next(fallback.filter(availableNow))??next(other.filter(availableNow))??
-      next(fallback)??next(other)??exact[0]??fallback[0]??other[0];
+    const visualMode=scene.visualMode;
+    let shot;
+    if(visualMode==='diagram') {
+      const diagram=next(illustrations.map(item=>({...item,kind:'diagram'})));
+      shot=diagram??artwork(scene,assets.generatedPlan);
+    } else if(visualMode==='ai_illustration') {
+      shot=next(illustrations)??artwork(scene,assets.generatedPlan);
+    } else {
+      shot=exactShot??next(fallback.filter(availableNow))??next(illustrations)??next(other.filter(availableNow))??
+        next(fallback)??next(other)??(!strict?artwork(scene,assets.generatedPlan):null);
+    }
     if(!shot) throw new Error('No verified local subject image or footage covers scene '+(index+1)+'. Recheck the asset search before rendering.');
+    if(shot.selectionKey===previous) throw new Error('Scene '+(index+1)+' repeats the previous image or source frame. Choose another verified visual.');
     const matched=exact.includes(shot);
-    previous=shot.asset.sha256;
+    previous=shot.selectionKey;
     lastShown.set(previous,index);
-    return {...shot,exact:matched,contextual:!matched};
+    return {...shot,exact:matched,contextual:Boolean(shot.asset)&&!matched&&!generatedArt(shot.asset)};
   });
+}
+
+export function shotLabel(shot) {
+  if(shot.kind==='diagram') return 'Diagram';
+  if(shot.kind==='illustration') return shot.asset?.generatedProvider==='pollinations'?'AI illustration':'Illustration';
+  if(shot.contextual) return 'Editorial context';
+  return shot.kind==='clip'?'Source footage':'Source photo';
 }

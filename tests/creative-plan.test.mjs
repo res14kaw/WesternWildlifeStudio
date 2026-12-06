@@ -127,7 +127,7 @@ test('microbeat plans cover the entire short and landscape timeline with a disti
     assert.ok(plan.scenes.some(scene=>scene.beatType==='climax'));
     assert.ok(new Set(plan.scenes.map(scene=>scene.cameraMotion)).size>1);
     for(const scene of plan.scenes){
-      assert.ok(scene.durationSeconds>=4&&scene.durationSeconds<=7);
+      assert.ok(scene.durationSeconds>=4&&scene.durationSeconds<=6);
       assert.ok(scene.videoSearchQueries.length>=2&&scene.imageFallbackQueries.length>=2);
       assert.equal(scene.narrationText,scene.caption);
       for(const field of ['cameraMotion','transitionType','sfxCue','musicMood']){
@@ -158,7 +158,7 @@ test('the researched cloud and JFK briefs preserve distinct factual spokes and f
     assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),120);
     assert.equal(new Set(plan.scenes.map(scene=>scene.exactVisualEntities[0])).size,plan.scenes.length);
     assert.ok(plan.scenes.every(scene=>scene.narrationText&&scene.chapterId&&scene.chapterTitle&&scene.cameraMove&&scene.transition&&
-      scene.musicMood&&scene.mediaPreference&&scene.fallbackSearchTerms.length&&scene.durationSeconds>=4&&scene.durationSeconds<=7));
+      scene.musicMood&&scene.mediaPreference&&scene.fallbackSearchTerms.length&&scene.durationSeconds>=4&&scene.durationSeconds<=6));
     const script=plan.scenes.map(scene=>scene.narrationText).join(' ');
     assert.match(script,voiceFact);
     assert.ok(plan.references.some(item=>reference.test(item.url)));
@@ -184,7 +184,7 @@ test('Wikipedia section facts extend a 15-minute historical storyboard without e
   assert.equal(plan.chapters.length,9);
   assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),900);
   assert.equal(new Set(plan.scenes.map(scene=>scene.narrationText)).size,155);
-  assert.ok(plan.scenes.every(scene=>scene.narrationText.trim()&&scene.durationSeconds>=4&&scene.durationSeconds<=7));
+  assert.ok(plan.scenes.every(scene=>scene.narrationText.trim()&&scene.durationSeconds>=4&&scene.durationSeconds<=6));
   assert.ok(plan.scenes.map(scene=>scene.narrationText).join(' ').split(/\s+/u).length>=2100);
   assert.ok(plan.references.some(item=>item.revisionUrl?.endsWith('oldid=567')&&item.license==='CC BY-SA 4.0'));
 });
@@ -240,6 +240,63 @@ test('a declined provider output with false provenance falls back to local', asy
     return new Response(null, {status:503});
   }});
   assert.equal(calls.length, 2);
+  assert.match(calls[0],/127\.0\.0\.1:11434/);
+  assert.match(calls[1],/generativelanguage/);
   assert.equal(plan.provider, 'local');
   assert.equal(plan.fictional, true);
+});
+
+test('the 45-second jellyfish brief separates the midnight-zone range and a credited Crossota observation',async()=>{
+  const project=parseOpenIntent('How deep-sea jellyfish hunt in the midnight zone for 45 seconds');
+  assert.equal(project.location,null);
+  assert.equal(project.productionMode,'universal_studio');
+  assert.equal(project.format,'long');
+  const plan=await createCreativePlan(project,{useResearch:false,useOllama:false});
+  assert.equal(plan.scenes.length,10);
+  assert.deepEqual(plan.scenes.map(scene=>scene.durationSeconds),[5,4,5,4,5,4,5,4,5,4]);
+  assert.ok(plan.scenes.every(scene=>scene.exactVisualQuery&&scene.fallbackQuery&&scene.narrationText&&
+    ['real_media','diagram'].includes(scene.visualMode)&&Object.hasOwn(scene,'calloutBadge')));
+  const zone=plan.scenes.find(scene=>scene.narrationText.includes('one to four kilometers'));
+  assert.equal(zone.visualMode,'diagram');
+  assert.equal(zone.calloutBadge,null);
+  const observation=plan.scenes.find(scene=>scene.calloutBadge);
+  assert.match(observation.exactVisualQuery,/Crossota.*Enigma.*3700/i);
+  assert.match(observation.calloutBadge.value,/3,700\s*m/);
+  assert.equal(observation.calloutBadge.label,'NOAA · Enigma Seamount');
+  assert.ok(plan.references.some(item=>item.url===observation.calloutBadge.sourceUrl));
+  assert.doesNotMatch(plan.scenes.map(scene=>scene.narrationText).join(' '),/Atolla/i);
+});
+
+test('hosted model planning is local-first, zero-price, and skips unconfirmed Groq and Gemini projects',async()=>{
+  const calls=[];
+  const plan=await createCreativePlan(lantern,{providerSettings:{openRouter:'router-test',groq:'groq-test',gemini:'gemini-test',openAI:'must-not-call'},
+    fetchImpl:async (input,request)=>{
+      calls.push({input,headers:request.headers,body:JSON.parse(request.body),redirect:request.redirect});
+      return new Response(null,{status:429});
+    },
+  });
+  assert.equal(plan.provider,'local');
+  assert.deepEqual(calls.map(({input})=>new URL(input).hostname),['127.0.0.1','openrouter.ai']);
+  assert.equal(Object.hasOwn(calls[0].headers,'Authorization'),false);
+  assert.equal(calls[1].headers.Authorization,'Bearer router-test');
+  assert.equal(calls[1].body.model,'openrouter/free');
+  assert.deepEqual(calls[1].body.provider.max_price,{prompt:0,completion:0,request:0});
+  assert.equal(calls[1].redirect,'error');
+});
+
+test('opted-in free Groq and Gemini fallbacks each receive only their own credential',async()=>{
+  const calls=[];
+  const planned=await createCreativePlan(lantern,{useOllama:false,providerSettings:{groq:'fixture-groq',gemini:'fixture-gemini',
+    groqFreeTier:true,geminiFreeTier:true},fetchImpl:async (input,request)=>{
+    calls.push({input,headers:request.headers,body:JSON.parse(request.body)});
+    return new Response(null,{status:429});
+  }});
+  assert.equal(planned.provider,'local');
+  assert.deepEqual(calls.map(({input})=>new URL(input).hostname),['api.groq.com','generativelanguage.googleapis.com']);
+  assert.equal(calls[0].headers.Authorization,'Bearer fixture-groq');
+  assert.equal(calls[0].headers['x-goog-api-key'],undefined);
+  assert.equal(calls[0].body.model,'openai/gpt-oss-20b');
+  assert.equal(calls[1].headers.Authorization,undefined);
+  assert.equal(calls[1].headers['x-goog-api-key'],'fixture-gemini');
+  assert.doesNotMatch(JSON.stringify(calls.map(call=>call.body)),/fixture-(?:groq|gemini)/);
 });

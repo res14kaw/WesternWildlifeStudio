@@ -114,7 +114,7 @@ export function CinematicMedia({
   );
 }
 
-export function BroadcastMedia({asset, clip, sceneSeconds, motion, backgroundMotion, still=false, hold=false}) {
+export function BroadcastMedia({asset, clip, sceneSeconds, motion, backgroundMotion, sourceStartSeconds, playbackRate, still=false, hold=false}) {
   const {width,height,fps}=useVideoConfig();
   const viewport=width/height;
   const ratio=asset.width/asset.height;
@@ -124,8 +124,8 @@ export function BroadcastMedia({asset, clip, sceneSeconds, motion, backgroundMot
   const track=clip&&!(still&&asset.posterUrl);
   const media=(style)=> {
     if(!track) return <Img src={source} style={style} />;
-    const video=<OffthreadVideo src={source} muted trimBefore={Math.floor(window.start*fps)}
-      playbackRate={Math.min(1,Math.max(.55,(window.seconds-.12)/sceneSeconds))} pauseWhenBuffering style={style} />;
+    const video=<OffthreadVideo src={source} muted trimBefore={Math.round((sourceStartSeconds??window.start)*fps)}
+      playbackRate={playbackRate??Math.min(1,Math.max(.55,(window.seconds-.12)/sceneSeconds))} pauseWhenBuffering style={style} />;
     return still||hold
       ? <Freeze frame={hold?Math.max(0,Math.floor(sceneSeconds*fps)-2):0}>{video}</Freeze>
       : video;

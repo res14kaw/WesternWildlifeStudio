@@ -18,6 +18,41 @@ const cloudPhotoReferences = [
   'File:Cumulonimbus Cloud over Africa (color).jpg',
   'File:LeftoverThunderstormCondensationBits.jpg',
 ];
+const noaaRights='https://oceanexplorer.noaa.gov/about/media-kit/';
+const enigmaPage='https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/';
+const enigmaJelly={
+  source:'https://commons.wikimedia.org/wiki/File:Jellyfish_-_Deepwater_Exploration_of_the_Marianas_expedition_-_April_24,_2016.webm',
+  mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/c/c0/Jellyfish_-_Deepwater_Exploration_of_the_Marianas_expedition_-_April_24%2C_2016.webm',
+  label:'Crossota at 3,700 m, Enigma Seamount, Marianas (April 24, 2016)',
+  credit:'NOAA Ocean Exploration, 2016 Deepwater Exploration of the Marianas',
+  license:'Public domain',licenseUrl:noaaRights,provider:'Wikimedia Commons',
+  width:1920,height:1080,duration:42.961,archival:true,depthMeters:3700,location:'Enigma Seamount, Marianas',
+  expectedHash:'27cee768935d3290713560278b1a05e2bfc05896c556e218aac154b4824135ee',
+  observationSource:enigmaPage,
+};
+const enigmaStill={...enigmaJelly,
+  source:'https://commons.wikimedia.org/wiki/File:Jellyfish_-_Flickr_-_NOAA_Ocean_Exploration_%5E_Research.jpg',
+  mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/1/15/Jellyfish_-_Flickr_-_NOAA_Ocean_Exploration_%5E_Research.jpg',
+  label:'Crossota still from the Enigma Seamount observation at 3,700 m',
+  license:'CC BY-SA 2.0',licenseUrl:'https://creativecommons.org/licenses/by-sa/2.0/',shareAlike:true,
+  expectedHash:'c5e7a980a62ce99dff9f0fa74d484068746f18574f0e023d56e8468fc09ca635',
+};
+const ridgeJelly={
+  source:'https://oceanexplorer.noaa.gov/multimedia/okeanos-explorations-22voyage-to-the-ridge-gallery-media-ex2205-dive02-jelly/',
+  mediaUrl:'https://oceanexplorer.noaa.gov/wp-content/uploads/2022/07/ex2205-dive02-jelly-1280x720-1.mp4',
+  label:'Crossota moving above the seafloor, Voyage to the Ridge 2022',
+  credit:'NOAA Ocean Exploration, Voyage to the Ridge 2022',license:'Public domain',licenseUrl:noaaRights,
+  provider:'NOAA Ocean Exploration',width:1280,height:720,duration:42.142,archival:true,
+  expectedHash:'5698ce562f8bccd36d0b78d40901b013c5e5f96040191bac53d8bfc1d64a632f',
+};
+const puertoRicoJelly={
+  source:'https://commons.wikimedia.org/wiki/File:Hydromedusa_genus_Crossota_Puerto_Rico_13_April_2025.png',
+  mediaUrl:'https://upload.wikimedia.org/wikipedia/commons/d/d1/Hydromedusa_genus_Crossota_Puerto_Rico_13_April_2025.png',
+  label:'Crossota tentacle rings, Puerto Rico NOAA observation (2015)',
+  credit:'NOAA Ocean Exploration, Exploring Puerto Rico’s Seamounts, Trenches, and Troughs',
+  license:'Public domain',licenseUrl:noaaRights,provider:'Wikimedia Commons',width:1719,height:966,archival:true,
+  expectedHash:'619ce0f139c1c79660b97df43d3b4b5d16382219addd253a36a64a9f268e2ace',
+};
 // This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
 const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
 const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|clipart|rendering|animation|reconstruction|collage|wallpaper|mockup|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
@@ -119,6 +154,9 @@ function queryProfile(intent, plain) {
   const maleDeer=requiresMaleDeerMedia(intent);
   const cloudFormation=/\b(?:cloud formation|how clouds? (?:form|come together|develop|are formed)|formation of clouds?)\b/i.test(
     [rawSubject,intent.prompt].filter(Boolean).join(' '));
+  const jellyBrief=norm([rawSubject,intent.prompt].join(' '));
+  const crossotaBrief=/\b(?:crossota|jellyfish|hydromedus\w*)\b/.test(jellyBrief)&&
+    /\b(?:deep sea|midnight zone|enigma seamount|3\s?700|bathypelagic)\b/.test(jellyBrief);
   const deerTaxon=maleDeer?deerTaxa.find(taxon=>taxon.match.test([intent.prompt,rawSubject].join(' '))):null;
   const subject = maleDeer?(deerTaxon?deerTaxon.label+' male':'Male deer'):asVisual(rawSubject);
   const eagleIsBird = words(subject).includes('eagle') && !nonBirdEagle.test(rawSubject+' '+setting+' '+(intent.prompt ?? ''));
@@ -142,7 +180,7 @@ function queryProfile(intent, plain) {
   const settingTokens=words(setting).filter(token=>!core.includes(token));
   return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,
     projectMissionTerms:[rawSubject,intent.prompt],
-    kennedyBiography:kennedyBiography.test(rawSubject+' '+(intent.prompt??'')),
+    crossotaBrief,kennedyBiography:kennedyBiography.test(rawSubject+' '+(intent.prompt??'')),
     retroEventRequested:kennedyRetrospective.test(norm(intent.prompt))||kennedyRelatives.test(norm(intent.prompt)),
     maleDeer,deerTaxon,
     illustrated:intent.productionMode===UNIVERSAL_STUDIO,
@@ -163,6 +201,8 @@ function qualifies(candidate, profile) {
       excluded.test(detail)||unsuitable.test(detail)||unrelatedKennedyDepiction(candidate,profile)||
       apolloMissionConflict(intendedIdentity,stableIdentity)||
       (profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
+  if(profile.crossotaBrief&&/\b(?:ctenophor\w*|comb jell\w*|siphonophor\w*|atolla|sea gooseberr\w*)\b/i.test(candidate.label)&&
+     !/\b(?:ctenophor\w*|comb jell\w*|siphonophor\w*|atolla|sea gooseberr\w*)\b/i.test(profile.beatSearch?.query??''))return [];
   const missionIdentity=[...apolloMissionIds(stableIdentity)].map(number=>'Apollo '+number).join(', ');
   if(missionIdentity)candidate={...candidate,missionIdentity};
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
@@ -777,15 +817,16 @@ async function discoverBroadcastVisuals(intent,settings,tools,profile) {
 function visualBeatGroups(intent) {
   const groups=new Map();
   for(const scene of intent.generatedPlan?.scenes??[]) {
-    if(!scene.sceneId||!Array.isArray(scene.exactVisualEntities))continue;
-    const exact=scene.exactVisualEntities.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
+    if(!scene.sceneId||scene.visualMode==='ai_illustration')continue;
+    const sourceQueries=Array.isArray(scene.exactVisualEntities)&&scene.exactVisualEntities.length?scene.exactVisualEntities:[scene.exactVisualQuery];
+    const exact=sourceQueries.filter(value=>typeof value==='string'&&beatVocabulary(value).length)
       .map(value=>norm(value).slice(0,125)).slice(0,4);
     if(!exact.length)continue;
     const missionTerms=apolloMissionIds(exact).size?exact:[scene.narrationText,scene.caption];
     const preference=['video','archival_photo','diagram'].includes(scene.mediaPreference)?scene.mediaPreference:'archival_photo';
     const key=[preference,exact[0],[...apolloMissionIds(missionTerms)].join(',')].join('|');
     const group=groups.get(key)??{exact,fallback:new Set(),sceneIds:[],preference,missionTerms};
-    const fallback=Array.isArray(scene.fallbackSearchTerms)?scene.fallbackSearchTerms:[];
+    const fallback=Array.isArray(scene.fallbackSearchTerms)?scene.fallbackSearchTerms:[scene.fallbackQuery];
     for(const term of fallback.slice(0,3)) {
       if(typeof term==='string'&&beatVocabulary(term).length&&!exact.includes(norm(term)))group.fallback.add(norm(term).slice(0,125));
     }
@@ -793,6 +834,52 @@ function visualBeatGroups(intent) {
     groups.set(key,group);
   }
   return [...groups.values()];
+}
+
+function crossotaCut(scene) {
+  if(scene.visualMode==='diagram'||scene.visualMode==='ai_illustration'||scene.mediaPreference==='diagram')return null;
+  const query=norm(scene.exactVisualQuery??scene.exactVisualEntities?.[0]);
+  if(/\b(?:comb jelly|atolla|siphonophore|ctenophore)\b/.test(query))return null;
+  if(/\benigma seamount\b/.test(query)&&/\b3\s?700\b/.test(query))return {reference:enigmaJelly,kind:'clip',start:22.2,end:27.6,depth:true};
+  if(/\benigma\b.*\bstill bell\b/.test(query))return {reference:enigmaJelly,kind:'clip',start:10.1,end:14.45};
+  if(/\benigma\b.*\blong tentacles\b/.test(query))return {reference:enigmaStill,kind:'photo'};
+  if(/\benigma\b.*\boriginal video\b/.test(query))return {reference:enigmaJelly,kind:'clip',start:14.6,end:20};
+  if(/\bcrossota\b.*\btentacles spread\b/.test(query))return {reference:enigmaJelly,kind:'clip',start:27.7,end:32.15,contextual:true};
+  if(/\bbell pulsing\b/.test(query))return {reference:ridgeJelly,kind:'clip',start:26,end:31.1};
+  if(/\bdeep sea jellyfish in black open water\b/.test(query))return {reference:ridgeJelly,kind:'clip',start:16.2,end:21.65,contextual:true};
+  if(/\bcrossota\b.*\btentacle rings\b/.test(query))return {reference:puertoRicoJelly,kind:'photo'};
+  return null;
+}
+
+async function prepareCrossotaCuts(scenes,tools) {
+  const chosen=scenes.flatMap(scene=>{
+    const cut=crossotaCut(scene);
+    return cut?[{...cut,sceneId:scene.sceneId}]:[];
+  });
+  const deadline=AbortSignal.timeout(50_000);
+  const copies=new Map();
+  const results=await Promise.all(chosen.map(async cut=>{
+    const {reference,kind,sceneId,start,end,contextual}=cut;
+    if(!copies.has(reference.mediaUrl))copies.set(reference.mediaUrl,tools.validateVisual?.(reference,kind,deadline)??
+      tools.validate([reference],kind,1).then(([asset])=>({asset})));
+    let validation=await copies.get(reference.mediaUrl);
+    if(!validation.asset&&cut.depth)validation=await (tools.validateVisual?.(enigmaStill,'photo',deadline)??
+      tools.validate([enigmaStill],'photo',1).then(([asset])=>({asset})));
+    const asset=validation.asset;
+    const row={provider:reference.provider,query:reference.label,kind,requestedSceneIds:[sceneId],
+      possibleMatches:1,verifiedMatches:Number(Boolean(asset)),state:'searched',...(validation.failure?{downloadFailures:[validation.failure]}:{})};
+    if(!asset)return {row};
+    const isClip=asset.kind==='clip'||kind==='clip'&&asset.mediaUrl===reference.mediaUrl;
+    const inRange=isClip&&Number.isFinite(start)&&Number.isFinite(end)&&Number(asset.duration??asset.durationSeconds)>=end;
+    if(isClip&&!inRange)return {row:{...row,verifiedMatches:0}};
+    return {kind:isClip?'clip':'photo',row,asset:{...asset,
+      ...(isClip?{inPointSeconds:start,outPointSeconds:end}:{}),
+      sceneIds:contextual?[]:[sceneId],contextSceneIds:contextual?[sceneId]:[],
+      visualMatch:contextual?'related-scene':'subject-matched',
+      ...(contextual?{visualNote:'Authentic Crossota footage illustrating the broader behavior discussed.'}:{}),
+    }};
+  }));
+  return {results:results.filter(item=>item.asset),discovery:results.map(item=>item.row)};
 }
 
 async function limitedMap(values,limit,perform) {
@@ -931,8 +1018,11 @@ async function referenceCloudPhotos(profile,tools) {
 async function discoverBeatVisuals(intent,settings,tools,profile,groups) {
   const deadline=AbortSignal.timeout(150_000);
   profile={...profile,genre:intent.generatedPlan?.genre??intent.generatedPlan?.theme??intent.format??''};
+  const references=profile.crossotaBrief?await prepareCrossotaCuts(intent.generatedPlan.scenes,tools):{results:[],discovery:[]};
+  const covered=new Set(references.results.flatMap(({asset})=>[...asset.sceneIds,...asset.contextSceneIds]));
+  const remaining=groups.filter(group=>!group.sceneIds.every(id=>covered.has(id)));
   const lookupCache=new Map();
-  const searched=await limitedMap(groups,5,(group,index)=>searchVisualBeat(group,index,profile,settings,tools,deadline,lookupCache));
+  const searched=await limitedMap(remaining,5,(group,index)=>searchVisualBeat(group,index,profile,settings,tools,deadline,lookupCache));
   const saved=new Map(),cache=new Map();
   const verificationDeadline=AbortSignal.timeout(85_000);
   const maximumDistinct=64;
@@ -964,8 +1054,8 @@ async function discoverBeatVisuals(intent,settings,tools,profile,groups) {
       break;
     }
   });
-  const visuals=[...saved.values()];
-  const discovery=searched.flatMap(result=>result.discovery);
+  const visuals=[...references.results,...saved.values()];
+  const discovery=[...references.discovery,...searched.flatMap(result=>result.discovery)];
   if(profile.cloudFormation&&visuals.filter(item=>item.asset.visualMatch==='subject-matched').length<3) {
     const references=await referenceCloudPhotos(profile,tools);
     discovery.push(...references.discovery);

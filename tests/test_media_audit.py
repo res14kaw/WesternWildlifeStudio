@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts.media_audit import audit_media, run_media, sha256, spoken_cue_score, tool_path
+from scripts.media_audit import (
+    audit_media,
+    run_media,
+    sha256,
+    spoken_cue_score,
+    tool_path,
+    verify_visual_cuts,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,6 +33,39 @@ def test_encoded_speech_must_match_the_non_tonal_narration_stem():
     assert spoken_cue_score(tone, tone, 75, 1200) == 0
     assert spoken_cue_score(formants, tone, 75, 1200) < 0.1
     assert spoken_cue_score(formants, formants, 75, 1200) > 0.99
+
+
+def test_visual_cuts_distinguish_nonrepeating_offsets_and_reject_a_slow_hold():
+    digest = "a" * 64
+    clips = [
+        {
+            "sceneId": f"scene-{i}",
+            "startFrame": i * 150,
+            "endFrameExclusive": (i + 1) * 150,
+            "kind": "clip",
+            "signature": f"clip:{digest}@{i * 150}",
+            "assetSha256": digest,
+            "sourceStartFrame": i * 150,
+            "sourceStartSeconds": i * 5,
+            "sourceEndSeconds": (i + 1) * 5,
+        }
+        for i in range(2)
+    ]
+    assert verify_visual_cuts({"visualCuts": clips}, 300, 30) == (2, 5)
+    repeated = [
+        clips[0],
+        {
+            **clips[1],
+            "signature": clips[0]["signature"],
+            "sourceStartFrame": 0,
+            "sourceStartSeconds": 0,
+            "sourceEndSeconds": 5,
+        },
+    ]
+    with pytest.raises(ValueError, match="repeat"):
+        verify_visual_cuts({"visualCuts": repeated}, 300, 30)
+    with pytest.raises(ValueError, match="eight seconds"):
+        verify_visual_cuts({"visualCuts": [{**clips[0], "endFrameExclusive": 300}]}, 300, 30)
 
 
 @pytest.fixture(scope="module")

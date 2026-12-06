@@ -171,7 +171,7 @@ async function createNarration(project,plan,work,voice,timeline) {
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
   const preset=voicePreset(project,plan,voice);
   const provider=await synthesizeNarration(cues,work,preset);
-  if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts);
+  if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts,plan.pacing);
   const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
   const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;
   await processCues(cues,async cue=>{
@@ -297,7 +297,7 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   await mkdir(work, {recursive: true});
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
-  const timeline=planNarrationTimeline(project,plan.scenes,fps);
+  const timeline=planNarrationTimeline(project,plan.scenes,fps,null,plan.pacing);
   const narration=await createNarration(project,plan,work,voice,timeline);
   const voiceTrack=narration.cues.length
     ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.cues) : null;

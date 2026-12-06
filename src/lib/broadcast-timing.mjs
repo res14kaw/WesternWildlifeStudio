@@ -4,8 +4,8 @@ import {isMaleDeerSubject} from './production-mode.mjs';
 const voiceLeadMs=75;
 const voiceTailMs=145;
 
-function distributeChapterFrames(frames,speech,fps) {
-  const minimum=Math.ceil(4*fps),maximum=Math.floor(7*fps);
+function distributeChapterFrames(frames,speech,fps,minSeconds,maxSeconds) {
+  const minimum=Math.ceil(minSeconds*fps),maximum=Math.floor(maxSeconds*fps);
   const overhead=Math.ceil((voiceLeadMs+voiceTailMs+34)*fps/1000);
   const ratios=frames.map((size,index)=>speech[index]/(size-overhead));
   if(Math.max(...ratios)<=1.10) return frames;
@@ -20,14 +20,14 @@ function distributeChapterFrames(frames,speech,fps) {
       const score=need+Math.max(0,frames[index]-size)*.00001;
       if(score>best) {next=index;best=score;}
     }
-    if(next<0) throw new Error('The chapter cannot be fitted to 4–7 second beats.');
+    if(next<0) throw new Error(`The chapter cannot be fitted to ${minSeconds}–${maxSeconds} second beats.`);
     adjusted[next]++;
     unassigned--;
   }
   return adjusted;
 }
 
-export function planNarrationTimeline(project,scenes,fps,cues) {
+export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
   const seconds=sceneWindow(project);
   const declared=scenes.map(scene=>scene.durationSeconds);
   const hasMicrobeats=project.productionMode==='universal_studio'&&declared.some(value=>value!==undefined);
@@ -39,8 +39,8 @@ export function planNarrationTimeline(project,scenes,fps,cues) {
     }};
   }
   const legacyDeer=seconds===42&&isMaleDeerSubject(project.prompt);
-  const minimum=scenes.some(scene=>scene.chapterId)&&!legacyDeer?4:3;
-  const maximum=minimum===4?7:5;
+  const minimum=pacing?.minSceneSeconds===4?4:scenes.some(scene=>scene.chapterId)&&!legacyDeer?4:3;
+  const maximum=[5,6].includes(pacing?.maxSceneSeconds)?pacing.maxSceneSeconds:minimum===4?7:5;
   if(!declared.every(duration=>Number.isFinite(duration)&&duration>=minimum&&duration<=maximum)||
       Math.abs(declared.reduce((sum,duration)=>sum+duration,0)-seconds)>.5/fps) {
     throw new Error(`Narrated scenes must cover the program in ${minimum}–${maximum} second cuts.`);
@@ -58,7 +58,7 @@ export function planNarrationTimeline(project,scenes,fps,cues) {
       while(end<scenes.length&&scenes[end].chapterId===scenes[first].chapterId) end++;
       const frames=slots.slice(first,end).map(({startFrame,endFrame})=>endFrame-startFrame);
       const speech=cues.slice(first,end).map(cue=>(cue.durationMs??0)*fps/1000);
-      const adjusted=distributeChapterFrames(frames,speech,fps);
+      const adjusted=distributeChapterFrames(frames,speech,fps,minimum,maximum);
       let cursor=slots[first].startFrame;
       for(const [index,size] of adjusted.entries()) {
         slots[first+index]={startFrame:cursor,endFrame:cursor+size,budgetMs:size*1000/fps-voiceLeadMs-voiceTailMs};
