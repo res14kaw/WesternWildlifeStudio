@@ -4,9 +4,9 @@ Open **Western Wildlife Studio** from the Desktop. The app runs on this computer
 
 1. Describe a subject, setting, mood and format. Try **make a humming bird video short based in ohio**, **bioluminescent deep sea creatures ambient short**, or **thunderstorm over desert canyon 10 mins**.
 2. Choose **Create video** to search, assemble and export in one job, or **Prepare preview** to review the selected media first. The plan shows search queries and actual source locations.
-3. The Desktop’s **Western Wildlife Exports** folder gets an H.264 MP4, PNG thumbnail, YouTube title, description and tags. The receipt records the exact SHA-256, Remotion composition ID, sources and technical checks.
+3. Universal Studio saves each H.264 MP4, PNG thumbnail, and YouTube metadata and credits in a timestamped folder under **exports**. The receipt records the MP4 SHA-256, Remotion composition, and source used in each cut. Wildlife sessions save to **Western Wildlife Exports** on the Desktop.
 
-Shorts run 30–58 seconds. Landscape sessions run 10–20 minutes and use a 90-second Remotion visual master over a continuous mastered soundtrack. Final exports are decoded and checked against the −14 LUFS target. The renderer uses detected hardware where supported.
+Universal Studio defaults to a two-minute landscape export at 1080p30 when you omit the duration. Use “short,” “Reels,” or “TikTok” for portrait, or request “1080p60” for 60 fps landscape. It renders longer programs in chapters and joins them into one MP4. Wildlife Shorts and long listening sessions retain their channel-specific formats and soundtrack workflow.
 
 The studio verifies commercial reuse terms, actual media and source credits before using assets. Exact species still go through the verified wildlife path. General prompts use a separate visual and sound search. When an isolated recording is missing, a labeled environmental soundtrack can carry the scene. The app pauses when it cannot verify a relevant licensed asset. Illustrative imagery is labeled. Review the actual final picture and sound before release.
 
@@ -34,14 +34,16 @@ With Western Wildlife Studio running, generate and verify a universal MP4 locall
 
 ```powershell
 Set-Location -LiteralPath "$env:USERPROFILE\WesternWildlifeStudio"
-npm.cmd run generate:universal -- "Make a 30-second short explaining how a paper airplane glides" --publish --dry-run
+npm.cmd run generate:universal -- "How deep-sea jellyfish hunt in the midnight zone for 45 seconds"
 ```
 
-The command prints the MP4 and PNG thumbnail paths, the Remotion composition, resolution, 60 fps, duration, and SHA-256. Use `--illustrated` when you want original graphics throughout. Run `npm.cmd run check:setup` to verify Chrome, FFmpeg, FFprobe and Python. Install the pinned Edge narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. The optional `local-neural-voice` and `alignment` dependency groups in `pyproject.toml` add Kokoro and faster-whisper. Kokoro uses its cached model and `WWS_WHISPER_MODEL` points at a local faster-whisper model directory. Set `WWS_OFFLINE_TTS=1` before starting Studio to require local speech.
+The command starts the local server when needed and prints the export paths, dimensions, frame rate, duration, and SHA-256. It saves locally by default. Use `--illustrated` for original local graphics. An explicit `--publish` with the audience and disclosure choices stages the export privately. Add `--dry-run` to verify the upload protocol offline.
+
+Run `npm.cmd run check:setup` to verify Chrome, FFmpeg, FFprobe, and Python. Install the pinned Edge narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. The optional `local-neural-voice` and `alignment` groups add Kokoro and faster-whisper. Set `WWS_WHISPER_MODEL` to a local model directory for word alignment or `WWS_OFFLINE_TTS=1` before starting Studio for offline speech.
 
 The example uses `--publish --dry-run` to exercise private upload offline. For a real Private upload, use `--publish` with your audience and realistic synthetic media choices. For example, a general-audience illustrated explainer may use `--not-made-for-kids --no-synthetic`. In Studio, select **Universal Studio** and **Upload privately after media QA**. Open the resulting Private video in Review for any later release decision.
 
-The learner keeps recent generation and QA records in the local `data/studio-memory.json`. It uses verified search matches and passing voice and pacing records from similar projects. The media audit checks the Remotion receipt and MP4 hash before a real or simulated transfer.
+The learner saves recent generation and QA records under `data/studio-memory.json`. It uses verified search, style, and voice results from similar projects. For new Universal exports, the audit checks visual cuts, encoded speech, black frames, and the Remotion receipt and MP4 hash before transfer.
 
 On the configured Windows PC, the **Western Wildlife Studio GitHub Backup** task starts the Studio auditor at sign-in. After 20 seconds without source edits, the auditor runs local checks, commits the verified snapshot on `main`, and confirms the matching commit on the existing private GitHub repository. View the last result in `.vscode/audit-report.md`. Credentials, caches, and exported media stay local.
 

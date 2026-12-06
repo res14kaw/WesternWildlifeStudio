@@ -7,6 +7,7 @@ const palettes=[
 ];
 const noaaOceanReference='https://www.noaa.gov/jetstream/ocean/layers-of-ocean';
 const noaaJellyReference='https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/';
+const stingingReference='https://ocean.si.edu/ocean-life/invertebrates/jellyfish-tentacles-close';
 
 const quote=value=>String(value??'').replace(/[&<>"']/g,character=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;',
@@ -28,7 +29,8 @@ function depthChart(palette) {
       ${index===2?`<path d="M1180 ${line+38}v${height-79}" stroke="${palette.accent}" stroke-width="3" stroke-dasharray="7 10"/>
       <circle cx="1180" cy="${line+height-49}" r="11" fill="${palette.accent}"/>`:''}`;
   }).join('');
-  return `<path d="M486 116v590" stroke="${palette.bright}" stroke-width="3" stroke-dasharray="3 12" opacity=".7"/>${bands}`;
+  return `${text(540,89,'Ocean layers · schematic',{size:27,fill:palette.soft})}
+    <path d="M486 116v590" stroke="${palette.bright}" stroke-width="3" stroke-dasharray="3 12" opacity=".7"/>${bands}`;
 }
 
 function jellyBell(cx,cy,palette,spread) {
@@ -91,7 +93,7 @@ export function illustrationArtwork(project,scene) {
     stinging?'Concept diagram of a stinging cell responding to contact':scene.heading||'Local original illustration';
   const artTransform=portrait?'translate(-310 240) scale(.88)':'translate(0 0)';
   const area=portrait?'0 0 900 1600':'0 0 1600 900';
-  const source=midnight?noaaOceanReference:ambush?noaaJellyReference:'';
+  const source=midnight?noaaOceanReference:ambush?noaaJellyReference:stinging?stingingReference:'';
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${area}">
     <defs><linearGradient id="water" x2=".25" y2="1"><stop stop-color="${palette.space}"/><stop offset="1" stop-color="${palette.deep}"/></linearGradient>
     <radialGradient id="bubble"><stop stop-color="${palette.bright}" stop-opacity=".9"/><stop offset="1" stop-color="${palette.space}" stop-opacity=".85"/></radialGradient></defs>

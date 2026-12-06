@@ -312,6 +312,55 @@ test('Apollo mission aliases agree while known conflicting missions are excluded
   ]);
 });
 
+test('3,700 m badge uses the actual Enigma observation and other cuts get independent footage windows',async()=>{
+  const providers=visualSources([],[]);
+  providers.validateVisual=async(asset,kind)=>({asset:{...asset,kind,sha256:asset.expectedHash,url:'/cache/noaa'}});
+  const beat=(sceneId,exactVisualQuery)=>({sceneId,exactVisualQuery,visualMode:'real_media',mediaPreference:'video'});
+  const project={...parseOpenIntent('A 45-second explainer about deep sea jellyfish in the midnight zone'),
+    generatedPlan:{scenes:[beat('swimming','NOAA jellyfish bell pulsing swimming open ocean ROV'),
+      beat('observed-depth','NOAA Crossota Enigma Seamount jellyfish 2016 3700 meters'),
+      beat('extended','NOAA Crossota Enigma Seamount still bell extended tentacles 2016')]}};
+  const result=await discoverUniversalVisuals(project,{},providers);
+  assert.equal(result.clips.length,3);
+  const [swimming,depth,extended]=result.clips;
+  assert.match(swimming.source,/ex2205-dive02/);
+  assert.equal(swimming.depthMeters,undefined);
+  assert.match(depth.source,/Marianas_expedition/);
+  assert.equal(depth.depthMeters,3700);
+  assert.deepEqual(depth.sceneIds,['observed-depth']);
+  assert.equal(depth.sha256,extended.sha256);
+  assert.ok(depth.inPointSeconds>extended.outPointSeconds);
+  const verify=providers.validateVisual;
+  providers.validateVisual=async(asset,kind)=>kind==='clip'&&asset.depthMeters===3700?{reason:'quality'}:verify(asset,kind);
+  const fallback=await discoverUniversalVisuals(project,{},providers);
+  const still=fallback.photos.find(asset=>asset.sceneIds.includes('observed-depth'));
+  assert.match(still.label,/Enigma Seamount observation/);
+  assert.equal(still.depthMeters,3700);
+});
+
+test('original illustrated beats produce decoded native PNGs entirely offline',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-art-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  t.mock.method(globalThis,'fetch',async()=>{throw new Error('Illustrated mode must work offline');});
+  const intent={productionMode:'universal_studio',sourceMode:'illustrated',format:'short',prompt:'A fictional illustrated moon story',
+    subject:'Moon story',generatedPlan:{fictional:true,scenes:[
+      {sceneId:'moon-01',heading:'Moon rises',exactVisualQuery:'moon over a sea',visualMode:'ai_illustration'},
+      {sceneId:'moon-02',heading:'Jellyfish adventure',exactVisualQuery:'jellyfish underwater',visualMode:'ai_illustration'},
+    ]}};
+  const result=await prepareAssets(intent,{}, {...binaries(),root});
+  assert.equal(result.clips.length,0);
+  assert.equal(result.photos.length,2);
+  assert.equal(new Set(result.photos.map(asset=>asset.sha256)).size,2);
+  for(const [index,asset] of result.photos.entries()) {
+    assert.deepEqual([asset.width,asset.height],[1080,1920]);
+    assert.equal(asset.visualMatch,'generated-illustration');
+    assert.equal(asset.illustrative,true);
+    assert.equal(asset.generated,true);
+    assert.deepEqual(asset.sceneIds,[intent.generatedPlan.scenes[index].sceneId]);
+    assert.equal((await readFile(asset.path)).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  }
+});
+
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{
   const requests=[];
   const intent={

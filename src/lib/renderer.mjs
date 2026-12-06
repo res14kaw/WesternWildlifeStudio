@@ -413,7 +413,10 @@ export async function exportProject(project,work,emit) {
   }
   emit(90,'Checking every frame and measuring the encoded audio');
   const verified=await mediaReceipt(temp,project);
-  const target=isBroadcast?path.resolve(process.env.WWS_EXPORTS_DIR||path.join(root,'exports')):
+  const universalExports=process.env.WWS_EXPORTS_DIR
+    ?path.resolve(/*turbopackIgnore: true*/ process.env.WWS_EXPORTS_DIR)
+    :path.join(root,'exports');
+  const target=isBroadcast?universalExports:
     path.join(await desktop(),'Western Wildlife Exports');
   await mkdir(target,{recursive:true});
   const verification={
