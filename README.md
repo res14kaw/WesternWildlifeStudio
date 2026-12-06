@@ -28,4 +28,6 @@ The studio verifies commercial reuse terms, actual media and source credits befo
 
 ## Verify
 
-Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` for the production server, then `npm run verify:open` to render and verify both local example prompts. Run `npm test` for parser, waveform and simulated YouTube protocol checks. The Continuous Studio Auditor checks JavaScript, Ruff, Python and public API availability before backup. Credentials and exported assets stay outside Git.
+Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` for the production server, then `npm run verify:open` to render and verify both local example prompts. Run `npm test` for parser, waveform and simulated YouTube protocol checks.
+
+On the configured Windows PC, the **Western Wildlife Studio GitHub Backup** task starts the Studio auditor at sign-in. After 20 seconds without source edits, the auditor runs local checks, commits the verified snapshot on `main`, and confirms the matching commit on the existing private GitHub repository. View the last result in `.vscode/audit-report.md`. Credentials, caches, and exported media stay local.

@@ -1,8 +1,8 @@
 """Back up only an unchanged, successfully audited source snapshot.
 
-No tokens are read, written, or printed. Runtime media and local state are never
-staged. Existing public remotes, unresolved merges, and staged unsafe paths stop
-the backup instead of being rewritten.
+The configured Git helper authenticates to GitHub. Its credential stays in
+memory and is never logged. Runtime media and local state stay outside the
+source backup.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -89,6 +90,9 @@ SECRET_PATTERNS = (
     re.compile(rb"\bgithub_pat_[A-Za-z0-9_]{40,}\b"),
     re.compile(rb"\bsk-(?:proj-|ant-api\d+-)?[A-Za-z0-9_-]{32,}\b"),
     re.compile(rb"\bAIza[A-Za-z0-9_-]{30,}\b"),
+    re.compile(rb"\bGOCSPX-[A-Za-z0-9_-]{18,}\b"),
+    re.compile(rb"\bya29\.[A-Za-z0-9_-]{30,}\b"),
+    re.compile(rb"\b1//[A-Za-z0-9_-]{38,}\b"),
     re.compile(rb"\bgsk_[A-Za-z0-9]{30,}\b"),
     re.compile(rb"\bAKIA[A-Z0-9]{16}\b"),
 )
@@ -167,10 +171,23 @@ def source_fingerprint(root: Path) -> str:
     return digest.hexdigest()
 
 
-def command(args: list[str], root: Path, timeout: int = 90) -> subprocess.CompletedProcess[str]:
+def command(
+    args: list[str], root: Path, timeout: int = 90, *, input_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}
+    for name in (
+        "GIT_TRACE",
+        "GIT_TRACE_CURL",
+        "GIT_CURL_VERBOSE",
+        "GCM_TRACE",
+        "GCM_TRACE_SECRETS",
+    ):
+        env.pop(name, None)
     return subprocess.run(
         args,
         cwd=root,
+        env=env,
+        input=input_text,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -230,17 +247,121 @@ def validate_candidates(root: Path, candidates: set[str]) -> list[str]:
     return failures
 
 
-def github_remote(url: str) -> bool:
+def github_repository(url: str) -> str | None:
+    if any(character in url for character in "\t\r\n"):
+        return None
     if url.startswith("git@github.com:"):
-        return bool(re.fullmatch(r"git@github\.com:[\w.-]+/[\w.-]+(?:\.git)?", url))
-    parsed = urlparse(url)
-    return (
-        parsed.scheme == "https"
-        and parsed.hostname == "github.com"
-        and parsed.username is None
-        and parsed.password is None
-        and bool(re.fullmatch(r"/[\w.-]+/[\w.-]+(?:\.git)?", parsed.path))
+        repository = url.removeprefix("git@github.com:")
+    else:
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.netloc.lower() != "github.com":
+            return None
+        if parsed.query or parsed.fragment or parsed.params:
+            return None
+        repository = parsed.path.removeprefix("/")
+    repository = repository.removesuffix(".git")
+    return repository if re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", repository) else None
+
+
+def github_remote(url: str) -> bool:
+    return github_repository(url) is not None
+
+
+def github_private(git: str, root: Path, repository: str) -> bool:
+    credential = command(
+        [git, "credential", "fill"],
+        root,
+        20,
+        input_text=f"protocol=https\nhost=github.com\npath={repository}.git\n\n",
     )
+    if credential.returncode:
+        return False
+    values = dict(line.split("=", 1) for line in credential.stdout.splitlines() if "=" in line)
+    token = values.get("password", "")
+    if not token or values.get("host") != "github.com":
+        return False
+
+    # A direct HTTPS request neither follows repository redirects nor passes credentials to a CLI.
+    connection = HTTPSConnection("api.github.com", timeout=20)
+    try:
+        connection.request(
+            "GET",
+            "/repos/" + repository,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": "Bearer " + token,
+                "User-Agent": "WesternWildlifeStudioBackup",
+            },
+        )
+        response = connection.getresponse()
+        if response.status != 200:
+            return False
+        result = json.loads(response.read(1024 * 1024))
+        return (
+            isinstance(result, dict)
+            and result.get("private") is True
+            and result.get("visibility") == "private"
+            and str(result.get("full_name", "")).casefold() == repository.casefold()
+        )
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        connection.close()
+
+
+def remote_main(git: str, root: Path) -> str | None:
+    receipt = command([git, "ls-remote", "--refs", "origin", "refs/heads/main"], root, 40)
+    if receipt.returncode:
+        return None
+    match = re.fullmatch(r"([0-9a-f]{40})\trefs/heads/main", receipt.stdout.strip())
+    return match[1] if match else None
+
+
+def outgoing_issue(git: str, root: Path, remote: str, revision: str) -> str | None:
+    commits = command([git, "rev-list", f"{remote}..{revision}"], root, 30)
+    if commits.returncode:
+        return "GitHub history needs a normal local history update."
+    checked: set[tuple[str, str]] = set()
+    for commit in commits.stdout.splitlines():
+        changed = command(
+            [
+                git,
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "--name-only",
+                "--diff-filter=ACMRT",
+                "-m",
+                "-r",
+                "-z",
+                commit,
+            ],
+            root,
+        )
+        if changed.returncode:
+            return "The outgoing commit could not be inspected."
+        for name in set(filter(None, changed.stdout.split("\0"))):
+            if not allowed(Path(name)):
+                return f"An outgoing commit contains an excluded backup path: {name}"
+            ref = f"{commit}:{name}"
+            blob = command([git, "rev-parse", ref], root)
+            if blob.returncode:
+                return "An outgoing file could not be inspected."
+            key = (name, blob.stdout.strip())
+            if key in checked:
+                continue
+            checked.add(key)
+            size = command([git, "cat-file", "-s", ref], root)
+            if size.returncode or not size.stdout.strip().isdigit():
+                return "An outgoing file could not be inspected."
+            if int(size.stdout) > MAX_FILE_BYTES:
+                return f"An outgoing file exceeds the 5 MiB backup limit: {name}"
+            data = command([git, "cat-file", "blob", ref], root)
+            if data.returncode:
+                return "An outgoing file could not be inspected."
+            if any(pattern.search(data.stdout.encode("utf-8")) for pattern in SECRET_PATTERNS):
+                return f"An outgoing commit contains a possible credential: {name}"
+    return None
 
 
 def backup_project(
@@ -257,7 +378,6 @@ def backup_project(
     if source_fingerprint(root) != verified_fingerprint:
         return {**result, "message": "Source changed after its audit; waiting for a new audit."}
     git = shutil.which("git")
-    gh = shutil.which("gh")
     if not git:
         return {**result, "message": "Git is unavailable on PATH."}
     if not (root / ".git").exists():
@@ -303,76 +423,72 @@ def backup_project(
                 "status": "failed",
                 "message": "Git commit failed; check local Git author configuration.",
             }
-    head = command([git, "rev-parse", "--short", "HEAD"], root)
-    commit = head.stdout.strip() if head.returncode == 0 else ""
-    if not commit:
+    head = command([git, "rev-parse", "HEAD"], root)
+    revision = head.stdout.strip() if head.returncode == 0 else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
         return {**result, "message": "No committed source snapshot is available."}
     local = {
         "status": "local-only",
         "message": "Local verified backup committed.",
-        "commit": commit,
+        "commit": revision[:12],
     }
-    if not gh or command([gh, "auth", "status", "--hostname", "github.com"], root, 20).returncode:
+
+    fetch = command([git, "remote", "get-url", "--all", "origin"], root)
+    push = command([git, "remote", "get-url", "--push", "--all", "origin"], root)
+    repository = github_repository(fetch.stdout.strip()) if not fetch.returncode else None
+    push_repository = github_repository(push.stdout.strip()) if not push.returncode else None
+    if not repository or not push_repository or repository.casefold() != push_repository.casefold():
         return {
             **local,
-            "message": "Local backup ready. Run gh auth login once to enable private GitHub backup.",
+            "message": "Automatic backup needs one matching GitHub fetch and push repository.",
         }
-    remote = command([git, "remote", "get-url", "origin"], root)
-    if remote.returncode:
-        login = command([gh, "api", "user", "--jq", ".login"], root, 20)
-        if login.returncode or not re.fullmatch(r"[\w-]+", login.stdout.strip()):
-            return {**local, "message": "GitHub identity lookup failed; local backup retained."}
-        repository = f"{login.stdout.strip()}/western-wildlife-studio"
-        existing = command([gh, "repo", "view", repository, "--json", "isPrivate"], root, 30)
-        if existing.returncode == 0:
-            return {
-                **local,
-                "message": "A GitHub repository with this name already exists. Configure its origin explicitly to avoid mixing histories.",
-            }
-        created = command(
-            [gh, "repo", "create", repository, "--private", "--source=.", "--remote=origin"],
-            root,
-            60,
-        )
-        if created.returncode:
-            return {
-                **local,
-                "message": "Private GitHub repository creation failed; local backup retained.",
-            }
-        remote = command([git, "remote", "get-url", "origin"], root)
-    url = remote.stdout.strip()
-    if remote.returncode or not github_remote(url):
+    if not github_private(git, root, repository):
         return {
             **local,
-            "message": "Origin is not a credential-free GitHub URL; automatic push stopped.",
+            "message": "The saved Git credential could not verify the repository is private.",
         }
-    privacy = command([gh, "repo", "view", url, "--json", "isPrivate"], root, 30)
-    try:
-        private = privacy.returncode == 0 and json.loads(privacy.stdout).get("isPrivate") is True
-    except (json.JSONDecodeError, AttributeError):
-        private = False
-    if not private:
+    previous = remote_main(git, root)
+    if not previous:
+        return {**local, "message": "GitHub main could not be read. The local backup is available."}
+    if previous == revision:
         return {
             **local,
-            "message": "Private repository status could not be verified; automatic push stopped.",
+            "status": "pushed",
+            "message": "GitHub main already matches the verified local source snapshot.",
+            "remote_commit": revision,
         }
-    # gh configures a credential helper; no credential material enters the report.
-    authentication = command([gh, "auth", "setup-git", "--hostname", "github.com"], root, 30)
-    if authentication.returncode:
-        return {
-            **local,
-            "message": "GitHub Git authentication setup failed; local backup retained.",
-        }
-    pushed = command([git, "push", "--set-upstream", "origin", "main"], root, 120)
+
+    issue = outgoing_issue(git, root, previous, revision)
+    if issue:
+        return {**local, "message": issue}
+    pushed = command(
+        [
+            git,
+            "-c",
+            "remote.origin.mirror=false",
+            "-c",
+            "http.followRedirects=false",
+            "push",
+            "--no-follow-tags",
+            "--no-recurse-submodules",
+            "origin",
+            f"{revision}:refs/heads/main",
+        ],
+        root,
+        120,
+    )
     if pushed.returncode:
         return {
             **local,
-            "message": "GitHub push failed or needs a normal history update; no force push was attempted.",
+            "message": "GitHub could not accept the normal push. The local backup is available.",
         }
+    if remote_main(git, root) != revision:
+        return {**local, "message": "The push completed, but GitHub main could not be verified."}
     return {
         "status": "pushed",
         "message": "Verified source snapshot pushed to private GitHub origin/main.",
-        "commit": commit,
+        "commit": revision[:12],
+        "remote_commit": revision,
     }
 
 
