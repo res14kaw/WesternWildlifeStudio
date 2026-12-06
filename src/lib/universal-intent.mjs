@@ -171,6 +171,7 @@ export function parseOpenIntent(prompt, requestedFormat='auto') {
   if(typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) {
     throw new Error('Enter a video brief of up to 600 characters.');
   }
+  if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
   const raw=prompt.trim();
   const {format,durationSeconds,vibe,text}=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
   const {scene,location}=getLocation(simplifyBrief(text));

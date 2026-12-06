@@ -30,6 +30,14 @@ The studio verifies commercial reuse terms, actual media and source credits befo
 
 Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` for the production server, then `npm run verify:open` to render and verify both local example prompts. Run `npm test` for parser, waveform and simulated YouTube protocol checks.
 
+With Western Wildlife Studio running, generate and verify a universal MP4 locally:
+
+```powershell
+npm run generate:universal -- "Make a 30-second short about funny babies laughing" --illustrated
+```
+
+The command prints the MP4 path, render receipt, and SHA-256. Omit `--illustrated` to allow licensed photographs. Install the pinned narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. Set `WWS_OFFLINE_TTS=1` before starting the Studio to use its offline voice.
+
 On the configured Windows PC, the **Western Wildlife Studio GitHub Backup** task starts the Studio auditor at sign-in. After 20 seconds without source edits, the auditor runs local checks, commits the verified snapshot on `main`, and confirms the matching commit on the existing private GitHub repository. View the last result in `.vscode/audit-report.md`. Credentials, caches, and exported media stay local.
 
 If GitHub is temporarily unreachable, the auditor keeps the verified commit locally and retries the push every minute while the task is running.

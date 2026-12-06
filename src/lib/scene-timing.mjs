@@ -4,7 +4,7 @@ const gapFrames = 14;
 const leadFrames = 5;
 
 export function sceneWindow(project) {
-  return project.format === 'long'
+  return project.format === 'long' && project.productionMode !== 'universal_studio'
     ? Math.min(VISUAL_LOOP_SECONDS, project.durationSeconds)
     : project.durationSeconds;
 }

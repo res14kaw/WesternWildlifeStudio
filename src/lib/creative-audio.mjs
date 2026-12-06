@@ -95,7 +95,8 @@ const speechCommand = Buffer.from([
 async function edgeSpeech(cues, work) {
   if (process.env.WWS_OFFLINE_TTS === '1') return null;
   const venv = path.join(process.cwd(), '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-  const python = process.env.WWS_PYTHON || (existsSync(venv) ? venv : (process.platform === 'win32' ? 'python' : 'python3'));
+  const python = process.env.WWS_TTS_PYTHON || (existsSync(venv) ? venv :
+    (process.env.WWS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')));
   const voice = process.env.WWS_EDGE_VOICE || 'en-US-EmmaMultilingualNeural';
   const manifest = path.join(work, 'edge-narration.json');
   await writeFile(manifest, JSON.stringify({voice, scenes:cues.map(({text}) => text)}), 'utf8');
@@ -244,11 +245,12 @@ export async function createCreativeAudio(project, plan, work) {
   ]);
   const mixed = await mixScore(score, scoreLength, narration, duration, work);
   const preview = path.join(work, 'creative-preview.m4a');
-  const waveformDurationSeconds = Math.min(90, duration);
+  const waveformDurationSeconds = sceneWindow(project);
   const {ffmpeg} = binaries();
   await run(ffmpeg, [...ffargs, '-i', mixed, '-t', String(waveformDurationSeconds),
     '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', preview]);
-  const data = (await run(ffmpeg, [...ffargs, '-i', preview, '-ar', '3600', '-ac', '1', '-f', 's16le', 'pipe:1'])).stdout;
+  const sampleRate = Math.min(3600, Math.floor(450000 / waveformDurationSeconds));
+  const data = (await run(ffmpeg, [...ffargs, '-i', preview, '-ar', String(sampleRate), '-ac', '1', '-f', 's16le', 'pipe:1'])).stdout;
   const samples = data.length / 2;
   const waveform = Array.from({length: 224}, (_, index) => {
     let peak = 0;

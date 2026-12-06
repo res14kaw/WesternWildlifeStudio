@@ -24,7 +24,7 @@ test('wildlife ambient and arbitrary narrated briefs route to their own modes',(
     'gentle ocean waves at dusk','rain and thunder for deep sleep',
   ]) assert.equal(parseOpenIntent(prompt).productionMode,'wildlife_youtube',prompt);
   for(const prompt of [
-    'funny babies laughing','tell a story about an owl in a forest',
+    'funny babies laughing','tell a story about an owl in a forest','Why wolves howl',
     'explain why moon phases change','comedy sketch in a coffee shop on a rainy day',
     'A video short with Philadelphia Eagles football','paper airplane','retirement party recap',
   ]) assert.equal(parseOpenIntent(prompt).productionMode,'universal_studio',prompt);
@@ -32,6 +32,7 @@ test('wildlife ambient and arbitrary narrated briefs route to their own modes',(
   assert.equal(inferProductionMode({...uncommon,species:{scientific:'Gymnorhinus cyanocephalus'}}),'wildlife_youtube');
   assert.equal(requestedProductionMode(),'auto');
   assert.throws(()=>requestedProductionMode('publish'),/Choose Auto/);
+  assert.throws(()=>parseOpenIntent('Funny babies laughing','publish'),/Short or Full video/);
 });
 
 test('dynamic species keep geographic and biological words intact',async(t)=>{

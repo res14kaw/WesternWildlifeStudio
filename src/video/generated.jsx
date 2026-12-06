@@ -293,7 +293,8 @@ export function GeneratedVideo({project, assets, landscape = false, thumbnail = 
   const {scenes, style} = plan;
   const palette = palettes[style] || palettes.editorial;
   const title = plan.title || project?.subject || '';
-  const frame = landscape && currentFrame === durationInFrames - 1 ? 0 : currentFrame;
+  const looped = landscape && project?.productionMode !== 'universal_studio';
+  const frame = looped && currentFrame === durationInFrames - 1 ? 0 : currentFrame;
   const timings = assets.generatedAudio?.sceneTimings;
   const hasTimings = !thumbnail && Array.isArray(timings) && timings.length===scenes.length &&
     timings.at(-1)?.endFrame===durationInFrames;
@@ -304,7 +305,7 @@ export function GeneratedVideo({project, assets, landscape = false, thumbnail = 
   const elapsed = frame - boundary;
   const phase = thumbnail ? .22 : elapsed / Math.max(1, nextBoundary-boundary);
   const entering = sceneIndex > 0 ? interpolate(elapsed, [0, fps*.32], [0, 1], easing) : 1;
-  const seam = landscape && sceneIndex === scenes.length - 1 && frame > 0
+  const seam = looped && sceneIndex === scenes.length - 1 && frame > 0
     ? interpolate(frame, [durationInFrames - fps*.6, durationInFrames - 2], [0, 1], easing) : 0;
   const photos = plan.fictional ? [] : photosFor(assets);
   const current = (index, progress) => <SceneLayout scene={scenes[index]} title={title} photo={photos.length ? photos[index % photos.length] : undefined}

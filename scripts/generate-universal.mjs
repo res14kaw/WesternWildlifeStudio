@@ -24,7 +24,7 @@ async function main() {
     prompt,productionMode:'universal_studio',sourceMode:args.includes('--illustrated')?'illustrated':'auto',
     renderAfterPrepare:true,openOutput:false,
   });
-  const deadline=Date.now()+30*60_000;
+  const deadline=Date.now()+120*60_000;
   let last='';
   while(Date.now()<deadline) {
     const {projects}=await request('studio');
