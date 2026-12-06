@@ -140,6 +140,8 @@ function queryProfile(intent, plain) {
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
   return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,
+    kennedyBiography:kennedyBiography.test(rawSubject+' '+(intent.prompt??'')),
+    retroEventRequested:kennedyRetrospective.test(norm(intent.prompt))||kennedyRelatives.test(norm(intent.prompt)),
     maleDeer,deerTaxon,
     illustrated:intent.productionMode===UNIVERSAL_STUDIO,
     explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
@@ -153,7 +155,8 @@ function qualifies(candidate, profile) {
   const description = candidate.description ?? '';
   const detail=candidate.label+' '+description;
   if (!candidate.label || !candidate.credit || !safeUrl(candidate.source) || !safeUrl(candidate.mediaUrl) ||
-      excluded.test(detail)||unsuitable.test(detail)||(profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
+      excluded.test(detail)||unsuitable.test(detail)||unrelatedKennedyDepiction(candidate,profile)||
+      (profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
   const lead = candidate.label + ' ' + description.split(/(?<=[.!?])\s+/)[0].slice(0,185);
   const metadata = [lead,description,candidate.keywords].join(' ');
   if(profile.beatSearch) return qualifyBeat(candidate,profile,candidate.label+' '+description.slice(0,480),metadata);
@@ -496,6 +499,17 @@ const restrictedArchive = /\b(?:all rights reserved|used by permission|third par
 const astroCloud=/\b(?:stellar|star formation|galactic|nebulae?|molecular cloud|interstellar|astrophysics|simulated star)\b/i;
 const machineVapor=/\b(?:aircraft|f 14|tomcat|fly by|fighter jet|vapor cones?|vapour cones?|shock cones?|supersonic|aircraft carrier|launch pad|exhaust|rocket|space shuttle)\b/i;
 const otherCycles=/\b(?:nitrogen cycle|carbon cycle|aquarium|cell cycle|life cycle|oxygen cycle|phosphorus cycle)\b/i;
+const kennedyBiography=/\b(?:john(?: f\.?| fitzgerald)? kennedy|jfk)\b/i;
+const kennedyRetrospective=/\b(?:digital archives? (?:launch|opening|event)|(?:museum|library|exhibit|memorial|statue) (?:launch|opening|unveiling|dedication|exhibit)|commemorations?|anniversary (?:events?|ceremon(?:y|ies)|tribute|memorial))\b/i;
+const kennedyRelatives=/\b(?:caroline kennedy|edwin schlossberg|patrick kennedy|jack schlossberg|robert f kennedy jr)\b/i;
+
+function unrelatedKennedyDepiction(candidate,profile) {
+  if(!profile.kennedyBiography)return false;
+  const label=norm(candidate.label);
+  const openingCaption=norm(candidate.description).slice(0,230);
+  const modernFamily=kennedyRelatives.test(label)&&/\b(?:19[7-9]\d|20\d{2})\b/.test(label+' '+openingCaption);
+  return (kennedyRetrospective.test(label+' '+openingCaption)||modernFamily)&&!profile.retroEventRequested;
+}
 
 function beatVocabulary(value) {
   return words(norm(value).replace(/\b(?:john (?:f|fitzgerald) kennedy|jfk)\b/g,'kennedy')
@@ -818,9 +832,10 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
     requestedSceneIds:group.sceneIds,state:'unavailable',failure:'timed out',possibleMatches:0,verifiedMatches:0}],candidates};
   async function collect(provider,kind,query,exact,find,{diagram=preference==='diagram',archival=true}={}) {
     if(!query||deadline.aborted)return;
-    const specific={...profile,beatSearch:{query,preference,exact}};
+    const retroEventRequested=profile.retroEventRequested||kennedyRetrospective.test(primary)||kennedyRelatives.test(primary);
+    const specific={...profile,retroEventRequested,beatSearch:{query,preference,exact}};
     const row={provider,kind,query,requestedSceneIds:group.sceneIds};
-    const key=[provider,kind,query,exact,preference,diagram,archival].join('|');
+    const key=[provider,kind,query,exact,preference,diagram,archival,retroEventRequested].join('|');
     if(!lookupCache.has(key)) {
       const quality={lowResolutionRejected:0,qualityRejected:0};
       const options={quality,deadline,attempts:1,archival,diagram};

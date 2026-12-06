@@ -265,6 +265,28 @@ test('archival preferred footage needs verified public-domain metadata from a kn
   assert.equal(broadcastVisualRejection(639,480,true),'low-resolution');
 });
 
+test('Kennedy biography context excludes later archival launches unless the beat asks for the launch',async()=>{
+  const recent=publicFixturePhoto('John F Kennedy Library Digital Archives launch in 2011 with Caroline Kennedy',
+    'John F Kennedy Library Digital Archives launch with Caroline Kennedy and Edwin Schlossberg, January 2011.');
+  const period=publicFixturePhoto('John F Kennedy Navy portrait',
+    'A period John F Kennedy portrait preserved in the archive.');
+  const providers=visualSources([],[]);
+  providers.getJson=async(url,params)=>url==='https://commons.wikimedia.org/w/api.php'&&
+    /john f kennedy (?:archive|library digital archives launch)/.test(params.gsrsearch??'')?
+    {query:{pages:[recent,period]}}:{};
+  providers.validateVisual=async asset=>({asset:{...asset,sha256:asset.mediaUrl,url:'/cache/'+asset.mediaUrl.split('/').at(-1)}});
+  const result=async exactVisualEntities=>discoverUniversalVisuals({
+    productionMode:'universal_studio',prompt:'A historical brief on President John F. Kennedy',subject:'John F Kennedy',
+    generatedPlan:{genre:'history',scenes:[{sceneId:'scene-001',mediaPreference:'archival_photo',exactVisualEntities,
+      fallbackSearchTerms:['John F Kennedy archive']}]},
+  },{},providers);
+  const biography=await result(['John F Kennedy early education']);
+  assert.deepEqual(biography.photos.map(asset=>asset.label),['John F Kennedy Navy portrait']);
+  const launch=await result(['John F Kennedy Library Digital Archives launch 2011']);
+  assert.deepEqual(launch.photos[0].sceneIds,['scene-001']);
+  assert.match(launch.photos[0].label,/2011/);
+});
+
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{
   const requests=[];
   const intent={
