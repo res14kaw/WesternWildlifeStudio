@@ -385,17 +385,19 @@ export function createYoutubeConnector({
     }
   }
 
-  async function beginYoutubeOAuth(){
+  async function beginYoutubeOAuth({redirectUri=YOUTUBE_CALLBACK_URL}={}){
     if(linking||writing) throw fail('Finish the active YouTube operation before connecting again.','youtube_busy');
+    const callback=/^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/api\/youtube\/callback$/.exec(redirectUri);
+    if(!callback||Number(callback[1])>65535) throw fail('The Desktop OAuth callback must use a local loopback port.','oauth_callback');
     const connection=await store.read('connection');
     if(!connection?.client) throw fail('Import the selected Google Cloud Desktop OAuth JSON first.','setup_required');
     const state=randomBytes(32).toString('base64url');
     const verifier=randomBytes(56).toString('base64url');
     const expires=now()+TOKEN_TTL;
-    pending={state,verifier,expires,clientId:connection.client.clientId};
+    pending={state,verifier,expires,clientId:connection.client.clientId,redirectUri};
     const url=new URL(AUTH);
     url.search=new URLSearchParams({
-      client_id:connection.client.clientId,redirect_uri:YOUTUBE_CALLBACK_URL,response_type:'code',
+      client_id:connection.client.clientId,redirect_uri:redirectUri,response_type:'code',
       scope:SCOPE,access_type:'offline',prompt:'consent select_account',state,
       code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',
     });
@@ -417,7 +419,7 @@ export function createYoutubeConnector({
       if(connection?.client?.clientId!==signIn.clientId) throw fail('OAuth credentials changed. Begin the connection again.','changed_connection');
       const client=connection.client;
       const traits=await tokenRequest(client,{
-        grant_type:'authorization_code',code,code_verifier:signIn.verifier,redirect_uri:YOUTUBE_CALLBACK_URL,
+        grant_type:'authorization_code',code,code_verifier:signIn.verifier,redirect_uri:signIn.redirectUri,
       });
       if(!String(traits.scope??'').split(' ').includes(SCOPE)) throw fail('Grant the requested YouTube permission to finish connection.','oauth_scope');
       if(typeof traits.refresh_token!=='string'||!traits.refresh_token) throw fail('Google did not issue a persistent connection token. Sign in again.','oauth_token');

@@ -2,14 +2,13 @@ import {stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import path from 'node:path';
 import {Readable} from 'node:stream';
-import {createProject,enhance,projectAction,projectDownload,refreshYoutubeUpload,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,checkProviderVault} from '../../../lib/studio.mjs';
-import {beginYoutubeOAuth,finishYoutubeOAuth,importYoutubeClient,youtubeStatus} from '../../../lib/youtube.mjs';
-import {watchForYoutubeDesktopExport,youtubeSetupStatus} from '../../../lib/youtube-setup.mjs';
+import {createStudioRequests,StudioRouteError} from '../../../lib/studio-requests.mjs';
+import {finishYoutubeOAuth} from '../../../lib/youtube.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const title = 'Western Wildlife Studio';
+const dispatch=createStudioRequests();
 const origins = new Set(['http://localhost:3456','http://127.0.0.1:3456','http://[::1]:3456']);
 const hosts = new Set(['localhost:3456','127.0.0.1:3456','[::1]:3456']);
 const types = {jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', avif:'image/avif', m4a:'audio/mp4', wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', ogv:'video/ogg', mp4:'video/mp4', webm:'video/webm'};
@@ -65,21 +64,18 @@ export async function GET(request, context) {
   if (!hosts.has(request.headers.get('host'))) return json({error:'This studio is local to this computer.'},403);
   const {segments = []} = await context.params;
   if (segments[0] === 'media') return assetResponse(request,segments.slice(1));
-  if (segments.join('/') === 'health') return json({app:title,status:'ready'});
   if (request.method==='GET' && segments.join('/')==='youtube/callback') return oauthCallback(request);
-  if (segments.join('/')==='youtube/status') return json({...await youtubeStatus(),...youtubeSetupStatus()});
-  if (segments.join('/')==='vault') return json(vaultSnapshot());
-  if (segments.join('/') === 'studio') return json(studioSnapshot());
-  if (segments.join('/') === 'trends') return json(await trends());
+  const action=segments.join('/');
   if (segments[0]==='projects' && segments[2]==='playback' && segments.length===3) {
     try {
-      return await mediaResponse(request,projectDownload(segments[1],'video'),
+      const {file}=await dispatch('file',action);
+      return await mediaResponse(request,file,
         {'Content-Type':'video/mp4','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'});
     }catch{return json({error:'The exact rendered video is unavailable.'},404);}
   }
   if (segments[0]==='projects' && segments[2]==='download' && segments.length===4) {
     try {
-      const file=projectDownload(segments[1],segments[3]);
+      const {file}=await dispatch('file',action);
       const type=types[path.extname(file).slice(1).toLowerCase()] ?? (file.endsWith('.json')?'application/json':'text/plain; charset=utf-8');
       const info=await stat(file);
       return new Response(request.method==='HEAD'?null:Readable.toWeb(createReadStream(file)),{headers:{
@@ -88,7 +84,11 @@ export async function GET(request, context) {
       }});
     }catch{return json({error:'The requested output is unavailable.'},404);}
   }
-  return json({error:'Unknown studio endpoint.'},404);
+  try {
+    return json(await dispatch('GET',action));
+  } catch(error) {
+    return json({error:error.message},error instanceof StudioRouteError?error.status:400);
+  }
 }
 
 export async function HEAD(request, context) {
@@ -105,22 +105,9 @@ export async function POST(request, context) {
     const {segments = []} = await context.params;
     const action = segments.join('/');
     const body = await request.json();
-    if (action === 'projects') return json(await createProject(body),202);
-    if (action==='vault/check') return json(await checkProviderVault());
-    if (action==='youtube/client') return json(await importYoutubeClient(body.document));
-    if (action==='youtube/connect') return json(await beginYoutubeOAuth());
-    if (action==='youtube/watch-downloads') return json({...await youtubeStatus(),...await watchForYoutubeDesktopExport()});
-    if (action==='youtube/status') return json(await youtubeStatus({refresh:true}));
-    if (segments[0]==='projects' && segments[2]==='youtube' && segments[3]==='refresh' && segments.length===4) {
-      return json(await refreshYoutubeUpload(segments[1]));
-    }
-    if (segments[0]==='projects' && segments[2]==='youtube' && segments.length===3) return json(await startYoutubeUpload(segments[1],body),202);
-    if (segments[0] === 'projects' && segments.length === 3) return json(await projectAction(segments[1],segments[2],body),202);
-    if (action === 'settings') return json(updateSettings(body));
-    if (action === 'trends') return json(await trends(true));
-    if (action === 'enhance') return json(await enhance(body.prompt,body.provider));
-    return json({error:'Unknown studio endpoint.'},404);
+    const queued=action==='projects'||(segments[0]==='projects'&&segments.length===3);
+    return json(await dispatch('POST',action,body),queued?202:200);
   } catch (error) {
-    return json({error:error.message},400);
+    return json({error:error.message},error instanceof StudioRouteError?error.status:400);
   }
 }

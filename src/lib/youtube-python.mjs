@@ -1,9 +1,10 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
+import {programFile} from './studio-runtime.mjs';
 
 export function runPythonYoutubeUpload(spec, onProgress) {
-  const script=path.resolve('scripts/youtube_upload.py');
+  const script=programFile('scripts','youtube_upload.py');
   const venv=path.resolve('.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
   const fallback=process.platform==='win32'?'python':'python3';
   const python=process.env.WWS_UPLOAD_PYTHON || (existsSync(venv)?venv:process.env.WWS_PYTHON || fallback);

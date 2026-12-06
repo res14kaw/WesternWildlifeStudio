@@ -26,6 +26,9 @@ def test_runtime_state_never_changes_source_fingerprint(tmp_path):
         "public/cache/image.json",
         "exports/local-video/render receipt.json",
         "exports/local-video/description.txt",
+        "dist-desktop/render-bundle/index.html",
+        "dist-installer/windows/builder-effective-config.yaml",
+        ".desktop-runtime/version.json",
         ".vscode/audit-report.md",
         ".vscode/.audit-state.json",
     ]:
@@ -61,11 +64,23 @@ def test_candidate_validation_blocks_secrets_large_files_and_media(tmp_path):
     write(tmp_path, "src/big.json", "x" * (backup.MAX_FILE_BYTES + 1))
     local_receipt = "exports/local-video/render receipt.json"
     write(tmp_path, local_receipt, "private export receipt")
+    packaged_code = "dist-installer/windows/win-unpacked/resources/app/desktop/main.mjs"
+    write(tmp_path, packaged_code)
     failures = backup.validate_candidates(
-        tmp_path, {"src/key.py", "src/oauth.py", "src/big.json", ".env", "clip.mp4", local_receipt}
+        tmp_path,
+        {
+            "src/key.py",
+            "src/oauth.py",
+            "src/big.json",
+            ".env",
+            "clip.mp4",
+            local_receipt,
+            packaged_code,
+        },
     )
-    assert len(failures) == 6
+    assert len(failures) == 7
     assert f"Excluded or unsupported backup path: {local_receipt}" in failures
+    assert f"Excluded or unsupported backup path: {packaged_code}" in failures
     assert all("A" * 36 not in item and "B" * 20 not in item for item in failures)
 
 

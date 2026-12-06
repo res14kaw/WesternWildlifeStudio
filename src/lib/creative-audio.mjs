@@ -7,6 +7,7 @@ import {balanceProgram, binaries, measure, run} from './media.mjs';
 import {captionWords,planNarrationTimeline} from './broadcast-timing.mjs';
 import {framesPerSecond} from './scene-timing.mjs';
 import {normalizedSpeech,processCues,speechPython,synthesizeNarration} from './universal-audio.mjs';
+import {programFile} from './studio-runtime.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
@@ -144,7 +145,7 @@ async function alignLocalSpeech(cues,work) {
   const manifest=path.join(work,'whisper-alignment.json');
   await writeFile(manifest,JSON.stringify({model,scenes:cues.map(({text,pcm})=>({text,pcm}))}),'utf8');
   try {
-    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts','align_narration.py'),manifest],{
+    const {stdout}=await execute(speechPython(),[programFile('scripts','align_narration.py'),manifest],{
       windowsHide:true,timeout:30000+cues.length*6000,maxBuffer:1024*1024,
     });
     const results=JSON.parse(stdout);
@@ -170,7 +171,7 @@ async function createNarration(project,plan,work,voice,timeline) {
   if(plan.narration===false||silent.test(project.prompt??'')) return empty;
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
   const preset=voicePreset(project,plan,voice);
-  const provider=await synthesizeNarration(cues,work,preset);
+  const provider=await synthesizeNarration(cues,work,preset,project.offline?{offline:true}:undefined);
   if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts,plan.pacing);
   const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
   const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;

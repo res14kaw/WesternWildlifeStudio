@@ -115,6 +115,7 @@ export function updateSettings(input) {
 export function enhance(prompt,provider) {return refineBrief(prompt,settings(),provider);}
 
 export function trends(refresh=false) {
+  if(process.env.WWS_OFFLINE==='1') return trendSnapshot();
   if(refresh) return refreshTrends(settings(),true);
   startTrendWatch(settings);
   return trendSnapshot();
@@ -176,12 +177,18 @@ function enqueue(project, action, input={}) {
 }
 
 export async function createProject(input) {
-  const sourceMode=input.sourceMode ?? 'auto';
-  const modeChoice=requestedProductionMode(input.productionMode);
+  const offline=input.offline===true;
+  const requestedMode=requestedProductionMode(input.productionMode);
+  if(offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(input.prompt,input.sourceMode)==='recorded')) {
+    throw new Error('Offline creation uses local illustrations. Choose a prepared project to render an existing recording offline.');
+  }
+  if(offline&&input.automaticUpload?.mode==='private') throw new Error('Save the offline export locally before starting a YouTube transfer.');
+  const sourceMode=offline?'illustrated':input.sourceMode??'auto';
+  const modeChoice=offline?UNIVERSAL_STUDIO:requestedMode;
   const plan=await resolveProductionPrompt(input.prompt,input.format,sourceMode,modeChoice);
   const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
   const project={...plan,formatChoice:input.format ?? 'auto',trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
-    sourceMode,modeChoice,automaticUpload,
+    sourceMode,modeChoice,automaticUpload,...(offline?{offline:true}:{}),
     renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   memory.projects.unshift(project);
   return enqueue(project,'prepare');
@@ -438,7 +445,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
   project.trend=trends();
   const suggestion=await learner.recommend(project).catch(()=>null);
   evidence.search={queries:project.visualQueries,skipped:true,hits:0,attempted:0,discovery:[]};
-  const assetSettings=settings();
+  const assetSettings=project.offline?{}:settings();
   let percent=5;
   const options={
     ...binaries(),root,refresh:job.refreshAssets,emit:message=>emit(Math.min(48,percent+=4),String(message)),
@@ -473,6 +480,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
   emit(52,'Writing the scenes');
   const generatedPlan=await createCreativePlan(project,{
     transition:suggestion?.transition,avoidThemes:suggestion?.recentThemes,providerSettings:assetSettings,
+    ...(project.offline?{useOllama:false,useResearch:false}:{}),
   });
   if(generatedPlan.fictional&&project.sourceMode!=='recorded'&&productionChoice(project.prompt,project.sourceMode)!=='recorded') {
     project.requiresSubjectVisuals=false;

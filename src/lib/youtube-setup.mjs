@@ -27,7 +27,7 @@ function openGoogle(url) {
   browser.unref();
 }
 
-async function lookForDownload() {
+async function lookForDownload(startConnection) {
   if(state.checking || state.status!=='watching') return;
   if(Date.now()>=state.until){stop('expired');return;}
   state.checking=true;
@@ -51,7 +51,7 @@ async function lookForDownload() {
     if(!candidates.length) return;
     try{
       await importYoutubeClient(candidates[0]);
-      const flow=await beginYoutubeOAuth();
+      const flow=await startConnection();
       stop('authorization-opened');
       openGoogle(flow.authorizationUrl);
     }catch{stop('select-file');}
@@ -59,14 +59,14 @@ async function lookForDownload() {
   finally {state.checking=false;}
 }
 
-export async function watchForYoutubeDesktopExport() {
+export async function watchForYoutubeDesktopExport({startConnection=beginYoutubeOAuth}={}) {
   if((await youtubeStatus()).configured) return youtubeSetupStatus();
   if(state.status==='watching') return youtubeSetupStatus();
   state.started=Date.now();
   state.until=state.started+15*60000;
   state.status='watching';
-  state.timer=setInterval(()=>void lookForDownload(),2400);
+  state.timer=setInterval(()=>void lookForDownload(startConnection),2400);
   state.timer.unref?.();
-  void lookForDownload();
+  void lookForDownload(startConnection);
   return youtubeSetupStatus();
 }

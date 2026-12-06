@@ -5,6 +5,7 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 import {binaries} from './media.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {programFile} from './studio-runtime.mjs';
 
 const execute=promisify(execFile);
 export const MEDIA_AUDIT_POLICY=5;
@@ -34,7 +35,8 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
   const python=process.env.WWS_AUDIT_PYTHON || (existsSync(venv)?venv:
     (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
   const {ffmpeg,ffprobe}=binaries();
-  const args=[path.join(root,'scripts','studio_auditor.py'),'--media',proof.files.video,'--receipt',proof.files.receipt,
+  const args=[process.env.WWS_APP_ROOT?programFile('scripts','studio_auditor.py'):path.join(root,'scripts','studio_auditor.py'),
+    '--media',proof.files.video,'--receipt',proof.files.receipt,
     '--ffmpeg',ffmpeg,'--ffprobe',ffprobe];
   let stdout;
   try {

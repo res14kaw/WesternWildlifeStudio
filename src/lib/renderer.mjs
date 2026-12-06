@@ -1,4 +1,3 @@
-import {bundle} from '@remotion/bundler';
 import {renderMedia,renderStill,selectComposition} from '@remotion/renderer';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -11,8 +10,11 @@ import {projectSubject,verifiedSubject} from './wildlife.mjs';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
 import {broadcastVisualShots,localVisualPath,shotLabel} from '../video/subject-media.mjs';
 import {broadcastRenderChunks,broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
+import {withDesktopRenderMedia} from './desktop-render-media.mjs';
 
-const root=process.cwd(), origin='http://127.0.0.1:3456';
+const root=process.cwd(),origin='http://127.0.0.1:3456';
+const desktopApp=process.env.WWS_DESKTOP_APP==='1';
+const appRoot=process.env.WWS_APP_ROOT?path.resolve(process.env.WWS_APP_ROOT):root;
 let bundlePromise,desktopPromise;
 const testedEncoders=new Map();
 function broadcastProfile(project) {
@@ -38,7 +40,10 @@ export function chromePath() {
 }
 
 async function serveBundle() {
-  bundlePromise??=bundle({entryPoint:path.join(root,'src/video/index.jsx'),publicDir:null,enableCaching:false,onProgress:()=>{}});
+  const compiled=process.env.WWS_REMOTION_BUNDLE||path.join(appRoot,'dist-desktop','render-bundle');
+  if(desktopApp&&existsSync(path.join(compiled,'index.html'))) return compiled;
+  bundlePromise??=import('@remotion/bundler').then(({bundle})=>bundle({entryPoint:path.join(appRoot,'src/video/index.jsx'),
+    rootDir:appRoot,publicDir:null,enableCaching:false,onProgress:()=>{}}));
   try{return await bundlePromise;}
   catch(error){bundlePromise=undefined;throw error;}
 }
@@ -99,7 +104,7 @@ async function verifiedRenderProps(project) {
     });
     if(!info.isFile()||info.size!==asset.bytes) throw unavailable();
     if(await fileDigest(file)!==asset.sha256) throw unavailable();
-    return [asset.url,new URL('/api/media/'+relative,origin).href];
+    return [asset.url,desktopApp?'/cache/'+relative:new URL('/api/media/'+relative,origin).href];
   }));
   const files=new Map(verified);
   for(const {subjectVisual} of scenes) {
@@ -109,6 +114,31 @@ async function verifiedRenderProps(project) {
   }
   props.assets.requireSceneFiles=true;
   return props;
+}
+
+function mediaScope(render) {
+  return desktopApp?withDesktopRenderMedia(path.join(root,'public/cache'),render):render(null);
+}
+
+function localMediaUrl(register,value) {
+  if(!register) return new URL(value,origin).href;
+  const url=new URL(value,origin);
+  if(url.origin!==origin||url.search||url.hash||!url.pathname.startsWith('/cache/')) {
+    throw new Error('This render needs verified media from the local project cache.');
+  }
+  return register(url.pathname.slice('/cache/'.length));
+}
+
+function bindDesktopMedia(props,register) {
+  if(!register) return props;
+  const {photos,clips,call,ambience,generatedPlan}=props.assets;
+  const bind=asset=>asset&&({...asset,url:localMediaUrl(register,asset.url),
+    ...(asset.posterUrl?{posterUrl:localMediaUrl(register,asset.posterUrl)}:{})});
+  return {...props,assets:{...props.assets,photos:photos.map(bind),clips:clips.map(bind),call:bind(call),ambience:bind(ambience),
+    ...(generatedPlan?{generatedPlan:{...generatedPlan,scenes:generatedPlan.scenes.map(scene=>{
+      const shot=scene.subjectVisual;
+      return shot?{...scene,subjectVisual:{...shot,asset:bind(shot.asset)}}:scene;
+    })}}:{})}};
 }
 
 async function fileDigest(file) {
@@ -135,10 +165,12 @@ export async function thumbnail(project,work) {
   catch{}
   const temp=path.join(work,'thumbnail.png');
   const serveUrl=await serveBundle();
-  const render=options(props);
-  const composition=await selectComposition({serveUrl,id:'WildlifeThumbnail',...render});
-  if(composition.width!==1280||composition.height!==720) throw new Error('The thumbnail composition must be 1280×720.');
-  await renderStill({serveUrl,composition,...render,imageFormat:'png',output:temp});
+  await mediaScope(async register=>{
+    const render=options(bindDesktopMedia(props,register));
+    const composition=await selectComposition({serveUrl,id:'WildlifeThumbnail',...render});
+    if(composition.width!==1280||composition.height!==720) throw new Error('The thumbnail composition must be 1280×720.');
+    await renderStill({serveUrl,composition,...render,imageFormat:'png',output:temp});
+  });
   await rename(temp,target);
   return '/cache/'+project.id+'/'+path.basename(target);
 }
@@ -165,7 +197,7 @@ function workingEncoder(composition) {
 
 async function withNativeEncoder(work,hardware,render) {
   // The override directory must include Remotion's compositor and its native DLLs too.
-  const compositor=path.join(root,'node_modules','@remotion','compositor-win32-x64-msvc');
+  const compositor=path.join(appRoot,'node_modules','@remotion','compositor-win32-x64-msvc');
   const native=(await readdir(/*turbopackIgnore: true*/ compositor)).filter(name=>name==='remotion.exe'||name.endsWith('.dll'));
   if(!native.includes('remotion.exe')) throw new Error('Remotion compositor runtime is missing.');
   const binaryDir=await mkdtemp(path.join(work,'native-'));
@@ -191,13 +223,13 @@ function acceleratedArgs(args,encoder) {
   });
 }
 
-async function visualMaster(project,work,emit) {
+async function visualMaster(project,work,emit,register) {
   const file=path.join(work,'visual-'+revision(project)+'.mp4');
   const short=project.format==='short';
   const expected=short?sceneWindow(project):VISUAL_LOOP_SECONDS;
   const id=compositionId(project);
   const serveUrl=await serveBundle();
-  const render=options(renderingProps(project));
+  const render=options(bindDesktopMedia(renderingProps(project),register));
   const composition=await selectComposition({serveUrl,id,...render});
   if(composition.id!==id || composition.fps!==STUDIO_FPS || composition.durationInFrames!==Math.round(expected*STUDIO_FPS)
     || composition.width!==(short?1080:1920) || composition.height!==(short?1920:1080)) {
@@ -276,7 +308,7 @@ async function renderBroadcastChunks({chunks,common,audio,output,work,fps,emit})
   }
 }
 
-async function renderBroadcast(project,work,emit) {
+async function renderBroadcast(project,work,emit,register) {
   const props=await verifiedRenderProps(project);
   const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
   const fps=framesPerSecond(project);
@@ -285,10 +317,10 @@ async function renderBroadcast(project,work,emit) {
   if(!chunks.length) {
     const programName='program-'+revision(project,props)+'.flac';
     await copyFile(audio,path.join(root,'public/cache',project.id,programName));
-    props.assets.programUrl=origin+'/cache/'+project.id+'/'+programName;
+    props.assets.programUrl=localMediaUrl(register,'/cache/'+project.id+'/'+programName);
   }
   const serveUrl=await serveBundle();
-  const render=options(props);
+  const render=options(bindDesktopMedia(props,register));
   const id=compositionId(project);
   const composition=await selectComposition({serveUrl,id,...render});
   const [width,height]=project.format==='short'?[1080,1920]:[1920,1080];
@@ -417,8 +449,9 @@ export function openOutputFolder(files) {
 export async function exportProject(project,work,emit) {
   const start=Date.now();
   const isBroadcast=project.productionMode==='universal_studio';
-  const visual=isBroadcast?null:await visualMaster(project,work,emit);
-  const broadcast=isBroadcast?await renderBroadcast(project,work,emit):null;
+  const rendered=await mediaScope(register=>isBroadcast?renderBroadcast(project,work,emit,register):visualMaster(project,work,emit,register));
+  const visual=isBroadcast?null:rendered;
+  const broadcast=isBroadcast?rendered:null;
   const temp=broadcast?.output??path.join(work,'export.mp4');
   if(!isBroadcast){
     emit(79,'Combining the soundtrack and H.264 video');

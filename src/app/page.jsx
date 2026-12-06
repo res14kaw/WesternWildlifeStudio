@@ -1,7 +1,6 @@
 'use client';
 
-import dynamic from 'next/dynamic';
-import {useEffect,useRef,useState} from 'react';
+import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {
   Activity,ArrowDownToLine,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
@@ -10,7 +9,7 @@ import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs'
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
 
-const Preview = dynamic(()=>import('../video/PlayerPreview.jsx'),{ssr:false,loading:()=> <p className="muted">Loading player…</p>});
+const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
 const jobLabels = {ready:'Ready to review',finished:'Rendered',failed:'Needs attention',interrupted:'Interrupted',queued:'Queued',preparing:'Preparing',rendering:'Rendering',swapping:'Updating'};
 const workspaceViews = [['queue','All projects',ListVideo],['vault','Asset vault',FolderOpen],['trends','Trends',Activity],['brand','Brand kit',Layers3]];
@@ -41,6 +40,7 @@ const packageFiles = [['video','video.mp4'],['title','title.txt'],['description'
 const vibeLabels = {ambient:'Ambient soundscape',asmr:'Ambient soundscape',dramatic:'Dramatic documentary',documentary:'Mini documentary','mini-documentary':'Mini documentary','fast-fact':'Fast facts','fast-fact-viral':'Fast facts',relaxing:'Relaxation',relaxation:'Relaxation'};
 
 async function api(path, body) {
+  if (window.studio?.request) return window.studio.request(path,body);
   const response = await fetch('/api/' + path, body === undefined ? {cache:'no-store'} : {
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
   });
@@ -336,6 +336,7 @@ export default function Studio() {
   const [format,setFormat] = useState('auto');
   const [sourceMode,setSourceMode] = useState('auto');
   const [productionMode,setProductionMode] = useState('');
+  const [offline,setOffline] = useState(false);
   const [autoPrivate,setAutoPrivate] = useState(false);
   const [autoAudience,setAutoAudience] = useState('');
   const [autoDisclosure,setAutoDisclosure] = useState('');
@@ -354,6 +355,8 @@ export default function Studio() {
 
   const project = id ? snapshot.projects.find(row=>row.id===id) : snapshot.projects[0];
   const assets = project?.assets;
+  const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&productionMode!=='wildlife_youtube';
+  const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets && project.thumbnailUrl);
   const receipt=project?.youtubeUpload?.receipt;
@@ -415,6 +418,7 @@ export default function Studio() {
     setFormat('auto');
     setSourceMode('auto');
     setProductionMode('');
+    setOffline(false);
     setAutoPrivate(false);
     setAutoAudience('');
     setAutoDisclosure('');
@@ -426,10 +430,11 @@ export default function Studio() {
     event.preventDefault();
     if(busy || !connected || !prompt.trim()) return;
     await perform(async()=>{
-      const automaticUpload=productionMode==='universal_studio'&&autoPrivate?{
+      const automaticUpload=productionMode==='universal_studio'&&!localRender&&autoPrivate?{
         mode:'private',selfDeclaredMadeForKids:autoAudience==='yes',containsSyntheticMedia:autoDisclosure==='yes',
       }:undefined;
-      const item=await api('projects',{prompt,format,sourceMode,productionMode:productionMode||undefined,
+      const item=await api('projects',{prompt,format,sourceMode:localRender?'illustrated':sourceMode,
+        productionMode:localRender?'universal_studio':productionMode||undefined,...(localRender?{offline:true}:{}),
         renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
@@ -529,16 +534,20 @@ export default function Studio() {
                   <option value="wildlife_youtube">Wildlife and nature</option>
                 </select>
                 <label htmlFor="media-treatment">Visuals and sound</label>
-                <select id="media-treatment" value={sourceMode} onChange={event=>setSourceMode(event.target.value)}>
+                <select id="media-treatment" value={localRender?'illustrated':sourceMode} disabled={localRender} onChange={event=>setSourceMode(event.target.value)}>
                   <option value="auto">Auto</option>
                   <option value="illustrated">Original animation</option>
                   <option value="recorded">Real sources only</option>
                 </select>
+                {supportsOffline&&<label className="terms-check">
+                  <input type="checkbox" checked={offline} onChange={event=>{setOffline(event.target.checked);if(event.target.checked)setAutoPrivate(false);}}/>
+                  Use offline illustrations and Windows narration
+                </label>}
                 <label className="terms-check">
                   <input type="checkbox" checked={previewFirst} disabled={productionMode==='universal_studio'&&autoPrivate} onChange={event=>setPreviewFirst(event.target.checked)}/>
                   Preview before rendering
                 </label>
-                {productionMode==='universal_studio' && <>
+                {productionMode==='universal_studio'&&!localRender && <>
                   <label className="terms-check">
                     <input type="checkbox" checked={autoPrivate} onChange={event=>{setAutoPrivate(event.target.checked);if(event.target.checked)setPreviewFirst(false);}}/>
                     Upload privately after media QA
@@ -584,7 +593,9 @@ export default function Studio() {
             <div className={'preview-canvas ' + previewAr}>
               {finished ? <video className="rendered-player" key={project.export.sha256} controls playsInline preload="metadata" aria-label="Exact rendered video"
                 src={'/api/projects/'+project.id+'/playback?sha='+encodeURIComponent(project.export.sha256)}/> :
-                assets ? <div className="player-shell"><Preview key={project.id} project={project} assets={assets}/></div> :
+                assets ? <div className="player-shell"><Suspense fallback={<p className="muted">Loading player…</p>}>
+                  <Preview key={project.id} project={project} assets={assets}/>
+                </Suspense></div> :
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
                     ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
             </div>

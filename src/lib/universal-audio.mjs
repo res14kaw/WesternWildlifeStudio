@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {readFile,rm,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {programFile} from './studio-runtime.mjs';
 import {promisify} from 'node:util';
 import {binaries,run} from './media.mjs';
 import {sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
@@ -66,7 +67,7 @@ async function neuralSpeech(cues,work,preset,provider) {
       delete cue.sourceRange;
       await rm(cue.destination,{force:true});
     }
-    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts',name+'_narration.py'),manifest],{
+    const {stdout}=await execute(speechPython(),[programFile('scripts',name+'_narration.py'),manifest],{
       windowsHide:true,timeout:edge?Math.min(725000,30000+cues.length*7000):Math.max(35000,10000+cues.length*7000),
       maxBuffer:1024*1024,
     });
@@ -204,8 +205,7 @@ export async function processCues(cues,processCue) {
   if(failure) throw failure.reason;
 }
 
-export async function synthesizeNarration(cues,work,preset) {
-  const offline=process.env.WWS_OFFLINE_TTS==='1';
+export async function synthesizeNarration(cues,work,preset,{offline=process.env.WWS_OFFLINE_TTS==='1'}={}) {
   const providers=offline?['native speech','kokoro']:['edge-tts','native speech','kokoro'];
   const problems=[];
   for(const provider of providers){

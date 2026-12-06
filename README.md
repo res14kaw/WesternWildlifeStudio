@@ -1,10 +1,14 @@
 # Western Wildlife Studio
 
-Open **Western Wildlife Studio** from the Desktop. The app runs on this computer at http://localhost:3456.
+Install **Western Wildlife Studio** with its Windows MSI and open it from Start. The installed app loads its interface locally and uses a desktop worker. It does not need a permanent localhost server, Node.js, Chrome, or Python installed separately.
+
+If this Windows profile already has a Studio library under `%USERPROFILE%\WesternWildlifeStudio`, the desktop app opens it in place. Fresh installations use `%LOCALAPPDATA%\WesternWildlifeStudio\library`. Saved exports keep their existing paths. The YouTube connection uses the same Windows-protected store. Close the old browser-based Studio server before opening its library in the desktop app.
 
 1. Describe a subject, setting, mood and format. Try **make a humming bird video short based in ohio**, **bioluminescent deep sea creatures ambient short**, or **thunderstorm over desert canyon 10 mins**.
 2. Choose **Create video** to search, assemble and export in one job, or **Prepare preview** to review the selected media first. The plan shows search queries and actual source locations.
-3. Universal Studio saves each H.264 MP4, PNG thumbnail, and YouTube metadata and credits in a timestamped folder under **exports**. The receipt records the MP4 SHA-256, Remotion composition, and source used in each cut. Wildlife sessions save to **Western Wildlife Exports** on the Desktop.
+3. Universal Studio saves each H.264 MP4, PNG thumbnail, and YouTube metadata and credits in a timestamped folder under **exports** in the library. The receipt records the MP4 SHA-256, Remotion composition, and source used in each cut. Wildlife sessions save to **Western Wildlife Exports** on the Desktop.
+
+Choose **Create offline** in the desktop app for local illustrations and Windows narration. To reuse previously verified photos, clips, and audio offline, render an already prepared project with its cached files present. Online media searches and YouTube transfers require internet. Remotion uses a temporary local media listener during rendering. Google sign-in uses a separate temporary loopback callback.
 
 Universal Studio defaults to a two-minute landscape export at 1080p30 when you omit the duration. Use “short,” “Reels,” or “TikTok” for portrait, or request “1080p60” for 60 fps landscape. It renders longer programs in chapters and joins them into one MP4. Wildlife Shorts and long listening sessions retain their channel-specific formats and soundtrack workflow.
 
@@ -26,11 +30,22 @@ The studio verifies commercial reuse terms, actual media and source credits befo
 3. Complete the browser sign-in and explicitly allow access to the account that controls Quiet Interval. The studio verifies channel ID **UC0ylLr49b5EY8PB3Zy5uybg**. Windows DPAPI protects the local OAuth client and refresh token. Google controls expiry and revocation.
 4. On a finished export, select the audience and disclosure and **Upload privately to YouTube**. The studio records the ID, checks processing and confirms the saved thumbnail. Review the exact video and audio, rights and copyright status in YouTube Studio before selecting Public, Unlisted, or Scheduled. The connector reuses the staged video ID and checks the saved visibility and time.
 
-## Verify
+## Build the installer
 
-Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` for the production server, then `npm.cmd run verify:open` to render and verify both local example prompts. Run `npm.cmd test` for parser, waveform and simulated YouTube protocol checks.
+From a developer checkout on Windows:
 
-With Western Wildlife Studio running, generate and verify a universal MP4 locally:
+```powershell
+npm.cmd ci
+npm.cmd run desktop:make
+```
+
+The build writes the per-user MSI to `dist-installer/windows-release/`. Project files, caches, exports, and OAuth credentials stay outside the installer. The local build is unsigned. A PC that enforces enterprise code signing requires an approved installer and application binary.
+
+## Developer verification
+
+The older Next.js interface remains available for development. Use the **Wildlife Studio** tasks in VS Code or run `scripts/Workspace.ps1 Start` to start that test server explicitly, then `npm.cmd run verify:open` to render both local example prompts. Run `npm.cmd test` for renderer, media, and simulated YouTube protocol checks.
+
+The developer CLI can generate and verify a universal MP4 locally:
 
 ```powershell
 Set-Location -LiteralPath "$env:USERPROFILE\WesternWildlifeStudio"

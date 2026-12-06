@@ -3,6 +3,9 @@ node_modules/
 data/
 public/cache/
 /exports/
+/.desktop-runtime/
+/dist-desktop/
+/dist-installer/
 *.log
 
 # Local development environments, audit state and secrets
