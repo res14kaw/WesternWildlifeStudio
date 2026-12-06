@@ -15,7 +15,9 @@ import {broadcastRenderChunks} from '../video/broadcast-scenes.mjs';
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
 const testedEncoders=new Map();
-const broadcastProfile='universal-broadcast-v1';
+function broadcastProfile(project) {
+  return framesPerSecond(project)===30?'universal-cinematic-v1':'universal-broadcast-v1';
+}
 export function desktop() {
   desktopPromise??=(async()=>{
     if(process.env.WWS_DESKTOP) return path.resolve(process.env.WWS_DESKTOP);
@@ -48,7 +50,7 @@ export function compositionId(project) {
 
 function renderingProps(project) {
   const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
-    watermark,coverTitle,coverSide}=project;
+    watermark,coverTitle,coverSide,frameRate}=project;
   const requiresSubjectVisuals=productionMode==='universal_studio'&&project.requiresSubjectVisuals===true;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
@@ -68,7 +70,8 @@ function renderingProps(project) {
   }:generatedPlan;
   const generated=boundPlan?{generatedPlan:boundPlan,generatedAudio}:{};
   return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
-    watermark,coverTitle,coverSide,...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
+    watermark,coverTitle,coverSide,...(productionMode==='universal_studio'&&frameRate?{frameRate}:{}),
+    ...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
@@ -96,7 +99,7 @@ async function fileDigest(file) {
 }
 
 function revision(project,props=renderingProps(project)) {
-  const template=project.productionMode==='universal_studio'?broadcastProfile+'-chapter-cinema':
+  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v2':
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
@@ -292,7 +295,7 @@ async function renderBroadcast(project,work,emit) {
 
 function folderName(project) {
   const species=projectSubject(project).replace(/[<>:"/\\|?*\u0000-\u001f]/g,' ').trim().slice(0,70);
-  const kind=project.format==='short'?' Short':' Wildlife Session';
+  const kind=project.format==='short'?' Short':project.productionMode==='universal_studio'?' Video':' Wildlife Session';
   const date=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   return species+kind+' - '+date;
 }
@@ -369,7 +372,7 @@ export async function exportProject(project,work,emit) {
   await mkdir(target,{recursive:true});
   const verification={
     ...verified,compositionId:compositionId(project),
-    ...(isBroadcast?{renderProfile:broadcastProfile,narrationVerification:1,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
     ...(broadcast?.chunks.length?{renderChunks:broadcast.chunks.map(({start,end,chapter,title})=>({startFrame:start,endFrameExclusive:end,chapter,title}))}:{}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,

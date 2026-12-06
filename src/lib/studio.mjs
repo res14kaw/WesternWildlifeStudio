@@ -167,7 +167,8 @@ function enqueue(project, action, input={}) {
   project.progress = 0;
   project.message = 'Waiting for the studio worker';
   delete project.error;
-  memory.jobs.push({id:project.id,action,openOutput:input.openOutput===true,refreshAssets:input.refreshAssets===true});
+  memory.jobs.push({id:project.id,action,openOutput:input.openOutput===true,
+    refreshAssets:input.refreshAssets===true,reparse:input.reparse===true});
   save();
   setTimeout(processJobs,0);
   return publicProject(project);
@@ -229,7 +230,7 @@ export async function projectAction(id, action, input={}) {
   }
   if (action === 'reprepare') {
     if(input.reviewFirst===true && !active.has(project.status)) project.renderAfterPrepare=false;
-    return enqueue(project,'prepare',{refreshAssets:true});
+    return enqueue(project,'prepare',{refreshAssets:input.refreshAssets!==false,reparse:true});
   }
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
@@ -428,7 +429,7 @@ function mergeVisuals(first,second) {
 }
 
 async function prepareProduction(project, work, job, emit, evidence) {
-  if (job.refreshAssets || !project.productionMode) {
+  if (job.reparse || job.refreshAssets || !project.productionMode) {
     const plan=await resolveProductionPrompt(project.prompt,project.formatChoice,project.sourceMode,project.modeChoice);
     Object.assign(project,{species:null,...plan});
   }

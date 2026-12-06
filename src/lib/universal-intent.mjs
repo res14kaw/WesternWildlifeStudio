@@ -216,5 +216,8 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
   };
   const productionMode=mode==='auto'?inferProductionMode(intent):mode;
-  return {...intent,...runtime(timing,raw,productionMode,deerFocus),productionMode};
+  const display=runtime(timing,raw,productionMode,deerFocus);
+  const sixtyFrames=/\b(?:60\s*(?:fps|frames? per second)|1080p\s*60)\b/i.test(raw);
+  const frameRate=productionMode===UNIVERSAL_STUDIO&&(display.format==='short'||sixtyFrames)?60:30;
+  return {...intent,...display,frameRate,productionMode};
 }

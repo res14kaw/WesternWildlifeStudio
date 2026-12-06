@@ -51,9 +51,10 @@ async function main() {
     if(job.status==='finished') {
       const {files,sha256,compositionId,fullDecode,integratedLufs,generatedMedia,width,height,frameRate,actualDuration,renderProfile}=job.export;
       const dimensions=job.format==='short'?[1080,1920]:[1920,1080];
+      const profileFps={'universal-broadcast-v1':60,'universal-cinematic-v1':30};
       if(!fullDecode || !['UniversalShort','UniversalVideo'].includes(compositionId) ||
-          renderProfile!=='universal-broadcast-v1'||frameRate!==60||width!==dimensions[0]||height!==dimensions[1]) {
-        throw new Error('The export did not pass the 1080p60 Universal Remotion gate.');
+          !Object.hasOwn(profileFps,renderProfile)||frameRate!==profileFps[renderProfile]||width!==dimensions[0]||height!==dimensions[1]) {
+        throw new Error('The export did not pass the 1080p Universal Remotion gate.');
       }
       if(job.mediaQa&&!job.mediaQa.passed) throw new Error('Media QA blocked the export: '+job.mediaQa.checks.filter(check=>!check.passed).map(check=>check.name).join(', '));
       const upload=job.automaticUpload;

@@ -25,6 +25,10 @@ COMPOSITIONS = {
 }
 FRAME_RATE = 30
 BROADCAST_FRAME_RATE = 60
+UNIVERSAL_PROFILES = {
+    "universal-broadcast-v1": BROADCAST_FRAME_RATE,
+    "universal-cinematic-v1": FRAME_RATE,
+}
 POLICY_VERSION = 3
 BLACK_HOLD_SECONDS = 0.5
 SILENCE_LEVEL_DB = -55
@@ -119,17 +123,19 @@ def render_identity(proof: dict[str, Any]) -> tuple[str, str, int, int, int, flo
     frames = proof.get("videoFrames")
     fps = proof.get("frameRate")
     profile = proof.get("renderProfile")
-    expected_fps = BROADCAST_FRAME_RATE if profile == "universal-broadcast-v1" else FRAME_RATE
+    if profile is not None and (
+        not isinstance(profile, str)
+        or profile not in UNIVERSAL_PROFILES
+        or mode != "universal_studio"
+    ):
+        raise ValueError("unknown Universal render profile")
+    expected_fps = UNIVERSAL_PROFILES[profile] if profile is not None else FRAME_RATE
     length = positive_duration(proof.get("actualDuration"))
     if (
         not isinstance(declared_hash, str)
         or not re.fullmatch(r"[0-9a-fA-F]{64}", declared_hash)
         or proof.get("format") != format_name
         or actual_mode != mode
-        or (
-            profile is not None
-            and (profile != "universal-broadcast-v1" or mode != "universal_studio")
-        )
         or type(fps) is not int
         or fps != expected_fps
         or (proof.get("width"), proof.get("height")) != (width, height)
@@ -282,7 +288,15 @@ def verify_encoded_narration(
 
 
 def inspect_streams(
-    ffprobe: str, video: Path, width: int, height: int, frames: int, length: float, fps: int
+    ffprobe: str,
+    video: Path,
+    width: int,
+    height: int,
+    frames: int,
+    length: float,
+    fps: int,
+    *,
+    broadcast: bool = False,
 ) -> tuple[int, int, float]:
     result = run_media(
         [
@@ -319,13 +333,13 @@ def inspect_streams(
     actual_duration = positive_duration(data.get("format", {}).get("duration"))
     sound_length = positive_duration(sound.get("duration"))
     picture_length = positive_duration(picture.get("duration"))
-    container_tolerance = 1024 / 48000 + 0.001 if fps == BROADCAST_FRAME_RATE else 0.001
+    container_tolerance = 1024 / 48000 + 0.001 if broadcast else 0.001
     if (
         picture.get("codec_name") != "h264"
         or sound.get("codec_name") != "aac"
         or (picture.get("width"), picture.get("height")) != (width, height)
         or Fraction(picture.get("avg_frame_rate", "0")) != fps
-        or (fps == BROADCAST_FRAME_RATE and picture.get("pix_fmt") != "yuv420p")
+        or (broadcast and picture.get("pix_fmt") != "yuv420p")
         or int(picture.get("nb_frames", 0)) != frames
         or not math.isclose(actual_duration, length, rel_tol=0, abs_tol=container_tolerance)
         or not math.isclose(picture_length, length, rel_tol=0, abs_tol=0.001)
@@ -435,7 +449,14 @@ def audit_media(
         return result
     try:
         video_index, audio_index, audio_length = inspect_streams(
-            ffprobe, video, width, height, frames, duration, fps
+            ffprobe,
+            video,
+            width,
+            height,
+            frames,
+            duration,
+            fps,
+            broadcast=proof.get("renderProfile") in UNIVERSAL_PROFILES,
         )
     except (
         AttributeError,

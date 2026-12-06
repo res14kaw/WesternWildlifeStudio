@@ -215,13 +215,14 @@ export async function mediaReceipt(file, project) {
   const audio = reports.streams.find(stream => stream.codec_type === 'audio');
   const [width,height] = project.format === 'short' ? [1080,1920] : [1920,1080];
   const frameRate=framesPerSecond(project);
+  const broadcast=project.productionMode==='universal_studio';
   const containerDuration=Number(reports.format.duration);
-  const actualDuration=frameRate===60?Number(video?.duration):containerDuration;
+  const actualDuration=broadcast?Number(video?.duration):containerDuration;
   // AAC is encoded in 1024-sample packets. Allow padding in the container without changing the picture timeline.
-  const containerTolerance=frameRate===60?1024/48000+.001:.001;
+  const containerTolerance=broadcast?1024/48000+.001:.001;
   if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== frameRate+'/1'
     || Number(video.nb_frames) !== Math.round(project.durationSeconds*frameRate) || audio?.codec_name !== 'aac' || audio?.channels !== 2
-    || (frameRate===60 && video.pix_fmt!=='yuv420p')
+    || (broadcast && video.pix_fmt!=='yuv420p')
     || !Number.isFinite(actualDuration) || Math.abs(actualDuration-project.durationSeconds)>.001
     || !Number.isFinite(containerDuration) || Math.abs(containerDuration-project.durationSeconds)>containerTolerance) {
     throw new Error('The final MP4 failed format, duration or stream verification.');

@@ -35,7 +35,7 @@ export function subjectVisualShots(project, assets) {
   if(![...clips,...photos].some(({asset})=>groundedSubject(asset))) {
     throw new Error('No verified local subject image or footage was found. Recheck the asset search before rendering.');
   }
-  const used=new Set();
+  const lastShown=new Map();
   let previous;
   const timings=assets.generatedAudio?.sceneTimings;
   const frameCount=timings?.at(-1)?.endFrame;
@@ -46,17 +46,21 @@ export function subjectVisualShots(project, assets) {
     const candidates=scene.mediaPreference==='archival_photo'||scene.mediaPreference==='diagram'?[...photos,...clips]:[...clips,...photos];
     const usable=candidates.filter(({asset,clip})=>!clip||clipWindow(asset).seconds>=Math.max(2,duration*.55+.12));
     const exact=usable.filter(({asset})=>groundedSubject(asset)&&matchesScene(asset,scene));
-    const contextual=usable.filter(({asset})=>scene.sceneId&&asset.contextSceneIds?.includes(scene.sceneId))
-      .map(shot=>({...shot,contextual:true}));
+    const contextual=usable.filter(({asset})=>scene.sceneId&&asset.contextSceneIds?.includes(scene.sceneId));
     const broad=usable.filter(({asset})=>groundedSubject(asset)&&!asset.sceneIds?.length&&!asset.sceneId);
-    const other=usable.filter(({asset})=>groundedSubject(asset)).map(shot=>({...shot,contextual:true}));
-    const groups=[exact,contextual,broad,other];
-    const novel=({asset})=>!used.has(asset.sha256);
-    const shot=groups.map(group=>group.find(novel)??group.find(({asset})=>asset.sha256!==previous)).find(Boolean)??
-      groups.find(group=>group.length)?.[0];
+    const other=usable.filter(({asset})=>groundedSubject(asset));
+    const fallback=[...contextual,...broad];
+    const next=(group)=>group.reduce((best,shot)=>{
+      const sha=shot.asset.sha256;
+      if(sha===previous) return best;
+      return !best||(lastShown.get(sha)??-1)<(lastShown.get(best.asset.sha256)??-1)?shot:best;
+    },undefined);
+    const exactShot=next(exact);
+    const shot=exactShot??next(fallback)??next(other)??exact[0]??fallback[0]??other[0];
     if(!shot) throw new Error('No verified local subject image or footage covers scene '+(index+1)+'. Recheck the asset search before rendering.');
+    const matched=exact.includes(shot);
     previous=shot.asset.sha256;
-    used.add(previous);
-    return shot;
+    lastShown.set(previous,index);
+    return {...shot,exact:matched,contextual:!matched};
   });
 }

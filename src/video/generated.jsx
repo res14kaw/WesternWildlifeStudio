@@ -377,7 +377,8 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,plan,pale
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
   const smooth=Easing.bezier(.3,.22,.38,.96)(phase);
-  const {asset,clip,contextual}=shot;
+  const {asset,clip}=shot;
+  const contextual=shot.contextual||Boolean(project.requiresSubjectVisuals&&!shot.exact);
   const camera=scene.cameraMove??scene.cameraMotion;
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*4;
   const zoom=camera==='pull-back'?1.095-smooth*.075:camera==='hold'?1.015:1.02+smooth*.065;
@@ -386,11 +387,11 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,plan,pale
   const backgroundMotion=`translate3d(${-x*.63}%, ${-y*.4}%, 0) scale(${1.15+smooth*.03})`;
   const chapterTitle=chapterStart?scene.chapterTitle:null;
   const chapterCard=chapterTitle&&elapsed<fps*1.65;
-  const heading=thumbnail?project.coverTitle||title:chapterCard?chapterTitle:scene.heading;
+  const heading=thumbnail?project.coverTitle||title:chapterCard?chapterTitle:contextual?(scene.chapterTitle||title):scene.heading;
   const coverInset=project.coverSide==='right'?'27% 5% 10% 57%':'29% 42% 10% 5%';
   const photoNote=contextual?'Editorial context':asset?(clip?'Source footage':'Source photo'):plan.fictional?'Animated fiction':'Illustration';
   const safe=portrait?76:thumbnail?64:105;
-  const fact=String(scene.factCallout??scene.fact??'').trim().slice(0,110);
+  const fact=contextual?'':String(scene.factCallout??scene.fact??'').trim().slice(0,110);
   return <AbsoluteFill style={{overflow:'hidden',background:palette.bg,color:palette.text}}>
     {asset?<BroadcastMedia asset={asset} clip={clip} sceneSeconds={span/fps} motion={motion} backgroundMotion={backgroundMotion} still={thumbnail} hold={hold} />:
       <>

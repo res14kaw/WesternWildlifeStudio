@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {broadcastRenderChunks,broadcastSceneSpans} from '../src/video/broadcast-scenes.mjs';
+import {framesPerSecond} from '../src/lib/scene-timing.mjs';
+
+test('saved landscape frame rate selects 30 without changing legacy exports, Shorts or field projects',()=>{
+  const long={format:'long',productionMode:'universal_studio'};
+  assert.equal(framesPerSecond({...long,frameRate:30}),30);
+  assert.equal(framesPerSecond({...long,frameRate:60}),60);
+  assert.equal(framesPerSecond(long),60);
+  assert.equal(framesPerSecond({...long,format:'short',frameRate:30}),60);
+  assert.equal(framesPerSecond({...long,productionMode:'wildlife_youtube',frameRate:60}),30);
+});
 
 test('long broadcast cuts on measured chapter boundaries without duplicating a frame',()=>{
   const scenes=[{chapterId:'a',chapterTitle:'Early life'},{chapterId:'a'},{chapterId:'b',chapterTitle:'Public service'}];

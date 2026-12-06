@@ -136,6 +136,16 @@ def test_broadcast_receipt_and_60fps_decode(tmp_path, codec_tools):
     assert outcome["videoFrames"] == 180
 
 
+def test_cinematic_universal_profile_preserves_the_30fps_timeline(tmp_path, codec_tools):
+    file, receipt = render_fixture(tmp_path, codec_tools[0])
+    proof = json.loads(receipt.read_text(encoding="utf-8"))
+    proof["renderProfile"] = "universal-cinematic-v1"
+    receipt.write_text(json.dumps(proof), encoding="utf-8")
+    outcome = audit_media(file, receipt, ROOT, ffmpeg=codec_tools[0], ffprobe=codec_tools[1])
+    assert outcome["passed"], outcome
+    assert (outcome["frameRate"], outcome["videoFrames"]) == (30, 90)
+
+
 def test_cli_rejects_mismatched_hash_and_emits_sanitized_receipt_only(tmp_path, codec_tools):
     file, receipt = render_fixture(tmp_path, codec_tools[0])
     body = json.loads(receipt.read_text(encoding="utf-8"))

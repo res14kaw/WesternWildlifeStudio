@@ -33,8 +33,18 @@ test('the exact-scene image wins over unrelated novelty and scoped fallback is e
   const broad=stag('c');
   const shots=subjectVisualShots({durationSeconds:20},{generatedPlan:plan,photos:[broad,exact,context]});
   assert.deepEqual(shots.map(({asset})=>asset.sha256[0]),['a','b','a','c']);
+  assert.deepEqual(shots.map(({exact})=>exact),[true,false,true,false]);
   assert.equal(shots[1].contextual,true);
   assert.throws(()=>subjectVisualShots({durationSeconds:20},{generatedPlan:plan,photos:[context]}),/No verified local subject/);
+});
+
+test('fallback picks circulate across every available relevant image',()=>{
+  const sceneIds=['a','b','c','d','e','f'];
+  const plan={scenes:sceneIds.map(scene)};
+  const scoped=stag('a',{contextSceneIds:sceneIds,visualMatch:'related-scene'});
+  const shots=subjectVisualShots({durationSeconds:30},{generatedPlan:plan,photos:[scoped,stag('b'),stag('c')]});
+  assert.deepEqual(shots.map(({asset})=>asset.sha256[0]),['a','b','c','a','b','c']);
+  assert.ok(shots.every(({contextual,exact})=>contextual&&exact===false));
 });
 
 test('an online URL, unverified subject, or invalid local cache path cannot satisfy required visuals',()=>{

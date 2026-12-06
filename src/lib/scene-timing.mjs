@@ -5,7 +5,8 @@ const gapFrames = 14;
 const leadFrames = 5;
 
 export function framesPerSecond(project) {
-  return project?.productionMode === 'universal_studio' ? UNIVERSAL_FPS : STUDIO_FPS;
+  if(project?.productionMode!=='universal_studio') return STUDIO_FPS;
+  return project.format==='long'&&project.frameRate===STUDIO_FPS?STUDIO_FPS:UNIVERSAL_FPS;
 }
 
 export function sceneWindow(project) {

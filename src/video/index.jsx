@@ -1,5 +1,11 @@
 import {Composition, registerRoot, Still} from 'remotion';
 import {BROADCAST_FPS, durationInFramesFor, FPS, LOOP_SECONDS, UniversalBroadcast, WildlifeLoop, WildlifeShort, WildlifeThumbnail} from './compositions.jsx';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
+
+function universalMetadata(project,format) {
+  const timeline={...project,format,productionMode:'universal_studio'};
+  return {durationInFrames:durationInFramesFor(timeline),fps:framesPerSecond(timeline)};
+}
 
 function WildlifeStudioRoot() {
   return (
@@ -27,7 +33,7 @@ function WildlifeStudioRoot() {
         id="UniversalShort"
         component={UniversalBroadcast}
         durationInFrames={42 * BROADCAST_FPS}
-        calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'short'})})}
+        calculateMetadata={({props}) => universalMetadata(props.project,'short')}
         fps={BROADCAST_FPS}
         width={1080}
         height={1920}
@@ -37,7 +43,7 @@ function WildlifeStudioRoot() {
         id="UniversalVideo"
         component={UniversalBroadcast}
         durationInFrames={LOOP_SECONDS * BROADCAST_FPS}
-        calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'long'})})}
+        calculateMetadata={({props}) => universalMetadata(props.project,'long')}
         fps={BROADCAST_FPS}
         width={1920}
         height={1080}

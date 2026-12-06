@@ -62,13 +62,16 @@ test('Male Deer and the original life-of prompt search for the animal and route 
 test('universal topics use adaptive runtimes and preserve deliberate field-recording routes',()=>{
   const cloud=parseOpenIntent('How clouds come together');
   assert.deepEqual([cloud.productionMode,cloud.format,cloud.durationSeconds,cloud.style],['universal_studio','long',120,'explanatory']);
+  assert.equal(cloud.frameRate,30);
   const brief=parseOpenIntent('A 2-minute historical brief on President John F. Kennedy');
   assert.equal(brief.primarySubject,'President John F. Kennedy');
   assert.deepEqual([brief.format,brief.durationSeconds,brief.style],['long',120,'archival']);
   const documentary=parseOpenIntent('Fifteen-minute brief on President John F. Kennedy');
   assert.equal(documentary.durationSeconds,900);
+  assert.equal(parseOpenIntent('15-minute documentary on JFK at 1080p60').frameRate,60);
   const vertical=parseOpenIntent('Make a sixty-second TikTok about dogs, cats, and mice');
   assert.deepEqual([vertical.productionMode,vertical.format,vertical.durationSeconds],['universal_studio','short',60]);
+  assert.equal(vertical.frameRate,60);
   const field=parseOpenIntent('A coyote field recording','short');
   assert.deepEqual([field.productionMode,field.format,field.durationSeconds],['wildlife_youtube','short',42]);
   assert.throws(()=>parseOpenIntent('A 4-minute vertical history of railroads'),/3 minutes/);
