@@ -20,6 +20,7 @@ import {
 import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
+import {broadcastVisualShots} from '../video/subject-media.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
@@ -519,6 +520,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
   visuals.photos=visuals.photos.filter(acceptable);
   visuals.clips=visuals.clips.filter(acceptable);
   visuals.alternates=(visuals.alternates??[]).filter(acceptable);
+  broadcastVisualShots(project,{...visuals,generatedPlan},{requireFiles:true});
   const usedVisuals=[...visuals.photos,...visuals.clips];
   const illustratesRealScene=usedVisuals.some(asset=>asset.illustrative===true&&
     generatedPlan.scenes.some(scene=>scene.visualMode==='real_media'&&asset.sceneIds?.includes(scene.sceneId)));

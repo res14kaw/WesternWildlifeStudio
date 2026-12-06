@@ -64,16 +64,24 @@ function stingingChart(palette) {
     ${text(676,656,'Stinging capsule',{size:33,fill:palette.accent})}${text(1168,207,'Contact with prey',{size:29,fill:palette.soft})}`;
 }
 
-function editorialShapes(scene,project,palette,seed) {
-  const phrase=String(scene.heading??scene.exactVisualQuery??project.subject??'').slice(0,70);
-  const cue=String([project.subject,scene.exactVisualQuery,scene.narrationText].join(' '));
-  if(/\batolla\b/i.test(cue))return `<path d="M751 408Q790 284 920 281Q1025 286 1072 408Q912 461 751 408Z"
+function crownJellyDiagram(palette,cue) {
+  const prey=/\b(?:crustacean|prey)\b/i.test(cue);
+  const emphasis=prey||/\btrailing\b/i.test(cue);
+  return `<path d="M751 408Q790 284 920 281Q1025 286 1072 408Q912 461 751 408Z"
     stroke="${palette.soft}" stroke-width="5" fill="url(#bubble)"/>
     <ellipse cx="914" cy="408" rx="161" ry="34" fill="${palette.accent}" opacity=".4"/>
     ${[784,813,841,872,947,978,1006,1037].map((x,index)=>
       `<path d="M${x} 429q-32 32 ${index<4?-30:30} 92" fill="none" stroke="${palette.soft}" stroke-width="3" opacity=".75"/>`).join('')}
-    <path d="M921 433C975 484 1112 497 1183 552S1258 636 1350 623" fill="none" stroke="${palette.accent}" stroke-width="6"/>
-    ${text(1008,685,'Trailing tentacle',{size:31,fill:palette.accent})}`;
+    <path d="M921 433C975 484 1112 497 1183 552S1258 636 1350 623" fill="none" stroke="${palette.accent}" stroke-width="${emphasis?7:3}"/>
+    ${prey?`<ellipse cx="1370" cy="622" rx="32" ry="18" fill="${palette.soft}" transform="rotate(-12 1370 622)"/>
+      <path d="M1354 626l-21 25m36-16l-3 25m18-28l15 18" stroke="${palette.soft}" fill="none" stroke-width="3"/>`:''}
+    ${emphasis?text(1008,685,prey?'Prey contact · schematic':'Trailing tentacle',{size:31,fill:palette.accent}):''}`;
+}
+
+function editorialShapes(scene,project,palette,seed) {
+  const phrase=String(scene.heading??scene.exactVisualQuery??project.subject??'').slice(0,70);
+  const cue=String([project.subject,scene.exactVisualQuery,scene.narrationText].join(' '));
+  if(/\batolla\b/i.test(cue))return crownJellyDiagram(palette,cue);
   if(/\b(?:ocean|jellyfish|hydromedusa|underwater)\b/i.test(cue))return jellyBell(920,390,palette,250+seed%65);
   if(/\b(?:moon|planet|star|space|orbit)\b/i.test(cue))return `<circle cx="985" cy="380" r="203" fill="url(#bubble)"/>
     <ellipse cx="985" cy="408" rx="329" ry="100" transform="rotate(-20 985 408)" fill="none" stroke="${palette.accent}" stroke-width="9"/>`;
@@ -98,13 +106,14 @@ export function illustrationArtwork(project,scene) {
   const graphic=midnight?depthChart(palette):ambush?ambushChart(palette,seed):stinging?stingingChart(palette):editorialShapes(scene,project,palette,seed);
   const title=midnight?'Ocean layers and the midnight zone':ambush?'Concept diagram of extended Crossota tentacles':
     stinging?'Concept diagram of a stinging cell responding to contact':scene.heading||'Local original illustration';
-  const artTransform=portrait?'translate(-310 240) scale(.88)':'translate(0 0)';
+  const artTransform=portrait?'translate(-310 240) scale(.88)':'';
+  const framing=`translate(${seed%31-15} ${(seed>>>8)%27-13}) rotate(${((seed>>>16)%17-8)/10} 920 420)`;
   const area=portrait?'0 0 900 1600':'0 0 1600 900';
   const source=midnight?noaaOceanReference:ambush?noaaJellyReference:stinging?stingingReference:'';
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${area}">
     <defs><linearGradient id="water" x2=".25" y2="1"><stop stop-color="${palette.space}"/><stop offset="1" stop-color="${palette.deep}"/></linearGradient>
     <radialGradient id="bubble"><stop stop-color="${palette.bright}" stop-opacity=".9"/><stop offset="1" stop-color="${palette.space}" stop-opacity=".85"/></radialGradient></defs>
     <rect width="1600" height="1600" fill="url(#water)"/>
-    <g transform="${artTransform}">${graphic}</g></svg>`;
+    <g transform="${artTransform}"><g transform="${framing}">${graphic}</g></g></svg>`;
   return {svg,width,height,title,source};
 }

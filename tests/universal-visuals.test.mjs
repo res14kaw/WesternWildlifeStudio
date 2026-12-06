@@ -348,11 +348,14 @@ test('original illustrated beats produce decoded native PNGs entirely offline',a
     subject:'Moon story',generatedPlan:{fictional:true,scenes:[
       {sceneId:'moon-01',heading:'Moon rises',exactVisualQuery:'moon over a sea',visualMode:'ai_illustration'},
       {sceneId:'moon-02',heading:'Jellyfish adventure',exactVisualQuery:'jellyfish underwater',visualMode:'ai_illustration'},
+      {sceneId:'atolla-01',heading:'A crown jelly',exactVisualQuery:'Atolla swimming',visualMode:'ai_illustration'},
+      {sceneId:'atolla-02',heading:'A single trailing tentacle',exactVisualQuery:'Atolla trailing tentacle',visualMode:'diagram'},
+      {sceneId:'atolla-03',heading:'Prey contact',exactVisualQuery:'Atolla trailing tentacle and prey',visualMode:'diagram'},
     ]}};
   const result=await prepareAssets(intent,{}, {...binaries(),root});
   assert.equal(result.clips.length,0);
-  assert.equal(result.photos.length,2);
-  assert.equal(new Set(result.photos.map(asset=>asset.sha256)).size,2);
+  assert.equal(result.photos.length,5);
+  assert.equal(new Set(result.photos.map(asset=>asset.sha256)).size,5);
   for(const [index,asset] of result.photos.entries()) {
     assert.deepEqual([asset.width,asset.height],[1080,1920]);
     assert.equal(asset.visualMatch,'generated-illustration');
