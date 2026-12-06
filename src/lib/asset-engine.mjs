@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
+import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals} from './universal-visuals.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 
@@ -681,20 +681,23 @@ function fileExtension(data, kind) {
 
 async function probeAsset(path, kind, context) {
   const {ffprobe, ffmpeg} = context;
+  const details=context.broadcast?['-show_streams','-show_format']:
+    ['-show_entries','stream=codec_type,width,height,duration:format=duration'];
   const {stdout} = await exec(ffprobe, [
-    '-v', 'error', '-show_entries', 'stream=codec_type,width,height,duration:format=duration',
+    '-v', 'error', ...details,
     '-of', 'json', path,
-  ], {windowsHide: true, timeout: 12000, maxBuffer: 1024 * 1024});
+  ], {windowsHide: true, timeout: 12000, maxBuffer: 1024 * 1024, ...(context.broadcast?{signal:context.visualDeadline}: {})});
   const parsed = JSON.parse(stdout);
   const streams = parsed.streams ?? [];
+  const measured=context.broadcast?broadcastGeometry(streams,parsed,kind):null;
   if (kind === 'photo') {
     const photo = streams.find((stream) => stream.codec_type === 'video');
     if (!photo || !highResolution(photo.width, photo.height) || photo.width * photo.height > 48_000_000) {
       throw new Error('Image is below native 1920×1080-equivalent resolution or oversized');
     }
     await exec(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-i', path, '-frames:v', '1', '-f', 'null', '-'],
-      {windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024});
-    return {width: photo.width, height: photo.height};
+      {windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, ...(context.broadcast?{signal:context.visualDeadline}: {})});
+    return measured??{width: photo.width, height: photo.height};
   }
   if (kind === 'clip') {
     const video = streams.find((stream) => stream.codec_type === 'video');
@@ -704,9 +707,9 @@ async function probeAsset(path, kind, context) {
       throw new Error('Clip must be 2–60 seconds at native 1920×1080 to 4K resolution');
     }
     await exec(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-threads', '2', '-i', path,
-      '-map', '0:v:0', '-map', '0:a:0?', '-f', 'null', '-'],
+      '-map', '0:v:0', ...(context.broadcast?[]:['-map','0:a:0?']), '-f', 'null', '-'],
       {windowsHide: true, timeout: 28000, signal: context.clipDeadline, maxBuffer: 1024 * 1024});
-    return {width: video.width, height: video.height, duration};
+    return {...(measured??{width: video.width, height: video.height}), duration};
   }
   const audio = streams.find((stream) => stream.codec_type === 'audio');
   const duration = Number(audio?.duration ?? parsed.format?.duration);
@@ -714,6 +717,25 @@ async function probeAsset(path, kind, context) {
   await exec(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-i', path, '-vn', '-map', '0:a:0', '-f', 'null', '-'],
     {windowsHide: true, timeout: 22000, maxBuffer: 1024 * 1024});
   return {duration};
+}
+
+function broadcastGeometry(streams,parsed,kind) {
+  const picture=streams.find(stream=>stream.codec_type==='video');
+  const displayRotation=Number(picture?.side_data_list?.find(item=>item.rotation!==undefined)?.rotation??picture?.tags?.rotate??0);
+  const swap=Number.isFinite(displayRotation)&&Math.abs(displayRotation)%180===90;
+  const width=swap?picture?.height:picture?.width;
+  const height=swap?picture?.width:picture?.height;
+  const dimensionsProblem=broadcastVisualRejection(width,height);
+  const watermark=/\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i.test(
+    [picture?.tags?.title,picture?.tags?.comment,parsed.format?.tags?.title,parsed.format?.tags?.comment].join(' '));
+  const ratio=picture?.sample_aspect_ratio;
+  const nonsquare=Boolean(ratio&&ratio!=='1:1'&&ratio!=='0:1'&&ratio!=='N/A');
+  const attachedCover=kind==='clip'&&picture?.disposition?.attached_pic===1;
+  if(dimensionsProblem||nonsquare||attachedCover||watermark) {
+    throw Object.assign(new Error('Source visual did not meet the native geometry and preview checks.'),
+      {visualRejection:dimensionsProblem==='low-resolution'?'low-resolution':'quality'});
+  }
+  return {width,height,sampleAspectRatio:'1:1',rotation:displayRotation};
 }
 
 const inFlightChecks = new Map();
@@ -743,7 +765,9 @@ async function buildAsset(source, kind, context, id) {
     if (!new RegExp('^' + id + '\\.(?:jpg|png|webp|mp3|ogg|flac|wav|m4a|mp4|webm|ogv)$').test(saved.file)) throw new Error('Invalid cache name');
     const info = await stat(path);
     if (info.size === saved.bytes && sha256(await readFile(path)) === saved.sha256) {
-      return {...saved, ...source, path, url: '/cache/' + saved.file};
+      return {...saved,...source,...(context.broadcast?{
+        width:saved.width,height:saved.height,duration:saved.duration,bytes:saved.bytes,
+      }:{}),path,url:'/cache/'+saved.file};
     }
   } catch { /* a missing or changed cache entry is repopulated from its verified source */ }
 
@@ -766,14 +790,14 @@ async function buildAsset(source, kind, context, id) {
     await rm(path, {force: true});
     await rename(temporary, path);
     await writeFile(manifest, JSON.stringify(saved, null, 2) + '\n', 'utf8');
-    return {...saved, ...source, path, url: '/cache/' + file};
+    return {...saved,...source,...(context.broadcast?{...measured,bytes:bytes.length}:{}),path,url:'/cache/'+file};
   } finally {
     await rm(temporary, {force: true});
   }
 }
 
 async function cacheAsset(source, kind, context) {
-  const id = kind + '-' + sha256(source.mediaUrl).slice(0, 24);
+  const id = kind + '-' + (context.broadcast?'broadcast-v1-':'') + sha256(source.mediaUrl).slice(0, 24);
   const key = join(context.directory, id);
   if (!inFlightChecks.has(key)) {
     const promise = buildAsset(source, kind, context, id).finally(() => inFlightChecks.delete(key));
@@ -1031,17 +1055,53 @@ function universalHelpers(context) {
     validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,context,wanted ?? (kind==='photo'?4:1))};
 }
 
-async function prepareIllustratedVisuals(project, settings, context, emit) {
-  emit?.('Checking licensed photo catalogs for this topic');
+const pixabayQueriesInFlight=new Map();
+
+function pixabaySearch(root,base,{key,...params},options) {
+  const queryId=sha256(JSON.stringify([base,params]));
+  const directory=join(root,'data','pixabay-search');
+  const target=join(directory,queryId+'.json');
+  if(!pixabayQueriesInFlight.has(target)) {
+    const request=async()=>{
+      try {
+        const cached=JSON.parse(await readFile(target,'utf8'));
+        if(Number.isFinite(cached.savedAt)&&Date.now()-cached.savedAt<24*60*60*1000&&Array.isArray(cached.body?.hits)) {
+          return cached.body;
+        }
+      } catch { /* expired or invalid search entries are replaced */ }
+      const body=await json(base,{key,...params},options);
+      if(!Array.isArray(body.hits)) throw new Error('Invalid Pixabay search response');
+      await mkdir(directory,{recursive:true});
+      const temporary=target+'.'+process.pid+'.tmp';
+      await writeFile(temporary,JSON.stringify({savedAt:Date.now(),body})+'\n');
+      await rename(temporary,target);
+      return body;
+    };
+    pixabayQueriesInFlight.set(target,request().finally(()=>pixabayQueriesInFlight.delete(target)));
+  }
+  return pixabayQueriesInFlight.get(target);
+}
+
+async function prepareBroadcastVisuals(project, settings, context, options) {
+  const {emit}=options;
+  emit?.('Checking licensed footage first and photographs for remaining scenes');
   const helpers=universalHelpers(context);
   const result=await discoverUniversalVisuals(project,settings,{
     ...helpers,
-    validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,
-      {...context,visualDeadline:AbortSignal.timeout(9000)},wanted),
+    getPixabayJson:(base,params,request)=>pixabaySearch(options.root??process.cwd(),base,params,request),
+    validateVisual:async (candidate,kind,deadline)=>{
+      if(!uniqueCandidates([candidate]).length) return {reason:'quality'};
+      try {
+        return {asset:await cacheAsset(candidate,kind,{...context,broadcast:true,visualDeadline:deadline,clipDeadline:deadline})};
+      } catch(error) {
+        return {reason:deadline.aborted?'unmeasured':error.visualRejection??'quality'};
+      }
+    },
   });
-  const photos=result.photos.filter(item=>['subject-matched','documented-light-emission'].includes(item.visualMatch));
-  if (photos.length) emit?.('Verified source credits for '+photos.length+' photographs');
-  return {photos,clips:[],alternates:[],discovery:result.discovery};
+  if(result.clips.length||result.photos.length) {
+    emit?.('Verified source credits and media for '+result.clips.length+' HD clips and '+result.photos.length+' photographs');
+  }
+  return {...result,alternates:[]};
 }
 
 async function prepareOpenAssets(project, settings, options, context) {
@@ -1103,7 +1163,7 @@ export async function prepareAssets(project, settings = {}, options = {}) {
   const root=options.root ?? process.cwd();
   const context={directory:join(root,'public','cache'),ffmpeg:options.ffmpeg ?? 'ffmpeg',ffprobe:options.ffprobe ?? 'ffprobe'};
   await mkdir(context.directory,{recursive:true});
-  if(project.productionMode===UNIVERSAL_STUDIO) return prepareIllustratedVisuals(project,settings,context,options.emit);
+  if(project.productionMode===UNIVERSAL_STUDIO) return prepareBroadcastVisuals(project,settings,context,options);
   if(!project.species) return prepareOpenAssets(project,settings,options,context);
   const parsedSpecies = project.species;
   const species = parsedSpecies?.common === 'Grizzly Bear' && parsedSpecies.scientific === 'Ursus arctos'

@@ -23,8 +23,11 @@ COMPOSITIONS = {
     "UniversalVideo": ("long", "universal_studio", 1920, 1080),
 }
 FRAME_RATE = 30
-BLACK_HOLD_SECONDS = 0.75
+BROADCAST_FRAME_RATE = 60
+POLICY_VERSION = 2
+BLACK_HOLD_SECONDS = 0.5
 SILENCE_LEVEL_DB = -55
+MAX_TRUE_PEAK_DBTP = -0.1
 
 
 def tool_path(name: str, root: Path, override: str | None = None) -> str | None:
@@ -94,7 +97,7 @@ def positive_duration(value: Any) -> float:
 
 def load_identity(
     receipt: Path,
-) -> tuple[str, str, int, int, int, float]:
+) -> tuple[str, str, int, int, int, float, int]:
     with receipt.open("rb") as source:
         data = source.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
@@ -110,25 +113,33 @@ def load_identity(
     actual_mode = proof.get("productionMode", "wildlife_youtube")
     declared_hash = proof.get("sha256")
     frames = proof.get("videoFrames")
+    fps = proof.get("frameRate")
+    profile = proof.get("renderProfile")
+    expected_fps = BROADCAST_FRAME_RATE if profile == "universal-broadcast-v1" else FRAME_RATE
     length = positive_duration(proof.get("actualDuration"))
     if (
         not isinstance(declared_hash, str)
         or not re.fullmatch(r"[0-9a-fA-F]{64}", declared_hash)
         or proof.get("format") != format_name
         or actual_mode != mode
-        or proof.get("frameRate") != FRAME_RATE
+        or (
+            profile is not None
+            and (profile != "universal-broadcast-v1" or mode != "universal_studio")
+        )
+        or type(fps) is not int
+        or fps != expected_fps
         or (proof.get("width"), proof.get("height")) != (width, height)
         or proof.get("fullDecode") is not True
         or type(frames) is not int
         or frames <= 0
-        or not math.isclose(length * FRAME_RATE, frames, rel_tol=0, abs_tol=0.04)
+        or not math.isclose(length * fps, frames, rel_tol=0, abs_tol=0.04)
     ):
         raise ValueError("receipt has inconsistent identity or measurements")
-    return declared_hash.lower(), identity, width, height, frames, length
+    return declared_hash.lower(), identity, width, height, frames, length, fps
 
 
 def inspect_streams(
-    ffprobe: str, video: Path, width: int, height: int, frames: int, length: float
+    ffprobe: str, video: Path, width: int, height: int, frames: int, length: float, fps: int
 ) -> tuple[int, int, float]:
     result = run_media(
         [
@@ -140,7 +151,7 @@ def inspect_streams(
             "-f",
             "mov",
             "-show_entries",
-            "format=duration:stream=index,codec_type,codec_name,width,height,avg_frame_rate,nb_frames,duration:stream_disposition=attached_pic",
+            "format=duration:stream=index,codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_frames,duration:stream_disposition=attached_pic",
             "-of",
             "json",
             str(video),
@@ -164,13 +175,17 @@ def inspect_streams(
     picture, sound = video_tracks[0], audio_tracks[0]
     actual_duration = positive_duration(data.get("format", {}).get("duration"))
     sound_length = positive_duration(sound.get("duration"))
+    picture_length = positive_duration(picture.get("duration"))
+    container_tolerance = 1024 / 48000 + 0.001 if fps == BROADCAST_FRAME_RATE else 0.001
     if (
         picture.get("codec_name") != "h264"
         or sound.get("codec_name") != "aac"
         or (picture.get("width"), picture.get("height")) != (width, height)
-        or Fraction(picture.get("avg_frame_rate", "0")) != FRAME_RATE
+        or Fraction(picture.get("avg_frame_rate", "0")) != fps
+        or (fps == BROADCAST_FRAME_RATE and picture.get("pix_fmt") != "yuv420p")
         or int(picture.get("nb_frames", 0)) != frames
-        or not math.isclose(actual_duration, length, rel_tol=0, abs_tol=0.001)
+        or not math.isclose(actual_duration, length, rel_tol=0, abs_tol=container_tolerance)
+        or not math.isclose(picture_length, length, rel_tol=0, abs_tol=0.001)
         or not math.isclose(sound_length, length, rel_tol=0, abs_tol=0.15)
     ):
         raise ValueError("streams do not match the render receipt")
@@ -179,7 +194,7 @@ def inspect_streams(
 
 def scan_media(
     ffmpeg: str, video: Path, video_index: int, audio_index: int
-) -> tuple[int, list[float], list[float], float]:
+) -> tuple[int, list[float], list[float], float, float]:
     scanned = run_media(
         [
             ffmpeg,
@@ -206,7 +221,8 @@ def scan_media(
             "-vf",
             f"blackdetect=d={BLACK_HOLD_SECONDS}:pic_th=0.985:pix_th=0.055",
             "-af",
-            f"silencedetect=n={SILENCE_LEVEL_DB}dB:d=0.15,astats=measure_perchannel=none:measure_overall=RMS_level",
+            f"silencedetect=n={SILENCE_LEVEL_DB}dB:d=0.15,"
+            "astats=measure_perchannel=none:measure_overall=RMS_level,ebur128=peak=true:framelog=verbose",
             "-fps_mode",
             "passthrough",
             "-f",
@@ -219,14 +235,15 @@ def scan_media(
         raise ValueError("full media decode failed")
     counts = re.findall(r"(?m)^frame=\s*(\d+)\s*$", scanned.stdout)
     rms_levels = re.findall(r"\bRMS level dB:\s*(-inf|-?\d+(?:\.\d+)?)", scanned.stderr)
-    if not counts or not rms_levels:
+    true_peaks = re.findall(r"True peak:\s+Peak:\s*(-inf|-?\d+(?:\.\d+)?)\s+dBFS", scanned.stderr)
+    if not counts or not rms_levels or not true_peaks:
         raise ValueError("decode measurements are incomplete")
     # FFmpeg reports the interval and emits the last silence interval when flushing the filter.
     black_holds = [float(value) for value in re.findall(r"black_duration:([\d.]+)", scanned.stderr)]
     silences = [
         float(value) for value in re.findall(r"silence_duration:\s*([\d.]+)", scanned.stderr)
     ]
-    return int(counts[-1]), black_holds, silences, float(rms_levels[-1])
+    return int(counts[-1]), black_holds, silences, float(rms_levels[-1]), float(true_peaks[-1])
 
 
 def audit_media(
@@ -238,7 +255,7 @@ def audit_media(
     ffprobe: str | None = None,
 ) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
-    result: dict[str, Any] = {"passed": False, "checks": checks}
+    result: dict[str, Any] = {"passed": False, "checks": checks, "policyVersion": POLICY_VERSION}
 
     def check(name: str, passed: bool, detail: str) -> None:
         checks.append({"name": name, "passed": passed, "detail": detail})
@@ -247,7 +264,7 @@ def audit_media(
         video = video.resolve(strict=True)
         if video.suffix.lower() != ".mp4" or not video.is_file():
             raise ValueError("MP4 is required")
-        declared_hash, identity, width, height, frames, duration = load_identity(receipt)
+        declared_hash, identity, width, height, frames, duration, fps = load_identity(receipt)
         media_hash = sha256(video)
     except (OSError, OverflowError, RecursionError, ValueError, TypeError):
         check("Remotion receipt", False, "The MP4 or its Remotion render receipt is invalid.")
@@ -258,6 +275,9 @@ def audit_media(
         compositionId=identity,
         durationSeconds=duration,
         videoFrames=frames,
+        width=width,
+        height=height,
+        frameRate=fps,
     )
     if not hmac.compare_digest(media_hash, declared_hash):
         check("Remotion receipt", False, "The MP4 SHA-256 does not match its render receipt.")
@@ -271,7 +291,7 @@ def audit_media(
         return result
     try:
         video_index, audio_index, audio_length = inspect_streams(
-            ffprobe, video, width, height, frames, duration
+            ffprobe, video, width, height, frames, duration, fps
         )
     except (
         AttributeError,
@@ -290,7 +310,9 @@ def audit_media(
     check("MP4 streams", True, "Video, audio, frame rate, dimensions, and duration match.")
 
     try:
-        decoded, black_holds, silences, rms = scan_media(ffmpeg, video, video_index, audio_index)
+        decoded, black_holds, silences, rms, peak = scan_media(
+            ffmpeg, video, video_index, audio_index
+        )
     except (OSError, subprocess.TimeoutExpired, ValueError):
         check("Full decode", False, "The complete picture and soundtrack could not be decoded.")
         return result
@@ -306,12 +328,20 @@ def audit_media(
         if sound_ok
         else "The soundtrack is silent or has too little signal to pass.",
     )
+    if sound_ok:
+        check(
+            "Audio peak",
+            math.isfinite(peak) and peak < MAX_TRUE_PEAK_DBTP,
+            f"Measured encoded true peak {peak:.1f} dBTP.",
+        )
+        if math.isfinite(peak):
+            result["truePeakDbtp"] = peak
     longest_black = max(black_holds, default=0.0)
     check(
         "Black frames",
-        not black_holds,
-        f"No near-black hold of {BLACK_HOLD_SECONDS:g} seconds or longer."
-        if not black_holds
+        longest_black <= BLACK_HOLD_SECONDS,
+        f"No near-black hold longer than {BLACK_HOLD_SECONDS:g} seconds."
+        if longest_black <= BLACK_HOLD_SECONDS
         else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
     )
     try:

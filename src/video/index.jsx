@@ -1,5 +1,5 @@
 import {Composition, registerRoot, Still} from 'remotion';
-import {durationInFramesFor, FPS, LOOP_SECONDS, WildlifeLoop, WildlifeShort, WildlifeThumbnail} from './compositions.jsx';
+import {BROADCAST_FPS, durationInFramesFor, FPS, LOOP_SECONDS, UniversalBroadcast, WildlifeLoop, WildlifeShort, WildlifeThumbnail} from './compositions.jsx';
 
 function WildlifeStudioRoot() {
   return (
@@ -25,20 +25,20 @@ function WildlifeStudioRoot() {
       />
       <Composition
         id="UniversalShort"
-        component={WildlifeShort}
-        durationInFrames={42 * FPS}
+        component={UniversalBroadcast}
+        durationInFrames={42 * BROADCAST_FPS}
         calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'short'})})}
-        fps={FPS}
+        fps={BROADCAST_FPS}
         width={1080}
         height={1920}
         defaultProps={{project:{format:'short',durationSeconds:42,productionMode:'universal_studio'},assets:{photos:[]}}}
       />
       <Composition
         id="UniversalVideo"
-        component={WildlifeLoop}
-        durationInFrames={LOOP_SECONDS * FPS}
+        component={UniversalBroadcast}
+        durationInFrames={LOOP_SECONDS * BROADCAST_FPS}
         calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format:'long'})})}
-        fps={FPS}
+        fps={BROADCAST_FPS}
         width={1920}
         height={1080}
         defaultProps={{project:{format:'long',durationSeconds:900,productionMode:'universal_studio'},assets:{photos:[]}}}

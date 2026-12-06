@@ -4,8 +4,8 @@ import {
   Flower2, Focus, Gamepad2, Hourglass, Landmark, Laptop, Layers3, Map, Mountain, Music2,
   Network, Orbit, Palette, PawPrint, Plane, Rocket, Ship, Sparkles, Sun, TrainFront, TreePine, Utensils, Waves, Wind,
 } from 'lucide-react';
-import {AbsoluteFill, Easing, Img, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
-import {BrandMark, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
+import {AbsoluteFill, Easing, Img, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {BrandMark, BroadcastGrade, BroadcastMedia, clipWindow, clipsFor, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
 
 const palettes = {
   editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
@@ -177,6 +177,35 @@ function PaperFold({scene, phase, palette}) {
   );
 }
 
+function PaperFlight({scene,phase,palette}) {
+  const cue=[scene.heading,scene.visual].join(' ');
+  const forces=/\blift\b|\bgravity\b|\bweight\b/i.test(cue);
+  const compare=/\bsteep\b|\btrajector/i.test(cue);
+  const movingAir=/\bairflow\b|\bmoving air\b/i.test(cue);
+  const drop=/\bflat sheet\b|\bside by side\b/i.test(cue);
+  const x=(forces?310:165+phase*255);
+  const y=(forces?225:154+phase*140);
+  const arrow=(sx,sy,ex,ey,color)=>{
+    const angle=Math.atan2(ey-sy,ex-sx)*180/Math.PI;
+    return <g fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+      <path d={`M${sx} ${sy}L${ex} ${ey}`}/><path d="M-14 -8L0 0L-14 8" transform={`translate(${ex} ${ey}) rotate(${angle})`}/>
+    </g>;
+  };
+  return <svg viewBox="0 0 600 470" aria-hidden width="100%" height="100%">
+    <path d="M54 323H551" stroke={palette.line} strokeWidth="2" strokeDasharray="6 8" />
+    {!forces&&<path d="M98 145C278 123 452 190 505 323" fill="none" stroke={palette.accent} strokeWidth="4" strokeDasharray="6 10" />}
+    {compare&&<path d="M98 145Q312 -80 392 323" fill="none" stroke={palette.soft} strokeWidth="4" strokeDasharray="6 10" />}
+    {drop&&<rect x="77" y={138+phase*157} width="52" height="62" rx="3" fill={palette.soft}
+      transform={`rotate(${phase*95} 103 ${169+phase*157})`}/>}
+    {movingAir&&<>{arrow(112,114,287,114,palette.soft)}{arrow(302,280,493,280,palette.soft)}</>}
+    {forces&&<>{arrow(306,185,306,69,palette.accent)}{arrow(306,259,306,382,palette.soft)}</>}
+    <g transform={`translate(${x} ${y}) rotate(${forces?0:phase*16})`} stroke={palette.accent} strokeWidth="3">
+      <path d="M-85 15L83 -38L46 42L8 22L-28 37L-26 11Z" fill="#fff4d9" strokeLinejoin="round"/>
+      <path d="M-26 11L83 -38L8 22L-28 37" fill="none" stroke={palette.line}/>
+    </g>
+  </svg>;
+}
+
 function CloudRail({phase, palette}) {
   const travel = 205 + phase * 330;
   return (
@@ -210,6 +239,7 @@ function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
   const diagram = labels.length > 1 && scene.kind === 'diagram';
   const copy = title + ' ' + scene.visual;
   const paperPlane = /\bpaper (?:air(?:plane|craft)|plane)s?\b/i.test(copy);
+  const flight = paperPlane && /\b(?:glid\w*|lift|gravity|airflow|toss|descen\w*|trajector\w*)\b/i.test(title+' '+scene.visual);
   const cloudTrain = /\b(?:train|locomotive)\b/i.test(copy) && /\b(?:clouds?|sky|glass bridge)\b/i.test(copy);
   return (
     <AbsoluteFill style={{
@@ -228,7 +258,8 @@ function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
         <div style={{position:'absolute',right:23,bottom:22,background:'#101820dd',borderRadius:14,padding:'10px 13px'}}>
           <Eyebrow fontSize={18} color={palette.text}>Source photo</Eyebrow>
         </div>
-      </> : paperPlane ? <PaperFold scene={scene} phase={phase} palette={palette} /> :
+      </> : flight ? <PaperFlight scene={scene} phase={phase} palette={palette} /> :
+        paperPlane ? <PaperFold scene={scene} phase={phase} palette={palette} /> :
         cloudTrain ? <CloudRail phase={sequenceProgress} palette={palette} /> :
         useCards ? <LabeledCards labels={labels} kind={scene.kind} reveal={reveal} palette={palette} /> :
         diagram ? <DiagramLabels labels={labels} Icon={Icon} reveal={reveal} palette={palette} /> :
@@ -286,7 +317,116 @@ function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, timing
   );
 }
 
-export function GeneratedVideo({project, assets, landscape = false, thumbnail = false}) {
+function broadcastAsset(assets, scene, sceneSeconds) {
+  const matches=(asset)=>asset.sceneId===scene.sceneId||asset.sceneIds?.includes(scene.sceneId);
+  const unassigned=(asset)=>!asset.sceneId&&!asset.sceneIds?.length;
+  const clips=clipsFor(assets).filter(asset=>clipWindow(asset).seconds>=sceneSeconds*.55+.12);
+  const photos=photosFor(assets);
+  const clip=clips.find(matches) || (scene.beatType==='hook'?clips.find(unassigned):null);
+  return clip?{asset:clip,clip:true}:{asset:photos.find(matches) || (scene.beatType==='hook'||!scene.sceneId?photos.find(unassigned):null),clip:false};
+}
+
+function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
+  const words=timing?.words;
+  const exact=['edge-word-boundary','kokoro-token-alignment','whisper-word-alignment',
+    'edge-word-boundary-retimed','kokoro-token-alignment-retimed'].includes(timing?.timingSource);
+  if (!exact||!words?.length) return scene.narrationText || scene.caption;
+  const time=elapsedMs-timing.voiceStartMs;
+  const active=words.findIndex(({startMs,endMs})=>time>=startMs&&time<endMs);
+  const preceding=words.findLastIndex(({startMs})=>time>=startMs);
+  const head=Math.floor(Math.max(0,active,preceding)/5)*5;
+  return words.slice(head,head+5).map(({text},index)=><span key={head+index} style={{
+    color:head+index===active?palette.accent:palette.text,
+    background:head+index===active?'#10151a':'transparent',
+    borderRadius:6,padding:head+index===active?'0 .07em':0,
+  }}>{index?' ':''}{text.trim()}</span>);
+}
+
+function BroadcastShot({scene,assets,elapsed,span,thumbnail,hold,plan,palette,title}) {
+  const {fps,width,height}=useVideoConfig();
+  const portrait=height>width;
+  const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
+  const smooth=Easing.bezier(.3,.22,.38,.96)(phase);
+  const {asset,clip}=broadcastAsset(assets,scene,span/fps);
+  const camera=scene.cameraMotion;
+  const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*4;
+  const zoom=camera==='pull-back'?1.095-smooth*.075:camera==='hold'?1.015:1.02+smooth*.065;
+  const motion=`translate3d(${x}%, 0, 0) scale(${zoom})`;
+  const heading=thumbnail?title:scene.heading;
+  const photoNote=asset?(clip?'Source footage':'Source photo'):plan.fictional?'Animated fiction':'Illustration';
+  const safe=portrait?76:thumbnail?64:105;
+  const story=scene.beatType==='hook'||scene.beatType==='climax';
+  return <AbsoluteFill style={{overflow:'hidden',background:palette.bg,color:palette.text}}>
+    {asset?<BroadcastMedia asset={asset} clip={clip} sceneSeconds={span/fps} motion={motion} still={thumbnail} hold={hold} />:
+      <>
+        <AbsoluteFill style={{background:`radial-gradient(ellipse at ${45+smooth*13}% 37%,${palette.stage},${palette.bg} 69%)`}} />
+        <AbsoluteFill style={{
+          width:portrait?'95%':'75%',height:portrait?'59%':'93%',left:portrait?'2%':'36%',top:portrait?'12%':'0%',
+          transform:motion,opacity:.97,
+        }}><PanelArtwork scene={scene} title={title} phase={phase} sequenceProgress={phase} palette={palette} /></AbsoluteFill>
+      </>
+    }
+    <BroadcastGrade phase={phase} />
+    <div style={{position:'absolute',left:safe,top:portrait?126:thumbnail?46:58}}>
+      <BrandMark size={portrait?37:39} />
+    </div>
+    {thumbnail?<div style={{position:'absolute',inset:'29% 42% 10% 5%',display:'flex',alignItems:'end',
+      background:asset?'radial-gradient(ellipse at 0 90%, #08131fba, transparent 90%)':undefined}}>
+      <div style={{...headingStyle(heading,true,true),textShadow:'0 4px 34px #04080b',lineHeight:1.02}}>{heading}</div>
+    </div>:<>
+      <div style={{position:'absolute',left:safe,top:portrait?231:190,right:portrait?170:'34%'}}>
+        {heading&&<div style={{
+          fontFamily:serif,fontWeight:700,fontSize:portrait?(heading.length>28?76:105):(heading.length>33?76:102),
+          lineHeight:1.02,letterSpacing:'-.045em',textWrap:'balance',textShadow:'0 4px 34px #02070b',
+        }}>{heading}</div>}
+      </div>
+      <div style={{position:'absolute',left:safe,top:portrait?181:121}}><Eyebrow fontSize={story?21:20} color={palette.accent}>{photoNote}</Eyebrow></div>
+    </>}
+  </AbsoluteFill>;
+}
+
+function BroadcastVideo({project,assets,thumbnail}) {
+  const frame=useCurrentFrame();
+  const {durationInFrames,fps,height,width}=useVideoConfig();
+  const plan=assets.generatedPlan;
+  const {scenes}=plan;
+  const title=plan.title||project.subject||'';
+  const palette=palettes[plan.style]||palettes.editorial;
+  const timings=assets.generatedAudio?.sceneTimings ?? [];
+  const timingTotal=timings.at(-1)?.endFrame;
+  const speed=timingTotal&&timings.length===scenes.length?durationInFrames/timingTotal:0;
+  const boundaries=(index)=>speed?Math.round(timings[index].startFrame*speed):Math.ceil(index*durationInFrames/scenes.length);
+  const ends=(index)=>speed?Math.round(timings[index].endFrame*speed):Math.ceil((index+1)*durationInFrames/scenes.length);
+  const timedIndex=speed?timings.findIndex(({endFrame})=>frame<Math.round(endFrame*speed)):-1;
+  const index=thumbnail?0:timedIndex>=0?timedIndex:Math.min(scenes.length-1,Math.floor(frame*scenes.length/durationInFrames));
+  const scene=scenes[index];
+  const start=thumbnail?0:boundaries(index);
+  const span=thumbnail?Math.max(fps*4,1):Math.max(1,ends(index)-start);
+  const elapsed=thumbnail?0:frame-start;
+  const transition=scene.transitionType;
+  const enter=index>0&&transition!=='cut'
+    ? Math.min(1,Math.max(0,spring({frame:elapsed,fps,durationInFrames:Math.round(fps*.27),
+        config:{damping:22,stiffness:170,mass:.7,overshootClamping:true}}))) : 1;
+  const slide=transition==='whip-pan'?`translateX(${(1-enter)*10}%)`:
+    transition==='zoom-punch'?`scale(${1+(1-enter)*.09})`:undefined;
+  const showSpeech=scene.narrationText||timings[index]?.text||scene.caption;
+  return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
+    {enter<1&&<BroadcastShot key={'departing-'+index} scene={scenes[index-1]} assets={assets} elapsed={ends(index-1)-boundaries(index-1)}
+      span={ends(index-1)-boundaries(index-1)} thumbnail={false} hold plan={plan} palette={palette} title={title} />}
+    <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter,transform:slide}}>
+      <BroadcastShot scene={scene} assets={assets} elapsed={elapsed} span={span} thumbnail={thumbnail}
+        plan={plan} palette={palette} title={title} />
+    </Sequence>
+    {!thumbnail&&showSpeech&&<div style={{
+      position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,
+      maxWidth:height>width?810:1340,width:'fit-content',boxSizing:'border-box',padding:'16px 22px',borderRadius:15,
+      background:'#0b1018e8',color:palette.text,fontFamily:sans,fontWeight:770,
+      fontSize:height>width?50:52,lineHeight:1.15,textWrap:'pretty',
+    }}><BroadcastCaptions scene={scene} timing={timings[index]} elapsedMs={frame*1000/fps} palette={palette} /></div>}
+  </AbsoluteFill>;
+}
+
+function IllustratedVideo({project, assets, landscape = false, thumbnail = false}) {
   const {durationInFrames,fps} = useVideoConfig();
   const currentFrame = useCurrentFrame();
   const plan = assets.generatedPlan;
@@ -319,4 +459,9 @@ export function GeneratedVideo({project, assets, landscape = false, thumbnail = 
       {seam > 0 && <AbsoluteFill style={{opacity:seam}}>{current(0, 0)}</AbsoluteFill>}
     </AbsoluteFill>
   );
+}
+
+export function GeneratedVideo(props) {
+  return props.project?.productionMode==='universal_studio'
+    ? <BroadcastVideo {...props} /> : <IllustratedVideo {...props} />;
 }

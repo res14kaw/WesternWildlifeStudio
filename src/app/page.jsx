@@ -7,6 +7,7 @@ import {
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
 
 const Preview = dynamic(()=>import('../video/PlayerPreview.jsx'),{ssr:false,loading:()=> <p className="muted">Loading player…</p>});
@@ -587,7 +588,7 @@ export default function Studio() {
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
                     ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
             </div>
-            {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':assets?'Remotion preview':'Preparing media'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · 30 fps</span></div>}
+            {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':assets?'Remotion preview':'Preparing media'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
             {(!project || finished || canRender) && <div className="workflow-actions">
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
                 finished ? <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button> :

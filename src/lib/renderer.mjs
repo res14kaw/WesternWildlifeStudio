@@ -8,11 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
-import {sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
+import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
 const testedEncoders=new Map();
+const broadcastProfile='universal-broadcast-v1';
 export function desktop() {
   desktopPromise??=(async()=>{
     if(process.env.WWS_DESKTOP) return path.resolve(process.env.WWS_DESKTOP);
@@ -60,7 +61,8 @@ function renderingProps(project) {
 }
 
 function revision(project) {
-  const template=project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
+  const template=project.productionMode==='universal_studio'?broadcastProfile:
+    project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(renderingProps(project))).digest('hex').slice(0,18);
 }
 
@@ -133,9 +135,7 @@ function acceleratedArgs(args,encoder) {
 async function visualMaster(project,work,emit) {
   const file=path.join(work,'visual-'+revision(project)+'.mp4');
   const short=project.format==='short';
-  const universal=project.productionMode==='universal_studio';
-  const expected=short||universal?sceneWindow(project):VISUAL_LOOP_SECONDS;
-  if (universal && !project.assets.generatedPlan?.scenes?.length) throw new Error('The universal render requires a prepared scene plan.');
+  const expected=short?sceneWindow(project):VISUAL_LOOP_SECONDS;
   const id=compositionId(project);
   const serveUrl=await serveBundle();
   const render=options(renderingProps(project));
@@ -181,6 +181,33 @@ async function visualMaster(project,work,emit) {
   } finally {
     await rm(temp,{force:true}).catch(()=>{});
   }
+}
+
+async function renderBroadcast(project,work,emit) {
+  if (!project.assets.generatedPlan?.scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
+  const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
+  const programName='program-'+revision(project)+'.flac';
+  await copyFile(audio,path.join(root,'public/cache',project.id,programName));
+  const props=renderingProps(project);
+  props.assets.programUrl=origin+'/cache/'+project.id+'/'+programName;
+  const serveUrl=await serveBundle();
+  const render=options(props);
+  const id=compositionId(project);
+  const composition=await selectComposition({serveUrl,id,...render});
+  const fps=framesPerSecond(project);
+  const [width,height]=project.format==='short'?[1080,1920]:[1920,1080];
+  if(composition.id!==id||composition.fps!==fps||composition.width!==width||composition.height!==height||
+      composition.durationInFrames!==Math.round(project.durationSeconds*fps)) {
+    throw new Error('The Remotion composition does not match the 1080p60 broadcast timeline.');
+  }
+  const output=path.join(work,'export.mp4');
+  await renderMedia({serveUrl,composition,...render,outputLocation:output,
+    codec:'h264',crf:18,pixelFormat:'yuv420p',colorSpace:'bt709',audioCodec:'aac',audioBitrate:'192k',sampleRate:48000,
+    hardwareAcceleration:'disable',imageFormat:'jpeg',jpegQuality:92,x264Preset:'fast',
+    concurrency:Math.min(3,Math.max(1,Math.floor(os.availableParallelism()/3))),
+    onProgress:({progress})=>emit(12+Math.round(progress*77),'Rendering the 1080p60 Remotion master'),
+  });
+  return output;
 }
 
 function folderName(project) {
@@ -239,25 +266,29 @@ export function openOutputFolder(files) {
 
 export async function exportProject(project,work,emit) {
   const start=Date.now();
-  const visual=await visualMaster(project,work,emit);
-  const temp=path.join(work,'export.mp4');
-  emit(79,'Combining the soundtrack and H.264 video');
-  const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
-  await mux(visual,audio,temp,project,time=>emit(79+Math.round(Math.min(1,time/project.durationSeconds)*9),'Packaging the MP4'));
+  const isBroadcast=project.productionMode==='universal_studio';
+  const visual=isBroadcast?null:await visualMaster(project,work,emit);
+  const temp=isBroadcast?await renderBroadcast(project,work,emit):path.join(work,'export.mp4');
+  if(!isBroadcast){
+    emit(79,'Combining the soundtrack and H.264 video');
+    const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
+    await mux(visual,audio,temp,project,time=>emit(79+Math.round(Math.min(1,time/project.durationSeconds)*9),'Packaging the MP4'));
+  }
   emit(90,'Checking every frame and measuring the encoded audio');
   const verified=await mediaReceipt(temp,project);
   const target=path.join(await desktop(),'Western Wildlife Exports');
   await mkdir(target,{recursive:true});
   const verification={
-    ...verified,compositionId:compositionId(project),visualMaster:visual,
+    ...verified,compositionId:compositionId(project),
+    ...(isBroadcast?{renderProfile:broadcastProfile,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
-      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})=>
-        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256})),
+      .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds})=>
+        ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',
   };
   return saveBundle(temp,target,project,verification);

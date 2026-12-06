@@ -81,9 +81,9 @@ function simplifyBrief(value) {
     .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary)\s+(?:about|of|showing|on|featuring|with|using)\s+/iu,'')
     .replace(/^\s*(?:with\s+)?(?:a|an|the)\s+/iu,'')
     .replace(/^\s*(?:of|about|featuring|showing|with|using)\s+/iu,'');
-  return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080×1920|720p|1920×1080|4k|30fps)\b/giu,' ')
+  return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080\s*[x×]\s*1920|720p|1920\s*[x×]\s*1080|4k|(?:30|60)\s*fps)\b/giu,' ')
     .replace(/(?:[;,]\s*|\s+)(?:set to|in the style of|format as)\s*$/iu,'')
-    .replace(/\b(?:for|lasting|at about|and)\s*$/iu,''));
+    .replace(/\b(?:for|lasting|at(?: about)?|and)\s*$/iu,''));
 }
 
 function getLocation(scene) {

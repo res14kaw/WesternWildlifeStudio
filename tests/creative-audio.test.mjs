@@ -6,6 +6,7 @@ import test from 'node:test';
 import {createCreativeAudio} from '../src/lib/creative-audio.mjs';
 import {binaries, measure, probe, run} from '../src/lib/media.mjs';
 import {buildSceneTimings} from '../src/lib/scene-timing.mjs';
+import {captionWords,planNarrationTimeline} from '../src/lib/broadcast-timing.mjs';
 
 test('measured narration determines contiguous frame boundaries and retains a gap before the next scene', () => {
   const marks=[{text:'Hello',startMs:110,endMs:370}];
@@ -21,16 +22,44 @@ test('measured narration determines contiguous frame boundaries and retains a ga
   }
 });
 
+test('broadcast slots preserve exact 60fps cuts, including a visual-only beat', () => {
+  const project={productionMode:'universal_studio',format:'short',durationSeconds:30};
+  const scenes=[4,4,4,4,4,5,5].map(durationSeconds=>({durationSeconds}));
+  const timeline=planNarrationTimeline(project,scenes,60);
+  const timings=timeline.build(scenes.map((_,index)=>index===0?
+    {text:'One word',durationMs:1450,timingSource:'edge-word-boundary'}:{text:''}));
+  assert.equal(timings[0].voiceStartMs,75);
+  assert.equal(timings[0].timingSource,'edge-word-boundary');
+  assert.equal(timings[2].voiceStartMs,null);
+  assert.equal(timings[2].timingSource,'none');
+  assert.equal(timings.at(-1).endFrame,1800);
+  assert.ok(timings.every((slot,index)=>index===0||slot.startFrame===timings[index-1].endFrame));
+  assert.throws(()=>planNarrationTimeline(project,[{durationSeconds:30}],60),/3–5 second cuts/);
+});
+
+test('uses valid source timestamps and identifies missing or non-monotonic boundaries', () => {
+  const data=[{text:'Here',startMs:120,endMs:325},{text:'now',startMs:430,endMs:605}];
+  assert.deepEqual(captionWords('Here now',data,800),{words:data,aligned:true});
+  assert.equal(captionWords('Here now',data,400,2).words[0].startMs,60);
+  assert.equal(captionWords('Here now',[...data].reverse(),800).aligned,false);
+  assert.equal(captionWords('Here now',[],800).words.at(-1).endMs,800);
+});
+
 test('creative soundtrack stays within the render limits after AAC encoding', {timeout: 60000}, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wws-creative-audio-test-'));
   const previousOffline=process.env.WWS_OFFLINE_TTS;
   process.env.WWS_OFFLINE_TTS='1';
   try {
-    const project = {format: 'short', durationSeconds: 30, prompt: 'Explain how one fold changes a paper airplane'};
+    const project = {productionMode:'universal_studio',format:'short',durationSeconds:30,
+      prompt:'Explain how one fold changes a paper airplane'};
     const plan = {title: 'The Paper Airplane Center Line', style: 'explanatory', scenes: [
-      {heading: 'Find the center', caption: 'Fold a sheet of paper lengthwise and make a sharp crease.'},
-      {heading: 'Match the corners', caption: 'Open the paper, then bring both upper corners to the crease.'},
-      {heading: 'Test the wings', caption: 'Fold both wings to the same height and give the plane one gentle throw.'},
+      {heading:'Find the center',narrationText:'Fold the sheet lengthwise.',durationSeconds:4,sfxCue:'soft-hit'},
+      {heading:'Watch the crease',narrationText:'',caption:'This line guides the next two folds.',durationSeconds:4},
+      {heading:'Match the corners',narrationText:'Bring the corners to the crease.',durationSeconds:4,sfxCue:'whoosh'},
+      {heading:'Match the wings',narrationText:'',durationSeconds:4},
+      {heading:'Test the wings',narrationText:'Give the plane one gentle throw.',durationSeconds:4,sfxCue:'rise'},
+      {heading:'Watch the glide',narrationText:'',durationSeconds:5},
+      {heading:'Compare the result',narrationText:'',durationSeconds:5},
     ]};
     const audio = await createCreativeAudio(project, plan, directory);
     const encoded = join(directory, 'export-audio.m4a');
@@ -47,10 +76,14 @@ test('creative soundtrack stays within the render limits after AAC encoding', {t
     }
     assert.equal(audio.waveform.length, 224);
     assert.ok(audio.waveform.every(peak => peak > 0));
-    assert.equal(audio.sceneTimings.length,3);
-    assert.equal(audio.sceneTimings.at(-1).endFrame,900);
+    assert.equal(audio.sceneTimings.length,7);
+    assert.equal(audio.sceneTimings.at(-1).endFrame,1800);
+    assert.equal(audio.music.originalSfx,3);
     if (process.platform==='win32' && audio.voiceProvider==='windows-sapi') {
-      assert.ok(audio.sceneTimings.every(timing=>timing.voiceDurationMs>0 && timing.words.length));
+      assert.ok([0,2,4].every(index=>audio.sceneTimings[index].voiceDurationMs>0&&audio.sceneTimings[index].words.length));
+      assert.equal(audio.sceneTimings[1].voiceStartMs,null);
+      assert.equal(audio.sceneTimings[1].timingSource,'none');
+      assert.ok(['estimated','whisper-word-alignment'].includes(audio.sceneTimings[0].timingSource));
     }
   } finally {
     if(previousOffline===undefined) delete process.env.WWS_OFFLINE_TTS;

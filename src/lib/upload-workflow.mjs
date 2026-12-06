@@ -7,6 +7,7 @@ import {binaries} from './media.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const execute=promisify(execFile);
+export const MEDIA_AUDIT_POLICY=2;
 
 export function automaticUploadRequest(input,productionMode) {
   if(input==null) return null;
@@ -43,7 +44,7 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
   }
   try {
     const audit=JSON.parse(stdout);
-    if(!Array.isArray(audit.checks)||typeof audit.passed!=='boolean') throw new Error('invalid report');
+    if(!Array.isArray(audit.checks)||typeof audit.passed!=='boolean'||audit.policyVersion!==MEDIA_AUDIT_POLICY) throw new Error('invalid report');
     if(audit.passed&&(audit.sha256!==proof.sha256||audit.compositionId!==proof.compositionId)) {
       return {passed:false,checks:[{name:'Render identity',passed:false,detail:'Audit identity differs from the Studio export.'}]};
     }

@@ -1,30 +1,39 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {mkdir, open, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {balanceProgram, binaries, measure, probe, run} from './media.mjs';
-import {buildSceneTimings, narrationBudgetMs, sceneWindow} from './scene-timing.mjs';
+import {balanceProgram, binaries, measure, run} from './media.mjs';
+import {captionWords,planNarrationTimeline} from './broadcast-timing.mjs';
+import {framesPerSecond} from './scene-timing.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
+const pcmRate = 48000;
 const scoreChords = [[0, 4, 7], [-3, 0, 4], [-5, 0, 3], [-5, -1, 2]];
 const tau = Math.PI * 2;
 const ffargs = ['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-y', '-threads', '2'];
 const ducking = Object.freeze({threshold:.038,ratio:8,attack:18,release:360,bedGainDb:-9,targetLufs:-14});
+const voicePresets = {
+  comedy:{edge:'en-US-BrianNeural',kokoro:'am_michael',rate:6,pitch:5},
+  story:{edge:'en-US-AvaMultilingualNeural',kokoro:'af_heart',rate:-2,pitch:1},
+  documentary:{edge:'en-US-AndrewMultilingualNeural',kokoro:'am_michael',rate:-3,pitch:-3},
+  explainer:{edge:'en-US-AndrewMultilingualNeural',kokoro:'af_heart',rate:4,pitch:0},
+};
 
-function waveHeader(dataLength) {
+function waveHeader(dataLength, sampleRate=rate, channels=2) {
+  const blockAlign=channels*2;
   const header = Buffer.alloc(44);
   header.write('RIFF');
   header.writeUInt32LE(dataLength + 36, 4);
   header.write('WAVEfmt ', 8);
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(2, 22);
-  header.writeUInt32LE(rate, 24);
-  header.writeUInt32LE(rate * 4, 28);
-  header.writeUInt16LE(4, 32);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * blockAlign, 28);
+  header.writeUInt16LE(blockAlign, 32);
   header.writeUInt16LE(16, 34);
   header.write('data', 36);
   header.writeUInt32LE(dataLength, 40);
@@ -35,10 +44,12 @@ function envelope(position, length, attack, release) {
   return Math.max(0, Math.min(1, position / attack, (length - position) / release));
 }
 
-async function writeScore(plan, destination) {
+async function writeScore(plan, destination, broadcast) {
   const seed = createHash('sha256').update(String(plan.title ?? '') + '|' + String(plan.style ?? '')).digest();
   const root = 48 + seed[0] % 7;
-  const beat = 60 / (70 + seed[1] % 17);
+  const mood=broadcast?plan.scenes.find(scene=>scene.musicMood&&scene.musicMood!=='none')?.musicMood:null;
+  const moodTempo=/playful|bright|upbeat|comic/.test(mood)?102:/tense|urgent|dramatic/.test(mood)?88:/calm|reflective/.test(mood)?64:70;
+  const beat = 60 / (moodTempo + seed[1] % 17);
   const barFrames = Math.round(beat * 4 * rate);
   const totalFrames = barFrames * scoreChords.length;
   const data = Buffer.alloc(totalFrames * 4);
@@ -95,39 +106,62 @@ const speechCommand = Buffer.from([
   '} finally { $synth.Dispose() }',
 ].join('\n'), 'utf16le').toString('base64');
 
-async function edgeSpeech(cues, work, preset) {
-  const venv = path.join(process.cwd(), '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-  const python = process.env.WWS_TTS_PYTHON || (existsSync(venv) ? venv :
-    (process.env.WWS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')));
-  const learnedVoice=preset.provider==='edge-tts'&&/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/.test(preset.voiceName)?preset.voiceName:'';
-  const voice = process.env.WWS_EDGE_VOICE || learnedVoice || 'en-US-EmmaMultilingualNeural';
-  const manifest = path.join(work, 'edge-narration.json');
-  await writeFile(manifest, JSON.stringify({voice,rate:preset.rate,scenes:cues.map(({text}) => text)}), 'utf8');
+function voicePreset(project,plan,voice) {
+  const prompt=[project.prompt,plan.style].join(' ');
+  const genre=/\b(?:comedy|funny|humorous|skit|jokes?|laughing)\b/i.test(prompt)?'comedy'
+    :plan.fictional?'story':/\b(?:documentary|archive|archival|history)\b/i.test(prompt)?'documentary':'explainer';
+  const base=voicePresets[genre];
+  const limit=(value,fallback,min,max)=>Number.isFinite(value)?Math.max(min,Math.min(max,Math.round(value))):fallback;
+  const neural=['edge-tts','kokoro'].includes(voice.provider);
+  return {...base,...voice,rate:limit(neural?voice.rate:undefined,base.rate,-20,20),
+    pitch:limit(voice.provider==='edge-tts'?voice.pitch:undefined,base.pitch,-12,12)};
+}
+
+function speechPython() {
+  const venv=path.join(process.cwd(),'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+  return process.env.WWS_TTS_PYTHON||(existsSync(venv)?venv:
+    (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
+}
+
+async function neuralSpeech(cues,work,preset,provider) {
+  const edge=provider==='edge-tts';
+  const name=edge?'edge':'kokoro';
+  const learned=preset.provider===provider&&
+    (edge?/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/:/^[ab][fm]_[a-z]+$/).test(preset.voiceName);
+  const voice=edge
+    ?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge)
+    :process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
+  const manifest=path.join(work,name+'-narration.json');
+  await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,scenes:cues.map(({text})=>text)}),'utf8');
   try {
-    const {stdout} = await execute(python, [path.join(process.cwd(), 'scripts/edge_narration.py'), manifest], {
-      windowsHide:true, timeout:26000, maxBuffer:128 * 1024,
+    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts',name+'_narration.py'),manifest],{
+      windowsHide:true,timeout:edge?Math.min(725000,23000+cues.length*3000):Math.max(35000,10000+cues.length*7000),
+      maxBuffer:1024*1024,
     });
-    const marks = JSON.parse(stdout);
-    if (!Array.isArray(marks) || marks.length !== cues.length) return null;
-    const ffmpeg = binaries().ffmpeg;
-    for (const [index, cue] of cues.entries()) {
-      await run(ffmpeg, [...ffargs, '-i', path.join(work, 'edge-' + index + '.mp3'), '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', cue.destination], {timeout:12000});
-      cue.words = marks[index];
+    const marks=JSON.parse(stdout);
+    if(!Array.isArray(marks)||marks.length!==cues.length) return {failed:true};
+    for(const [index,cue] of cues.entries()) {
+      cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
+      cue.words=marks[index];
     }
-    return {voiceName:voice,voiceProvider:'edge-tts',rate:preset.rate};
-  } catch {
-    return null;
+    return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
+      timingSource:edge?'edge-word-boundary':'kokoro-token-alignment'};
+  } catch(error) {
+    return {failed:edge||error.code!==78};
   }
 }
 
 async function offlineSpeech(cues, work, preset) {
-  for (const cue of cues) delete cue.words;
+  for(const cue of cues) {
+    cue.destination=path.join(work,'offline-'+cue.index+'.wav');
+    delete cue.words;
+  }
   try {
     if (process.platform !== 'win32') {
       for (const cue of cues) {
         await execute('espeak-ng', ['-s',String(Math.round(175*(1+preset.rate/100))),'-w',cue.destination,'--',cue.text], {timeout:10000});
       }
-      return {voiceName:'eSpeak NG',voiceProvider:'espeak-ng',rate:preset.rate};
+      return {voiceName:'eSpeak NG',voiceProvider:'espeak-ng',rate:preset.rate,pitch:0};
     }
     if (!process.env.SystemRoot) return null;
     const manifest = path.join(work, 'narration-input.json');
@@ -140,88 +174,165 @@ async function offlineSpeech(cues, work, preset) {
       timeout: 25000,
       maxBuffer: 32 * 1024,
     });
-    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10};
+    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10,pitch:0};
   } catch {
     return null;
   }
 }
 
-async function milliseconds(file) {
-  const {format} = await probe(file);
-  const durationMs = Math.round(Number(format.duration) * 1000);
-  if (!Number.isFinite(durationMs) || durationMs < 120) throw new Error('The speech provider returned an empty scene.');
-  return durationMs;
-}
-
-function wordTimings(cue, oldMs) {
-  if (Array.isArray(cue.words) && cue.words.length) {
-    const ratio = cue.durationMs / oldMs;
-    return cue.words.map(({text,startMs,endMs}) => ({
-      text, startMs:Math.min(cue.durationMs,Math.round(startMs * ratio)),
-      endMs:Math.min(cue.durationMs,Math.round(endMs * ratio)),
-    }));
+async function normalizedSpeech(cue,work,tempo=1) {
+  const adjusted=tempo>1;
+  const output=path.join(work,(adjusted?'paced-':'pcm-')+cue.index+'.raw');
+  await run(binaries().ffmpeg,[...ffargs,
+    ...(adjusted?['-f','s16le','-ar',String(pcmRate),'-ac','1']:[]),'-i',adjusted?cue.pcm:cue.destination,
+    ...(adjusted?['-af','atempo='+tempo.toFixed(6)]:[]),'-ar',String(pcmRate),'-ac','1','-f','s16le',output],
+  {timeout:12000});
+  const pcm=await readFile(output);
+  if(pcm.length%2||pcm.length<pcmRate*.24) throw new Error('The speech provider returned an empty scene.');
+  let peak=0;
+  for(let offset=0;offset<pcm.length;offset+=38) {
+    peak=Math.max(peak,Math.abs(pcm.readInt16LE(offset)));
   }
-  const words = cue.text.split(/\s+/u);
-  const total = words.reduce((sum, word) => sum + word.length + 1, 0);
-  let units = 0;
-  return words.map(text => {
-    const startMs = Math.round(units * cue.durationMs / total);
-    units += text.length + 1;
-    return {text,startMs,endMs:Math.round(units * cue.durationMs / total)};
-  });
+  if(peak<75) throw new Error('The speech provider returned a silent scene.');
+  cue.pcm=output;
+  cue.durationMs=Math.ceil(pcm.length*1000/(pcmRate*2));
 }
 
-async function createNarration(project, plan, work, voice) {
-  const windowSeconds = sceneWindow(project);
-  const cues = plan.scenes.map((scene,index) => ({
-    text:String(scene.narration || scene.caption || scene.heading).trim().slice(0,500),
-    destination:path.join(work, 'narration-' + index + '.wav'),
+async function processCues(cues,processCue) {
+  const workers=await Promise.allSettled(Array.from({length:Math.min(cues.length,4)},async(_,worker)=>{
+    for(let index=worker;index<cues.length;index+=4) await processCue(cues[index]);
   }));
-  const useVoice = plan.narration !== false && !/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i.test(project.prompt ?? '');
-  const empty = {cues:[],sceneTimings:buildSceneTimings(windowSeconds,cues),failures:[],recoveries:[]};
-  if (!useVoice) return empty;
-  const preset={...voice,rate:Number.isFinite(voice.rate)?Math.max(-20,Math.min(20,Math.round(voice.rate))):0};
-  const offline=process.env.WWS_OFFLINE_TTS==='1';
-  const offlineFirst=offline||['windows-sapi','espeak-ng'].includes(preset.provider);
-  let provider;
-  if (offlineFirst) {
-    provider=await offlineSpeech(cues,work,preset);
-    if (!provider&&!offline) {
-      empty.failures.push('tts-unavailable');
-      empty.recoveries.push('tts-switch');
-      provider=await edgeSpeech(cues,work,preset);
+  const failure=workers.find(worker=>worker.status==='rejected');
+  if(failure) throw failure.reason;
+}
+
+async function alignLocalSpeech(cues,work) {
+  const model=process.env.WWS_WHISPER_MODEL;
+  if(!model||!cues.length) return;
+  const manifest=path.join(work,'whisper-alignment.json');
+  await writeFile(manifest,JSON.stringify({model,scenes:cues.map(({text,pcm})=>({text,pcm}))}),'utf8');
+  try {
+    const {stdout}=await execute(speechPython(),[path.join(process.cwd(),'scripts','align_narration.py'),manifest],{
+      windowsHide:true,timeout:30000+cues.length*6000,maxBuffer:1024*1024,
+    });
+    const results=JSON.parse(stdout);
+    if(!Array.isArray(results)||results.length!==cues.length) return;
+    for(const [index,cue] of cues.entries()){
+      const aligned=captionWords(cue.text,results[index],cue.durationMs);
+      if(aligned.aligned){
+        cue.words=aligned.words;
+        cue.timingSource='whisper-word-alignment';
+      }
     }
-  } else {
-    provider=await edgeSpeech(cues,work,preset);
-    if (!provider) {
+  } catch {
+    // Existing provider timings or transparent estimates are still usable.
+  }
+}
+
+async function createNarration(project,plan,work,voice,timeline) {
+  const drafts=plan.scenes.map((scene,index)=>({index,
+    text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim().slice(0,500)}));
+  const cues=drafts.filter(cue=>cue.text);
+  const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[]};
+  const silent=/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i;
+  if(plan.narration===false||silent.test(project.prompt??'')||!cues.length) return empty;
+  const preset=voicePreset(project,plan,voice);
+  const offlineOnly=process.env.WWS_OFFLINE_TTS==='1';
+  const options=offlineOnly?['kokoro','offline']
+    :preset.provider==='edge-tts'?['edge-tts','kokoro','offline']:['kokoro','edge-tts','offline'];
+  let provider;
+  for(const option of options) {
+    const result=option==='offline'?await offlineSpeech(cues,work,preset):await neuralSpeech(cues,work,preset,option);
+    if(result?.voiceProvider) {
+      try {
+        await processCues(cues,cue=>normalizedSpeech(cue,work));
+        provider=result;
+        break;
+      } catch {
+        empty.failures.push('tts-unavailable');
+        empty.recoveries.push('tts-switch');
+      }
+    } else if(result?.failed) {
       empty.failures.push('tts-unavailable');
       empty.recoveries.push('tts-switch');
-      provider=await offlineSpeech(cues,work,preset);
     }
   }
-  if (!provider) {
+  if(!provider){
     if(!empty.failures.length) empty.failures.push('tts-unavailable');
     return empty;
   }
-
-  const durations = await Promise.all(cues.map(cue => milliseconds(cue.destination)));
-  const speechBudget = narrationBudgetMs(windowSeconds, cues.length);
-  const tempo = Math.max(1, durations.reduce((sum, durationMs) => sum + durationMs, 0) / speechBudget);
-  for (const [index,cue] of cues.entries()) {
-    if (tempo > 1) {
-      const adjusted = path.join(work, 'paced-' + index + '.wav');
-      await run(binaries().ffmpeg, [...ffargs, '-i', cue.destination, '-af', 'atempo=' + tempo.toFixed(6), '-c:a', 'pcm_s16le', adjusted], {timeout:12000});
-      cue.destination = adjusted;
+  const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
+  const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;
+  await processCues(cues,async cue=>{
+    const budget=timeline.slots?.[cue.index].budgetMs;
+    const tempo=Math.max(globalTempo,budget?cue.durationMs/(budget-34):1);
+    if(!Number.isFinite(tempo)||!timeline.legacy&&tempo>1.48) {
+      throw new Error('Narration for scene '+(cue.index+1)+' needs a shorter line to fit its cut.');
     }
-    cue.durationMs = await milliseconds(cue.destination);
-    cue.words = wordTimings(cue, durations[index]);
-  }
-  const sceneTimings = buildSceneTimings(windowSeconds, cues);
-  for (const [index,cue] of cues.entries()) cue.offset = sceneTimings[index].voiceStartMs;
-  return {...empty,...provider,cues,sceneTimings,tempo};
+    if(tempo>1) await normalizedSpeech(cue,work,tempo);
+    const {words,aligned}=captionWords(cue.text,cue.words,cue.durationMs,tempo);
+    cue.tempo=tempo;
+    cue.words=words;
+    cue.timingSource=aligned?(tempo>1?provider.timingSource+'-retimed':provider.timingSource):'estimated';
+  });
+  await alignLocalSpeech(cues.filter(cue=>cue.timingSource==='estimated'||cue.tempo>1),work);
+  const sceneTimings=timeline.build(drafts);
+  for(const cue of cues) cue.offset=sceneTimings[cue.index].voiceStartMs;
+  return {...empty,...provider,cues,sceneTimings,tempo:Math.max(...cues.map(cue=>cue.tempo))};
 }
 
-async function mixScore(score, scoreSeconds, narration, duration, work) {
+async function writePcmTrack(filename,duration,events) {
+  const length=Math.round(duration*pcmRate)*2;
+  const output=await open(filename,'w');
+  try {
+    await output.write(waveHeader(length,pcmRate,1),0,44,0);
+    await output.truncate(44+length);
+    for(const event of events) {
+      const byteOffset=Math.round(event.offset*pcmRate/1000)*2;
+      const samples=event.pcm?await readFile(event.pcm):event.samples;
+      if(byteOffset<0||byteOffset+samples.length>length) throw new Error('An audio cue falls outside the program.');
+      const {bytesWritten}=await output.write(samples,0,samples.length,44+byteOffset);
+      if(bytesWritten!==samples.length) throw new Error('Could not write the full audio cue.');
+    }
+  } finally {
+    await output.close();
+  }
+  return filename;
+}
+
+function transitionWaves() {
+  return new Map([['soft-hit',.16],['whoosh',.25],['rise',.34]].map(([kind,seconds],index)=>{
+    const samples=Buffer.alloc(Math.round(seconds*pcmRate)*2);
+    let random=1713+index;
+    let smooth=0;
+    for(let i=0;i<samples.length/2;i++){
+      const t=i/pcmRate;
+      const phase=t/seconds;
+      random=(Math.imul(1664525,random)+1013904223)>>>0;
+      smooth=smooth*.82+(random/2147483648-1)*.18;
+      const tones=kind==='soft-hit'?Math.sin(tau*91*t)*.83
+        :kind==='rise'?Math.sin(tau*(220*t+690*t*t))*.26:0;
+      const dynamics=kind==='soft-hit'?(1-phase)**3:Math.sin(Math.PI*phase)**1.4;
+      const sample=(smooth*(kind==='whoosh'?1:.35)+tones)*dynamics;
+      samples.writeInt16LE(Math.round(sample*envelope(t,seconds,.019,.066)*2250),i*2);
+    }
+    return [kind,samples];
+  }));
+}
+
+function sfxEvents(plan,timings,fps,duration) {
+  const waves=transitionWaves();
+  const events=[];
+  for(const [index,scene] of plan.scenes.entries()){
+    const samples=waves.get(scene.sfxCue);
+    if(!samples) continue;
+    const offset=Math.max(0,Math.round(timings[index].startFrame*1000/fps)-95);
+    if(offset+samples.length*1000/(pcmRate*2)<=duration*1000) events.push({offset,samples,kind:scene.sfxCue});
+  }
+  return events;
+}
+
+async function mixScore(score, scoreSeconds, narration, effects, duration, work) {
   const {cues} = narration;
   const {ffmpeg} = binaries();
   const inputArgs = ['-stream_loop', String(Math.ceil(duration / scoreSeconds) - 1), '-i', score];
@@ -231,20 +342,24 @@ async function mixScore(score, scoreSeconds, narration, duration, work) {
       + ',volume=' + (cues.length ? ducking.bedGainDb : 0) + 'dB'
       + ',afade=t=in:d=' + fade + ',afade=t=out:st=' + (duration - fade) + ':d=' + fade + '[score]',
   ];
-  for (const [index, cue] of cues.entries()) {
-    inputArgs.push('-i', cue.destination);
-    filters.push('[' + (index + 1) + ':a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
-      + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4'
-      + ',adelay=' + cue.offset + ':all=1[voice' + index + ']');
-  }
+  let mix='[score]';
   if (cues.length) {
-    const voices = cues.map((_, index) => '[voice' + index + ']').join('');
-    filters.push(voices + 'amix=inputs=' + cues.length + ':normalize=0:duration=longest,apad,atrim=duration='
-      + duration + ',asplit[sidechain][narration]');
+    const voiceTrack=await writePcmTrack(path.join(work,'narration-track.wav'),duration,cues);
+    inputArgs.push('-i',voiceTrack);
+    filters.push('[1:a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
+      + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4,asplit[sidechain][narration]');
     filters.push(`[score][sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
     filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=first[program]');
+    mix='[program]';
   }
-  filters.push((cues.length ? '[program]' : '[score]') + 'alimiter=limit=0.78:level=disabled[out]');
+  if(effects.length){
+    const sfx=await writePcmTrack(path.join(work,'transition-fx.wav'),duration,effects);
+    inputArgs.push('-i',sfx);
+    filters.push('['+(cues.length?2:1)+':a]aformat=channel_layouts=stereo,highpass=f=38,volume=-3dB[effects]');
+    filters.push(mix+'[effects]amix=inputs=2:normalize=0:duration=first[master]');
+    mix='[master]';
+  }
+  filters.push(mix+'alimiter=limit=0.78:level=disabled:latency=1[out]');
   const raw = path.join(work, 'creative-raw.flac');
   await run(ffmpeg, [...ffargs, '-abort_on', 'empty_output', ...inputArgs, '-filter_complex_threads', '2',
     '-filter_complex', filters.join(';'), '-map', '[out]', '-t', String(duration), '-c:a', 'flac', raw]);
@@ -265,13 +380,17 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error('The soundtrack requires a valid video duration.');
   await mkdir(work, {recursive: true});
   const score = path.join(work, 'generated-score.wav');
+  const broadcast=project.productionMode==='universal_studio';
+  const fps=framesPerSecond(project);
+  const timeline=planNarrationTimeline(project,plan.scenes,fps);
   const [scoreLength, narration] = await Promise.all([
-    writeScore(plan, score),
-    createNarration(project, plan, work, voice),
+    writeScore(plan, score, broadcast),
+    createNarration(project, plan, work, voice, timeline),
   ]);
-  const mixed = await mixScore(score, scoreLength, narration, duration, work);
+  const effects=broadcast?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
+  const mixed = await mixScore(score, scoreLength, narration, effects, duration, work);
   const preview = path.join(work, 'creative-preview.m4a');
-  const waveformDurationSeconds = sceneWindow(project);
+  const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
   await run(ffmpeg, [...ffargs, '-i', mixed, '-t', String(waveformDurationSeconds),
     '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', preview]);
@@ -288,8 +407,10 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
   const hasNarration = narration.cues.length > 0;
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,
     failures:narration.failures,recoveries:narration.recoveries,
-    music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration},
+    music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration,
+      originalSfx:effects.length, sfxCues:[...new Set(effects.map(cue=>cue.kind))]},
     audioMode: hasNarration ? 'synthetic-narration-and-score' : 'generated-score',
-    ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider,rate:narration.rate,tempo:narration.tempo} : {}),
+    ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider,
+      rate:narration.rate,pitch:narration.pitch,tempo:narration.tempo} : {}),
   };
 }

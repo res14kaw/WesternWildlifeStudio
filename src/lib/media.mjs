@@ -5,6 +5,7 @@ import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
+import {framesPerSecond} from './scene-timing.mjs';
 
 export function binaries() {
   return {
@@ -213,10 +214,16 @@ export async function mediaReceipt(file, project) {
   const video = reports.streams.find(stream => stream.codec_type === 'video');
   const audio = reports.streams.find(stream => stream.codec_type === 'audio');
   const [width,height] = project.format === 'short' ? [1080,1920] : [1920,1080];
-  const actualDuration = Number(reports.format.duration);
-  if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== '30/1'
-    || Number(video.nb_frames) !== project.durationSeconds * 30 || audio?.codec_name !== 'aac' || audio?.channels !== 2
-    || Math.abs(actualDuration - project.durationSeconds) > 0.001) {
+  const frameRate=framesPerSecond(project);
+  const containerDuration=Number(reports.format.duration);
+  const actualDuration=frameRate===60?Number(video?.duration):containerDuration;
+  // AAC is encoded in 1024-sample packets. Allow padding in the container without changing the picture timeline.
+  const containerTolerance=frameRate===60?1024/48000+.001:.001;
+  if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== frameRate+'/1'
+    || Number(video.nb_frames) !== Math.round(project.durationSeconds*frameRate) || audio?.codec_name !== 'aac' || audio?.channels !== 2
+    || (frameRate===60 && video.pix_fmt!=='yuv420p')
+    || !Number.isFinite(actualDuration) || Math.abs(actualDuration-project.durationSeconds)>.001
+    || !Number.isFinite(containerDuration) || Math.abs(containerDuration-project.durationSeconds)>containerTolerance) {
     throw new Error('The final MP4 failed format, duration or stream verification.');
   }
   await run(binaries().ffmpeg,[...ffargs,'-v','error','-xerror','-i',file,'-f','null','-'],{timeout:720000});
@@ -228,6 +235,6 @@ export async function mediaReceipt(file, project) {
   }
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return {width,height,frameRate:30,videoFrames:Number(video.nb_frames),actualDuration,integratedLufs,truePeakDbtp,sha256:hash.digest('hex'),
+  return {width,height,frameRate,videoFrames:Number(video.nb_frames),actualDuration,containerDuration,integratedLufs,truePeakDbtp,sha256:hash.digest('hex'),
     videoEncoder:video.tags?.encoder??null,fullDecode:true};
 }

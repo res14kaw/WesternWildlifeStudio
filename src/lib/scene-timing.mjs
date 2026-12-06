@@ -1,7 +1,12 @@
 export const STUDIO_FPS = 30;
+export const UNIVERSAL_FPS = 60;
 export const VISUAL_LOOP_SECONDS = 90;
 const gapFrames = 14;
 const leadFrames = 5;
+
+export function framesPerSecond(project) {
+  return project?.productionMode === 'universal_studio' ? UNIVERSAL_FPS : STUDIO_FPS;
+}
 
 export function sceneWindow(project) {
   return project.format === 'long' && project.productionMode !== 'universal_studio'

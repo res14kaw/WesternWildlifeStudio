@@ -1,4 +1,4 @@
-import {AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, staticFile} from 'remotion';
+import {AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, staticFile, useVideoConfig} from 'remotion';
 
 export const colors = {
   deep: '#081613',
@@ -116,6 +116,43 @@ export function CinematicMedia({
       }} />
     </AbsoluteFill>
   );
+}
+
+export function BroadcastMedia({asset, clip, sceneSeconds, motion, still=false, hold=false}) {
+  const {width,height,fps}=useVideoConfig();
+  const viewport=width/height;
+  const ratio=asset.width/asset.height;
+  const fit=Number.isFinite(ratio)&&Math.abs(Math.log(ratio/viewport))>.17;
+  const source=publicUrl(still&&asset.posterUrl?asset.posterUrl:asset.url);
+  const window=clipWindow(asset);
+  const track=clip&&!(still&&asset.posterUrl);
+  const media=(style)=> {
+    if(!track) return <Img src={source} style={style} />;
+    const video=<OffthreadVideo src={source} muted trimBefore={Math.floor(window.start*fps)}
+      playbackRate={Math.min(1,Math.max(.55,(window.seconds-.12)/sceneSeconds))} pauseWhenBuffering style={style} />;
+    return still||hold
+      ? <Freeze frame={hold?Math.max(0,Math.floor(sceneSeconds*fps)-2):0}>{video}</Freeze>
+      : video;
+  };
+  const style={position:'absolute',inset:0,width:'100%',height:'100%',objectPosition:focusPosition(asset,'50% 50%')};
+  return <AbsoluteFill style={{overflow:'hidden',background:'#1c252b'}}>
+    {fit&&media({...style,objectFit:'cover',filter:'blur(28px) brightness(.43) saturate(.8)',transform:'scale(1.12)'})}
+    {media({...style,objectFit:fit?'contain':'cover',transform:motion})}
+  </AbsoluteFill>;
+}
+
+export function BroadcastGrade({phase=0}) {
+  const drift=Math.round(phase*22);
+  return <AbsoluteFill aria-hidden style={{pointerEvents:'none'}}>
+    <AbsoluteFill style={{
+      background:'linear-gradient(180deg,#07101ab3,transparent 25%,transparent 55%,#07101adc 97%)',
+      boxShadow:'inset 0 0 180px rgba(8,13,21,.32)',
+    }} />
+    <AbsoluteFill style={{
+      backgroundImage:grain,backgroundPosition:`${drift*19%115}px ${drift*31%113}px`,
+      mixBlendMode:'soft-light',opacity:.048,
+    }} />
+  </AbsoluteFill>;
 }
 
 export function Eyebrow({children, fontSize = 27, color = colors.amber}) {

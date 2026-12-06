@@ -18,7 +18,7 @@ import {
 } from './production-mode.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
-import {auditFailure,auditRenderedMedia,automaticUploadRequest,verifyUploadFile} from './upload-workflow.mjs';
+import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
@@ -264,7 +264,7 @@ export async function refreshYoutubeUpload(id) {
 
 async function uploadGate(project) {
   const proof=project.export;
-  if(project.mediaQa?.sha256!==proof.sha256||!project.mediaQa.passed) {
+  if(project.mediaQa?.sha256!==proof.sha256||!project.mediaQa.passed||project.mediaQa.policyVersion!==MEDIA_AUDIT_POLICY) {
     project.mediaQa=await auditRenderedMedia(proof,root);
     save();
     await recordLearning(project,{qa:learnerQa(project.mediaQa)});
@@ -425,11 +425,11 @@ async function prepareProduction(project, work, job, emit, evidence) {
   };
   let sourceGap;
   let visuals={photos:[],clips:[],alternates:[]};
-  const search=async (queries=project.visualQueries,refresh=job.refreshAssets)=>{
+  const search=async (queries=project.visualQueries,refresh=job.refreshAssets,generatedPlan)=>{
     evidence.search.skipped=false;
     evidence.search.queries=[...new Set([...(evidence.search.queries??[]),...(queries??[])])];
     try {
-      const assets=await prepareAssets({...project,visualQueries:queries,
+      const assets=await prepareAssets({...project,visualQueries:queries,generatedPlan,
         preferredVisualQueries:project.productionMode===UNIVERSAL_STUDIO&&queries!==project.visualQueries?queries:undefined},
         {...assetSettings,xenocanto:assetSettings.xenoCanto},{...options,refresh});
       evidence.search.hits+=(assets.photos?.length??0)+(assets.clips?.length??0);
@@ -458,29 +458,31 @@ async function prepareProduction(project, work, job, emit, evidence) {
     }
   }
   emit(52,sourceGap?'Creating an illustrated version with original audio':'Writing and illustrating the scenes');
-  const generatedPlan=await createCreativePlan(project);
-  if (project.productionMode===UNIVERSAL_STUDIO && project.sourceMode!=='illustrated' && !generatedPlan.fictional) {
+  const generatedPlan=await createCreativePlan(project,{transition:suggestion?.transition});
+  const hasVisuals=()=>visuals.photos.length+visuals.clips.length>0;
+  if (project.productionMode===UNIVERSAL_STUDIO && (treatment==='recorded' || (project.sourceMode!=='illustrated' && !generatedPlan.fictional))) {
     try {
-      visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries);
+      visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries,job.refreshAssets,generatedPlan);
     } catch(error) {
       if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
       evidence.failures.push('provider-unavailable');
     }
-    if(!visuals.photos.length) {
+    if(!hasVisuals()) {
       evidence.failures.push('visual-no-match');
       if(suggestion?.recoveryQueries?.length) {
-        emit(56,'Trying a simpler licensed image search');
+        emit(56,'Trying a simpler search for licensed footage and photos');
         evidence.recoveries.push('query-simplification','asset-retry');
         try {
-          visuals=await search(suggestion.recoveryQueries,true);
+          visuals=await search(suggestion.recoveryQueries,true,generatedPlan);
         } catch(error) {
           if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
           evidence.failures.push('provider-unavailable');
         }
       }
     }
-    if(!visuals.photos.length) {
-      sourceGap='No verified photographs matched the brief. The video uses original graphics.';
+    if(!hasVisuals()) {
+      if(treatment==='recorded') throw sourceMatchError('No verified real visuals matched the recorded-source brief.');
+      sourceGap='No verified footage or photographs matched the brief. The video uses original graphics.';
       evidence.recoveries.push('illustration-fallback');
     }
   }
@@ -494,9 +496,10 @@ async function prepareProduction(project, work, job, emit, evidence) {
   evidence.recoveries.push(...mix.recoveries);
   const generatedAudio={mode:mix.audioMode,narration:mix.audioMode==='synthetic-narration-and-score',
     voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings,
-    rate:mix.rate,tempo:mix.tempo,music:mix.music};
+    rate:mix.rate,pitch:mix.pitch,tempo:mix.tempo,music:mix.music};
   evidence.narration=generatedAudio;
   evidence.music=mix.music;
+  evidence.transitions=generatedPlan.scenes.map(scene=>scene.transitionType).filter(Boolean);
   return {assets:{...visuals,generatedPlan,generatedAudio,sourceGap},mix};
 }
 

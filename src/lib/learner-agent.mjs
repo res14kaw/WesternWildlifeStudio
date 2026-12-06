@@ -10,7 +10,8 @@ const modelVoice=/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]{2,60}Neural$/;
 const queues=new Map();
 const privateText=/(?:https?:\/\/|[\w+.-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Z]:[\\/]|(?:api[ _-]?key|secret|password|access[ _-]?token)\s*[:=]|\b(?:GOCSPX-|AIza|ya29\.|ghp_|sk_|sk-[A-Za-z]|Bearer\s+)|[A-Za-z0-9_-]{72,})/i;
 const idPattern=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,120}$/;
-const voiceProviders=new Set(['edge-tts','windows-sapi','espeak-ng']);
+const voiceProviders=new Set(['edge-tts','kokoro','windows-sapi','espeak-ng']);
+const visualTransitions=new Set(['cut','cross-dissolve','whip-pan','zoom-punch']);
 const qaStates=new Set(['pending','pass','fail']);
 const runStates=new Set(['started','prepared','finished','failed','interrupted']);
 const failureKinds=new Set(['visual-no-match','source-audio-no-match','provider-unavailable','tts-unavailable',
@@ -73,7 +74,9 @@ function searchEvidence(search) {
     const query=text(row?.query,180);
     if(!query || !['searched','unavailable'].includes(row.state)) return [];
     return [{query,provider:text(row.provider,60),kind:row.kind==='clip'?'clip':'photo',state:row.state,
-      possibleMatches:number(row.possibleMatches,0,1000),verifiedMatches:number(row.verifiedMatches,0,100)}];
+      possibleMatches:number(row.possibleMatches,0,1000),verifiedMatches:number(row.verifiedMatches,0,100),
+      hdMatches:number(row.hdMatches,0,100),lowResolutionRejected:number(row.lowResolutionRejected,0,1000),
+      qualityRejected:number(row.qualityRejected,0,1000)}];
   });
   const attempted=found.length || number(search.attempted,0,1000) || 0;
   const completed=found.filter(row=>row.state==='searched' && row.verifiedMatches!==null);
@@ -82,6 +85,8 @@ function searchEvidence(search) {
   const measured=completed.length;
   return {queries:strings(search.queries),discovery:found,attempted,hits:number(search.hits,0,120),
     hitQueries,missedQueries,unavailable:found.filter(row=>row.state==='unavailable').length,
+    hdClipMatches:found.filter(row=>row.kind==='clip').reduce((sum,row)=>sum+(row.hdMatches??0),0),
+    lowResolutionRejections:found.reduce((sum,row)=>sum+(row.lowResolutionRejected??0),0),
     hitRate:measured?hitQueries/measured:null,failRate:measured?missedQueries/measured:null,
     ...(search.skipped===true?{skipped:true}:{})};
 }
@@ -97,7 +102,7 @@ function narrationEvidence(narration) {
   const spokenMs=sceneTimings.reduce((sum,cue)=>sum+cue.voiceDurationMs,0);
   const words=sceneTimings.reduce((sum,cue)=>sum+cue.wordCount,0);
   return {provider:voiceProviders.has(provider)?provider:null,voiceName:text(narration.voiceName,75),
-    rate:number(rate,-50,50),tempo:number(narration.tempo,0.3,4),sceneTimings,
+    rate:number(rate,-50,50),pitch:number(narration.pitch,-20,20),tempo:number(narration.tempo,0.3,4),sceneTimings,
     wordsPerMinute:spokenMs&&words?Math.round(words*60000/spokenMs):null};
 }
 
@@ -172,18 +177,19 @@ function queryLearnings(runs,subject) {
     if(!anchor) continue;
     for(const probe of run.search?.discovery??[]) {
       const query=key(probe.query || '');
-      if(probe.state!=='searched' || typeof probe.verifiedMatches!=='number' ||
-        probe.kind!=='photo' || /\b(?:or|and)\b.*[()]|[()]/i.test(query)) continue;
+      const measured=probe.kind==='clip'?probe.hdMatches:probe.verifiedMatches;
+      if(probe.state!=='searched' || typeof measured!=='number' ||
+        /\b(?:or|and)\b.*[()]|[()]/i.test(query)) continue;
       const start=query.indexOf(anchor);
       if(start<0 || /[\p{L}\p{N}]/u.test(query[start-1]||'') || /[\p{L}\p{N}]/u.test(query[start+anchor.length]||'')) continue;
       const suffix=query.slice(start+anchor.length).trim();
       const prefix=query.slice(0,start).trim();
       // Learn only reusable source descriptors. Keep geography, identities, and narrow story terms local to their own runs.
-      const descriptive=/^(?:(?:licensed|real|authentic|high resolution|stock|field|wildlife|nature|documentary|photograph\w*|photo\w*|pictures?|images?|macro|close up|portrait)\s*)*$/;
+      const descriptive=/^(?:(?:licensed|real|authentic|high resolution|hd|1080p|stock|field|wildlife|nature|documentary|photograph\w*|photo\w*|pictures?|images?|video|footage|clips?|macro|close up|portrait)\s*)*$/;
       if(!descriptive.test(prefix) || !descriptive.test(suffix)) continue;
       const pattern=[prefix,'{subject}',suffix].filter(Boolean).join(' ');
       const scores=patterns.get(pattern)??{hits:0,misses:0};
-      scores[probe.verifiedMatches>0?'hits':'misses']++;
+      scores[measured>0?'hits':'misses']+=probe.kind==='clip'?2:1;
       patterns.set(pattern,scores);
     }
   }
@@ -197,9 +203,9 @@ function voiceLearnings(runs) {
   const choices=new Map();
   for(const {narration,qa} of runs) {
     if(!narration || !voiceProviders.has(narration.provider) || !narration.wordsPerMinute) continue;
-    const {provider,voiceName,rate,tempo,wordsPerMinute}=narration;
+    const {provider,voiceName,rate,tempo,pitch,wordsPerMinute}=narration;
     if(provider==='edge-tts' && !modelVoice.test(voiceName)) continue;
-    const preset={provider,voiceName,rate:Math.max(-18,Math.min(18,rate??0))};
+    const preset={provider,voiceName,rate:Math.max(-18,Math.min(18,rate??0)),...(Number.isFinite(pitch)?{pitch}:{})};
     const identity=JSON.stringify(preset);
     const choice=choices.get(identity)??{preset,passes:0,total:0,quality:0};
     if(qa?.status==='fail' || qa?.status==='pass') choice.total++;
@@ -211,6 +217,22 @@ function voiceLearnings(runs) {
   }
   return [...choices.values()].filter(choice=>choice.passes>0)
     .sort((a,b)=>(b.quality/(b.total+1))-(a.quality/(a.total+1)))[0]?.preset ?? null;
+}
+
+function transitionLearnings(runs) {
+  const scored=new Map();
+  for(const {transitions,qa} of runs) {
+    if(!Array.isArray(transitions)||!['pass','fail'].includes(qa?.status)) continue;
+    for(const style of transitions) {
+      if(!visualTransitions.has(style)||style==='cut') continue;
+      const score=scored.get(style)??{passes:0,total:0};
+      score.total++;
+      if(qa.status==='pass') score.passes++;
+      scored.set(style,score);
+    }
+  }
+  return [...scored].filter(([,score])=>score.passes>=2)
+    .sort((a,b)=>b[1].passes/(1+b[1].total)-a[1].passes/(1+a[1].total))[0]?.[0]??null;
 }
 
 export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-memory.json')}={}) {
@@ -225,10 +247,11 @@ export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-
       const learned=queryLearnings(cohort,clean);
       const baseline=strings(queries);
       const small=clean.split(/\s+/).slice(0,6).join(' ');
-      const simplifications=clean?[clean,small+' photograph',small+' documentary photograph']:[];
+      const simplifications=clean?[clean,...(mode===UNIVERSAL_STUDIO?[small+' footage']:[]),small+' photograph',small+' documentary photograph']:[];
       const priorFailures=new Set(cohort.slice(-16).flatMap(run=>run.failures??[]));
       return {category,queries:strings([...learned,...baseline]),recoveryQueries:strings([...simplifications,...learned],5),
         voice:mode===UNIVERSAL_STUDIO?voiceLearnings(cohort):null,
+        transition:mode===UNIVERSAL_STUDIO?transitionLearnings(cohort):null,
         recoveries:[...new Set([...priorFailures].map(kind=>recoverFor.get(kind)).filter(Boolean))]};
     },
     async record(project,evidence) {
@@ -250,6 +273,7 @@ export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-
           ...(evidence.search?{search:searchEvidence(evidence.search)}:{}),
           ...(evidence.narration?{narration:narrationEvidence(evidence.narration)}:{}),
           ...(evidence.music?{music:musicEvidence(evidence.music)}:{}),
+          ...(evidence.transitions?{transitions:allowedValues(evidence.transitions,visualTransitions)}:{}),
           ...(evidence.qa?{qa:normalizedQa(evidence.qa)}:{}),
           failures:allowedValues([...(prior.failures??[]),...allowedValues(evidence.failures,failureKinds)],failureKinds),
           recoveries:allowedValues([...(prior.recoveries??[]),...allowedValues(evidence.recoveries,recoveryKinds)],recoveryKinds),

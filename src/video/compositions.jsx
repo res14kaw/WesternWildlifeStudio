@@ -5,9 +5,10 @@ import {
   colors, locationName, photosFor, publicUrl, sans, serif,
 } from './visuals.jsx';
 import {GeneratedVideo, hasGeneratedScenes} from './generated.jsx';
-import {sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from '../lib/scene-timing.mjs';
+import {sceneWindow,STUDIO_FPS,UNIVERSAL_FPS,VISUAL_LOOP_SECONDS} from '../lib/scene-timing.mjs';
 
 export const FPS = STUDIO_FPS;
+export const BROADCAST_FPS = UNIVERSAL_FPS;
 export const LOOP_SECONDS = VISUAL_LOOP_SECONDS;
 const emptyWaveform=Object.freeze([]);
 
@@ -27,7 +28,7 @@ export function isLandscape(project) {
 
 export function durationInFramesFor(project) {
   if(project?.productionMode==='universal_studio' && Number.isFinite(project.durationSeconds) && project.durationSeconds>0) {
-    return Math.round(sceneWindow(project) * FPS);
+    return Math.round(sceneWindow(project) * BROADCAST_FPS);
   }
   if (isLandscape(project)) return LOOP_SECONDS * FPS;
   const seconds = Number(project?.durationSeconds);
@@ -396,4 +397,12 @@ export function WildlifePreview({project, assets}) {
       {assets?.mixUrl && <Html5Audio src={publicUrl(assets.mixUrl)} />}
     </>
   );
+}
+
+export function UniversalBroadcast({project, assets}) {
+  if (!hasGeneratedScenes(assets)) return <AbsoluteFill style={{background:colors.deep}} />;
+  return <>
+    <GeneratedVideo project={project} assets={assets} landscape={isLandscape(project)} />
+    {assets.programUrl && <Html5Audio src={publicUrl(assets.programUrl)} />}
+  </>;
 }

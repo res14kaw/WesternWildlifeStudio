@@ -2,18 +2,19 @@
 
 import {useEffect, useMemo, useState} from 'react';
 import {Player} from '@remotion/player';
-import {durationInFramesFor, FPS, isLandscape, WildlifePreview} from './compositions.jsx';
+import {durationInFramesFor, isLandscape, WildlifePreview} from './compositions.jsx';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {hasGeneratedScenes} from './generated.jsx';
 import {clipsFor, colors, photosFor, sans} from './visuals.jsx';
 import {displayPeaks,waveformDurationFor} from './waveform.mjs';
 import {verifiedSubject} from '../lib/wildlife.mjs';
 
-function clock(frame) {
-  const seconds = Math.floor(frame / FPS);
+function clock(frame, fps) {
+  const seconds = Math.floor(frame / fps);
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-function AudioScrubber({player, peaks, durationInFrames, onFrameChange, audioLabel}) {
+function AudioScrubber({player, peaks, durationInFrames, fps, onFrameChange, audioLabel}) {
   const [frame, setFrame] = useState(0);
   useEffect(() => {
     if (!player) return;
@@ -51,7 +52,7 @@ function AudioScrubber({player, peaks, durationInFrames, onFrameChange, audioLab
         <input
           type="range"
           aria-label="Seek through the soundtrack"
-          aria-valuetext={clock(frame) + ' of ' + clock(durationInFrames)}
+          aria-valuetext={clock(frame, fps) + ' of ' + clock(durationInFrames, fps)}
           title="Seek through the soundtrack"
           min="0"
           max={durationInFrames - 1}
@@ -76,9 +77,10 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
   const [player, setPlayer] = useState(null);
   const landscape = isLandscape(project);
   const durationInFrames = durationInFramesFor(project);
+  const fps = framesPerSecond(project);
   const waveform = assets?.waveform;
-  const waveformSeconds = waveformDurationFor(assets,project,durationInFrames/FPS);
-  const visibleProportion = Math.min(1, durationInFrames / (FPS * waveformSeconds));
+  const waveformSeconds = waveformDurationFor(assets,project,durationInFrames/fps);
+  const visibleProportion = Math.min(1, durationInFrames / (fps * waveformSeconds));
   const peaks = useMemo(() => Array.isArray(waveform) && waveform.length
     ? displayPeaks(waveform, visibleProportion)
     : [], [waveform, visibleProportion]);
@@ -101,14 +103,14 @@ export default function PlayerPreview({project, assets, onFrameChange, seekRef})
         component={WildlifePreview}
         inputProps={inputProps}
         durationInFrames={durationInFrames}
-        fps={FPS}
+        fps={fps}
         compositionWidth={landscape ? 1920 : 1080}
         compositionHeight={landscape ? 1080 : 1920}
         controls
         moveToBeginningWhenEnded
         style={{width: '100%'}}
       />
-      <AudioScrubber player={player} peaks={peaks} durationInFrames={durationInFrames} onFrameChange={onFrameChange} audioLabel={audioLabel} />
+      <AudioScrubber player={player} peaks={peaks} durationInFrames={durationInFrames} fps={fps} onFrameChange={onFrameChange} audioLabel={audioLabel} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 const authentic = /\b(?:authentic|actual|genuine|real|unedited)\b.{0,28}\b(?:sounds?|calls?|audio|recordings?|footage|photos?|photographs?)\b|\bfield recordings?\b|\bno (?:synthesi[sz]ed|synthetic|generated|ai[ -]generated)\b/i;
 const creative = /\b(?:animat(?:e|ed|ion)|cartoon|motion graphics?|animated explainer|fiction(?:al)?|imagin(?:e|ary)|storybook|illustrat(?:e|ed|ion)|fantasy|how to|tutorial|explainer|step[ -]by[ -]step)\b/i;
-const scripted = /\b(?:stories|story|storyline|comedy|comedies|comedic|stand[ -]up|jokes?|skits?|parody|satire|funny|humorous|explain(?:s|ed|ing)?|why|how (?:does|did|do)|what (?:is|are)|walkthrough|documentary about|history of|lessons?|recipes?|product demos?|reviews?|interviews?|news reports?|football|basketball|baseball|hockey|fighter (?:jets?|planes?)|sports? teams?|business presentations?)\b/i;
+const scripted = /\b(?:stories|story|storyline|screenplays?|comedy|comedies|comedic|stand[ -]up|jokes?|skits?|parody|satire|funny|humorous|explain(?:s|ed|ing)?|why|how|what (?:is|are)|walkthrough|history of|lessons?|recipes?|product demos?|reviews?|interviews?|news reports?|football|basketball|baseball|hockey|fighter (?:jets?|planes?)|sports? teams?|business presentations?|compare|comparison|versus|vs\.?|analysis|case studies|case study|narrat(?:e|ed|ion)|voice[ -]?over|top[ -]?(?:\d+|three|five|ten|fifteen|twenty)|ranked|countdown|facts? (?:about|on)|(?:\d+|three|five|ten) facts|rock band|live concert|music video)\b/i;
 const people = /\b(?:babies|infants?|newborns?|toddlers?|children|people|humans?|baby (?:laughing|giggling|cooing|clapping|crying))\b/i;
 const wildSubject = /\b(?:wildlife|wild animals?|wilderness|birds?|eagles?|hawks?|owls?|loons?|songbirds?|hummingbirds?|gorillas?|coyotes?|wolves?|fox(?:es)?|bears?|deer|bison|wild cats?|lions?|otters?|whales?|dolphins?|butterfl(?:y|ies)|beetles?|animal calls?|marine (?:life|animals?)|deep[ -]sea creatures?|jellyfish)\b/i;
 const naturalSetting = /\b(?:forests?|rainforests?|woods|woodlands?|jungles?|mountains?|meadows?|canyons?|rivers?|creeks?|waterfalls?|oceans?|lakes?|seas?|beaches?|coastlines?|shoreline|surf|waves|rain(?:fall|storm)?|storms?|thunder(?:storms?)?|wind|snow(?:fall)?|blizzard|nature)\b/i;
@@ -8,12 +8,17 @@ const natureSubject = /^(?:(?:open|quiet|misty|summer|winter|snowy|tropical|gent
 const scenicTime = /\s+(?:at|during)\s+(?:the\s+)?(?:dusk|dawn|sunrise|sunset|night|twilight|golden hour|blue hour)$/i;
 const ambientIntent = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|sounds?|scenery|sights|quiet nature|sleep|relax(?:ing|ation)?)\b/i;
 const humanScene = /\b(?:caf[eé]s?|coffee shops?|cities|city|streets?|offices?|rooms?|shops?|restaurants?|indoor|jazz|music|record collections?)\b/i;
+const documentary = /\b(?:documentary|documentaries|document[ -]style)\b/i;
+const rawDocumentary = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|real calls?|(?:no|without) narration)\b/i;
+const noNarration = /\b(?:no|without(?: a)?)\s+(?:narration|voice[ -]?over|speech|talking)\b/gi;
 
 export const WILDLIFE_YOUTUBE = 'wildlife_youtube';
 export const UNIVERSAL_STUDIO = 'universal_studio';
 
 export function isScriptedPrompt(prompt, subject = prompt) {
-  return creative.test(prompt) || scripted.test(prompt) || (people.test(subject) && !wildSubject.test(subject));
+  const natureBrief = wildSubject.test(subject) || naturalSetting.test(subject);
+  return creative.test(prompt) || scripted.test(prompt.replace(noNarration,'')) || people.test(subject) ||
+    (documentary.test(prompt) && !(natureBrief && rawDocumentary.test(prompt)));
 }
 
 export function inferProductionMode({prompt,primarySubject,subject,setting,species}) {

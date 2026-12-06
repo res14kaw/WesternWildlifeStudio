@@ -6,6 +6,13 @@ import {parsePrompt} from '../src/lib/wildlife.mjs';
 const airplane = parsePrompt('Make a short about how to fold a paper airplane');
 const lantern = parsePrompt('Make an imaginary short of a lantern train crossing a glass bridge in the clouds');
 
+function originalBeats(plan) {
+  const groups=Map.groupBy(plan.scenes,scene=>scene.sourceSceneIndex);
+  return [...groups.values()].map(scenes=>({
+    ...scenes[0], caption:scenes.map(scene=>scene.narrationText).filter(Boolean).join(' '),
+  }));
+}
+
 test('the standard paper plane tutorial keeps its paired caption and fold diagrams even if a model is enabled', async () => {
   let contactedProvider = false;
   const plan = await createCreativePlan(airplane, {
@@ -19,25 +26,26 @@ test('the standard paper plane tutorial keeps its paired caption and fold diagra
   assert.equal(contactedProvider, false);
   assert.equal(plan.provider, 'local');
   assert.equal(plan.fictional, false);
-  assert.deepEqual(plan.scenes.map(scene => scene.heading), [
-    'Make a center crease', 'Fold the top corners in', 'Narrow the nose', 'Fold the body and wings', 'Test the glide',
+  const beats=originalBeats(plan);
+  assert.deepEqual(beats.map(scene => scene.heading), [
+    'One sheet. Two matching wings.', 'Make a center crease', 'Fold the top corners in', 'Narrow the nose', 'Fold the body and wings', 'Test the glide',
   ]);
-  assert.match(plan.scenes[0].caption, /short edge facing away/);
-  assert.match(plan.scenes[0].visual, /unfolded sheet.+short edge facing away/);
-  assert.match(plan.scenes[3].caption, /folds outside.+wing down on each side/);
+  assert.match(beats[1].caption, /short edge facing away/);
+  assert.match(beats[1].visual, /unfolded sheet.+short edge facing away/);
+  assert.match(beats[4].caption, /folds outside.+wing down on each side/);
 });
 
 test('the fallback preserves the actual premise and sequences supplied steps', async () => {
   const story = await createCreativePlan(lantern, {useOllama:false});
   assert.equal(story.fictional, true);
   assert.match(story.scenes[0].caption, /lantern train begins crossing a glass bridge in the clouds/i);
-  assert.ok(story.scenes.slice(1).every(scene => /lantern train/i.test(scene.caption)));
+  assert.ok(originalBeats(story).slice(1).every(scene => /lantern train/i.test(scene.caption)));
   const alternate = parsePrompt('A 36 second original animated story about a lantern train crossing a glass bridge in the clouds');
   assert.equal((await createCreativePlan(alternate, {useOllama:false})).title, story.title);
 
   const instruction = parsePrompt('How to set up a study timer. First open the clock app. Next set twenty five minutes. Then start the timer.');
   const plan = await createCreativePlan(instruction, {useOllama:false});
-  assert.deepEqual(plan.scenes.slice(1,-1).map(scene => scene.caption), [
+  assert.deepEqual(originalBeats(plan).slice(1,-1).map(scene => scene.caption), [
     'Open the clock app', 'Set twenty five minutes', 'Start the timer',
   ]);
 });
@@ -60,7 +68,7 @@ test('the installed Ollama provider returns a valid story without transmitting t
     return Response.json({message:{content:JSON.stringify(storyboard)}});
   }});
   assert.equal(plan.provider, 'ollama');
-  assert.deepEqual(plan.scenes, storyboard.scenes);
+  assert.deepEqual(originalBeats(plan).map(({heading,caption,visual,kind})=>({heading,caption,visual,kind})),storyboard.scenes);
 });
 
 test('a model direction beneath the bridge cannot replace the requested crossing', async () => {
@@ -75,16 +83,85 @@ test('a model direction beneath the bridge cannot replace the requested crossing
   const plan = await createCreativePlan(lantern, {fetchImpl:async () =>
     Response.json({message:{content:JSON.stringify(storyboard)}})});
   assert.equal(plan.provider, 'local');
-  assert.equal(plan.scenes[2].heading, 'Across the span');
-  assert.match(plan.scenes[2].caption, /crosses the middle of the bridge/);
-  assert.match(plan.scenes[2].visual, /cross along the top/);
+  const beats=originalBeats(plan);
+  assert.equal(beats[2].heading, 'Across the span');
+  assert.match(beats[2].caption, /crosses the middle of the bridge/);
+  assert.match(beats[2].visual, /cross along the top/);
   storyboard.scenes[1] = {
     heading:'The Train Passes Below', caption:'The train glides across the glass bridge.',
     visual:'The train passes above the glass bridge.', kind:'scene',
   };
   const conflicting=await createCreativePlan(lantern, {fetchImpl:async () =>
     Response.json({message:{content:JSON.stringify(storyboard)}})});
-  assert.equal(conflicting.scenes[2].heading, 'Across the span');
+  assert.equal(originalBeats(conflicting)[2].heading, 'Across the span');
+});
+
+test('microbeat plans cover the entire short and landscape timeline with a distinct opening and payoff',async()=>{
+  for(const [prompt,duration] of [
+    ['Make a 30-second Short explaining how a paper airplane glides at 1080p 60fps',30],
+    ['Make a 58-second Short about funny babies laughing',58],
+    ['Make a 10-minute documentary on how neighborhood libraries welcome new readers',600],
+    ['Make a 20-minute original story about an owl that finds a bell in a forest',1200],
+  ]){
+    const project=parsePrompt(prompt);
+    const plan=await createCreativePlan(project,{useOllama:false});
+    assert.equal(plan.scenes.reduce((sum,scene)=>sum+scene.durationSeconds,0),duration);
+    assert.equal(plan.scenes[0].beatType,'hook');
+    assert.equal(plan.scenes.at(-1).beatType,'outro');
+    assert.match(plan.scenes[0].narrationText,/\p{L}/u);
+    assert.equal(new Set(plan.scenes.map(scene=>scene.sceneId)).size,plan.scenes.length);
+    assert.ok(plan.scenes.some(scene=>scene.beatType==='climax'));
+    assert.ok(new Set(plan.scenes.map(scene=>scene.cameraMotion)).size>1);
+    for(const scene of plan.scenes){
+      assert.ok(scene.durationSeconds>=3&&scene.durationSeconds<=5);
+      assert.ok(scene.videoSearchQueries.length>=2&&scene.imageFallbackQueries.length>=2);
+      assert.equal(scene.narrationText,scene.caption);
+      for(const field of ['cameraMotion','transitionType','sfxCue','musicMood']){
+        assert.equal(typeof scene[field],'string');
+      }
+    }
+    if(duration>=600){
+      assert.ok(plan.scenes.some(scene=>scene.narrationText===''),'the editor preserves deliberate visual beats');
+    }
+    if(prompt.includes('airplane')){
+      assert.match(plan.scenes[0].visual,/plane and loose flat sheet/);
+      assert.match(plan.scenes.find(scene=>scene.heading==='Lift and weight').visual,/lift arrow up and weight arrow down/);
+      assert.doesNotMatch(plan.scenes.at(-1).visual,/folding|center crease/i);
+    }
+  }
+});
+
+test('wildlife retains its existing scene plan and a supplied ranking preserves every entry',async()=>{
+  const fox=parsePrompt('Red fox field recording Short');
+  assert.equal(fox.productionMode,'wildlife_youtube');
+  const field=await createCreativePlan(fox,{useOllama:false});
+  assert.equal(field.scenes[0].sceneId,undefined);
+  const list=parsePrompt('30-second Short of top ten birds, include: robin, loon, eagle, fox sparrow, rail, owl, hawk, falcon, crow, raven');
+  const ranked=await createCreativePlan(list,{useOllama:false});
+  const script=ranked.scenes.map(scene=>scene.narrationText).join(' ');
+  for(const entry of ['robin','loon','eagle','fox sparrow','rail','owl','hawk','falcon','crow','raven']){
+    assert.match(script,new RegExp(entry,'iu'));
+  }
+});
+
+test('a learned transition applies to unassigned body cuts and keeps the hook hard-cut',async()=>{
+  const plan=await createCreativePlan(airplane,{useOllama:false,transition:'cross-dissolve'});
+  assert.equal(plan.scenes[0].transitionType,'cut');
+  assert.ok(plan.scenes.filter(scene=>scene.beatType==='body').every(scene=>scene.transitionType==='cross-dissolve'));
+  assert.equal(plan.scenes.find(scene=>scene.beatType==='climax').transitionType,'zoom-punch');
+});
+
+test('the grounded Moon guide explains appearance with illumination and orbit',async()=>{
+  const project=parsePrompt('Make a 32-second short explaining why the Moon appears to change shape');
+  const plan=await createCreativePlan(project,{fetchImpl:async()=>{
+    throw new Error('A fixed guide has no need for a model request.');
+  }});
+  assert.equal(plan.provider,'local');
+  assert.equal(plan.references[0].url,'https://science.nasa.gov/moon/moon-phases/');
+  const script=plan.scenes.map(scene=>scene.narrationText).join(' ');
+  assert.match(script,/Sunlight lights up the half facing the Sun/);
+  assert.match(script,/orbits Earth, changing how much of its sunlit side we see/);
+  assert.doesNotMatch(script,/Earth(?:'s|’s) shadow|eclipse/);
 });
 
 test('a declined provider output with false provenance falls back to local', async () => {

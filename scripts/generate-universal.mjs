@@ -49,8 +49,12 @@ async function main() {
     if(current!==last){console.error(current);last=current;}
     if(job.status==='failed' || job.status==='interrupted') throw new Error(job.error || job.message);
     if(job.status==='finished') {
-      const {files,sha256,compositionId,fullDecode,integratedLufs,generatedMedia}=job.export;
-      if(!fullDecode || !['UniversalShort','UniversalVideo'].includes(compositionId)) throw new Error('The export did not pass the universal Remotion gate.');
+      const {files,sha256,compositionId,fullDecode,integratedLufs,generatedMedia,width,height,frameRate,actualDuration,renderProfile}=job.export;
+      const dimensions=job.format==='short'?[1080,1920]:[1920,1080];
+      if(!fullDecode || !['UniversalShort','UniversalVideo'].includes(compositionId) ||
+          renderProfile!=='universal-broadcast-v1'||frameRate!==60||width!==dimensions[0]||height!==dimensions[1]) {
+        throw new Error('The export did not pass the 1080p60 Universal Remotion gate.');
+      }
       if(job.mediaQa&&!job.mediaQa.passed) throw new Error('Media QA blocked the export: '+job.mediaQa.checks.filter(check=>!check.passed).map(check=>check.name).join(', '));
       const upload=job.automaticUpload;
       if(automaticUpload&&['blocked','interrupted'].includes(upload?.state)) throw new Error(upload.message);
@@ -59,7 +63,8 @@ async function main() {
       const hash=createHash('sha256');
       for await(const bytes of createReadStream(files.video)) hash.update(bytes);
       if(hash.digest('hex')!==sha256) throw new Error('The saved MP4 hash differs from the render receipt.');
-      console.log(JSON.stringify({id,video:files.video,receipt:files.receipt,sha256,compositionId,integratedLufs,
+      console.log(JSON.stringify({id,video:files.video,thumbnail:files.thumbnail,receipt:files.receipt,sha256,compositionId,
+        resolution:width+'x'+height,fps:frameRate,durationSec:actualDuration,integratedLufs,
         voice:generatedMedia?.audio?.voiceProvider,
         ...(upload?{upload}:{}),mediaQa:job.mediaQa?.passed??null},null,2));
       return;

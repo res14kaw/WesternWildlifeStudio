@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
+import {promisify} from 'node:util';
+import {prepareAssets} from '../src/lib/asset-engine.mjs';
+import {binaries} from '../src/lib/media.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
-import {discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
+import {broadcastVisualRejection,discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
+import {seoFor} from '../src/lib/wildlife.mjs';
 
 const licenseUrl='https://creativecommons.org/licenses/by/4.0/';
 
@@ -96,7 +104,7 @@ test('general gorilla imagery agrees with the recorded western lowland subspecie
   assert.ok(requests.some(({params})=>params.q==='western lowland gorilla'));
 });
 
-test('laughing baby narration uses relevant photographs without searching for clips',async()=>{
+test('laughing baby narration searches clips first and falls back to relevant photographs',async()=>{
   const requests=[];
   const intent=parseOpenIntent('funny babies laughing');
   const result=await discoverUniversalVisuals(intent,{},visualSources([
@@ -106,8 +114,106 @@ test('laughing baby narration uses relevant photographs without searching for cl
   ],requests));
   assert.deepEqual(result.photos.map(({label})=>label),['Laughing infant in a crib']);
   assert.deepEqual(result.clips,[]);
-  assert.ok(result.discovery.every(({kind})=>kind==='photo'));
+  assert.equal(result.discovery[0].kind,'clip');
+  assert.ok(result.discovery.some(({kind})=>kind==='photo'));
   assert.ok(requests.some(({params})=>params.q==='smiling infant'));
+});
+
+test('broadcast source dimensions accept native full-HD in either orientation and reject narrow or stretched media',()=>{
+  for(const [width,height] of [[1920,1080],[1080,1920],[3840,2160],[2000,1200]]) {
+    assert.equal(broadcastVisualRejection(width,height),null);
+  }
+  assert.equal(broadcastVisualRejection(1280,720),'low-resolution');
+  assert.equal(broadcastVisualRejection(1920,800),'low-resolution');
+  assert.equal(broadcastVisualRejection(3500,1080),'aspect-ratio');
+  assert.equal(broadcastVisualRejection(1920,Number.NaN),'invalid-dimensions');
+});
+
+test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{
+  const requests=[];
+  const intent={
+    ...parseOpenIntent('Explain how marbles roll down a ramp'),
+    primarySubject:'marble ramp',visualQueries:['marble ramp'],
+    generatedPlan:{title:'How Marbles Roll',scenes:[
+      {sceneId:'ramp-drop',beatType:'hook',heading:'The drop',videoSearchQueries:['marble ramp drop'],imageFallbackQueries:['marble ramp']},
+    ]},
+  };
+  const provider=visualSources([],requests);
+  const original=provider.getJson;
+  const clip=(id,width,height,more={})=>({
+    url:'https://www.pexels.com/video/marble-ramp-drop-'+id+'/',duration:8,user:{name:'Ramp Operator'},
+    video_files:[{width,height,file_type:'video/mp4',link:'https://videos.pexels.com/video-files/'+id+'/ramp.mp4'}],...more,
+  });
+  provider.getJson=async (url,params,options)=>{
+    if(url==='https://api.pexels.com/v1/videos/search') {
+      assert.equal(options.headers.Authorization,'fixture-key');
+      requests.push({url,params});
+      return {videos:[
+        clip(1,1280,720),clip(2,1080,1920),
+        clip(3,1920,1080,{watermarked:true}),
+        clip(4,1920,1080),
+      ]};
+    }
+    return original(url,params);
+  };
+  provider.validateVisual=async asset=>asset.mediaUrl.includes('/4/')?{reason:'low-resolution'}:
+    {asset:{...asset,duration:7.94,url:'/cache/verified.mp4',sha256:'verified-by-fixture'}};
+  const result=await discoverUniversalVisuals(intent,{pexels:'fixture-key'},provider);
+  assert.equal(result.clips.length,1);
+  assert.equal(result.clips[0].durationSeconds,7.94);
+  assert.deepEqual(result.clips[0].sceneIds,['ramp-drop']);
+  assert.equal(result.clips[0].width,1080);
+  assert.equal(result.clips[0].credit,'Ramp Operator');
+  const row=result.discovery.find(item=>item.provider==='Pexels'&&item.query==='marble ramp drop'&&item.kind==='clip');
+  assert.equal(row.hdMatches,1);
+  assert.equal(row.lowResolutionRejected,2);
+  assert.equal(row.qualityRejected,1);
+  assert.ok(requests.findIndex(call=>call.url.includes('/v1/videos'))<requests.findIndex(call=>call.url.includes('/v1/images')));
+  const description=seoFor(intent,{...result,generatedPlan:intent.generatedPlan,generatedAudio:{narration:true}}).description;
+  assert.match(description,/Footage credits/);
+  assert.match(description,/Ramp Operator/);
+  assert.match(description,/pexels\.com\/license/);
+});
+
+test('broadcast media checks decode actual downloads instead of trusting provider dimensions',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-broadcast-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const ff=binaries();
+  const run=promisify(execFile);
+  const make=async(name,dimensions,tag)=>{
+    const file=join(root,name+'.mp4');
+    await run(ff.ffmpeg,['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size='+dimensions+':rate=12',
+      '-t','2.2','-c:v','libx264','-threads','2','-preset','ultrafast','-metadata','title='+tag,file]);
+    return readFile(file);
+  };
+  const low=await make('low','1280x720','Clean source');
+  const clean=await make('native','1080x1920','Clean source');
+  const marked=await make('marked','1080x1920','Stock footage preview - watermark');
+  const broken=Buffer.from('0000ftyp00000000 damaged fixture');
+  const contents={1:low,2:clean,3:marked,4:broken};
+  t.mock.method(globalThis,'fetch',async target=>{
+    const url=new URL(target);
+    if(url.host==='api.pexels.com'&&url.pathname==='/v1/videos/search') {
+      return Response.json({videos:Object.keys(contents).map(id=>({
+        url:'https://www.pexels.com/video/marble-ramp-'+id+'/',duration:13,user:{name:'Fixture credit'},
+        video_files:[{width:1920,height:1080,file_type:'video/mp4',
+          link:'https://videos.pexels.com/video-files/'+id+'/test.mp4'}],
+      }))});
+    }
+    if(url.host==='videos.pexels.com') return new Response(contents[url.pathname.split('/')[2]]);
+    return Response.json({});
+  });
+  const intent={...parseOpenIntent('Explain why a marble rolls'),primarySubject:'marble ramp',visualQueries:['marble ramp']};
+  const result=await prepareAssets(intent,{pexels:'local-test-key'},{...ff,root});
+  assert.equal(result.clips.length,1);
+  assert.equal(result.clips[0].width,1080);
+  assert.equal(result.clips[0].height,1920);
+  assert.match(result.clips[0].sha256,/^[0-9a-f]{64}$/);
+  assert.ok(result.clips[0].durationSeconds>=2.1&&result.clips[0].durationSeconds<2.3);
+  const row=result.discovery.find(item=>item.provider==='Pexels'&&item.kind==='clip');
+  assert.equal(row.hdMatches,1);
+  assert.equal(row.lowResolutionRejected,1);
+  assert.equal(row.qualityRejected,2);
 });
 
 test('DuckDuckGo fallback follows only Commons file references and still checks the license',async()=>{

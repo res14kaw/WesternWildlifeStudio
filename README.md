@@ -34,12 +34,12 @@ With Western Wildlife Studio running, generate and verify a universal MP4 locall
 
 ```powershell
 Set-Location -LiteralPath "$env:USERPROFILE\WesternWildlifeStudio"
-npm.cmd run generate:universal -- "Make a 30-second short about funny babies laughing" --illustrated
+npm.cmd run generate:universal -- "Make a 30-second short explaining how a paper airplane glides" --publish --dry-run
 ```
 
-The command prints the MP4 path, render receipt, and SHA-256. Omit `--illustrated` to allow licensed photographs. Install the pinned narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. Set `WWS_OFFLINE_TTS=1` before starting the Studio to use its offline voice.
+The command prints the MP4 and PNG thumbnail paths, the Remotion composition, resolution, 60 fps, duration, and SHA-256. Use `--illustrated` when you want original graphics throughout. Run `npm.cmd run check:setup` to verify Chrome, FFmpeg, FFprobe and Python. Install the pinned Edge narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. The optional `local-neural-voice` and `alignment` dependency groups in `pyproject.toml` add Kokoro and faster-whisper. Kokoro uses its cached model and `WWS_WHISPER_MODEL` points at a local faster-whisper model directory. Set `WWS_OFFLINE_TTS=1` before starting Studio to require local speech.
 
-Add `--publish --dry-run` to exercise the complete private upload workflow offline. For a real Private upload, use `--publish` with your audience and realistic synthetic media choices. For example, a general-audience illustrated explainer may use `--not-made-for-kids --no-synthetic`. In Studio, select **Universal Studio** and **Upload privately after media QA**. Open the resulting Private video in Review for any later release decision.
+The example uses `--publish --dry-run` to exercise private upload offline. For a real Private upload, use `--publish` with your audience and realistic synthetic media choices. For example, a general-audience illustrated explainer may use `--not-made-for-kids --no-synthetic`. In Studio, select **Universal Studio** and **Upload privately after media QA**. Open the resulting Private video in Review for any later release decision.
 
 The learner keeps recent generation and QA records in the local `data/studio-memory.json`. It uses verified search matches and passing voice and pacing records from similar projects. The media audit checks the Remotion receipt and MP4 hash before a real or simulated transfer.
 

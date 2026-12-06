@@ -21,11 +21,21 @@ def codec_tools():
 
 
 def render_fixture(
-    folder: Path, ffmpeg: str, *, black=False, silent=False, no_audio=False, black_hold=None
+    folder: Path,
+    ffmpeg: str,
+    *,
+    black=False,
+    silent=False,
+    no_audio=False,
+    black_hold=None,
+    width=1080,
+    height=1920,
+    fps=30,
+    clipping=False,
 ):
     file = folder / "sample.mp4"
     color = "0x101823" if not black else "black"
-    picture = f"color={color}:s=1080x1920:r=30:d=3"
+    picture = f"color={color}:s={width}x{height}:r={fps}:d=3"
     args = [ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi", "-i", picture]
     if not no_audio:
         source = "anullsrc=r=48000:cl=stereo" if silent else "sine=f=440:r=48000"
@@ -33,6 +43,8 @@ def render_fixture(
     if black_hold:
         start, end = black_hold
         args += ["-vf", f"drawbox=color=black:t=fill:enable='between(t,{start},{end})'"]
+    if clipping:
+        args += ["-af", "aformat=channel_layouts=stereo,volume=25,alimiter=limit=1:level=false"]
     result = run_media(
         [*args, "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", "-t", "3", str(file)],
         timeout=25,
@@ -44,14 +56,15 @@ def render_fixture(
             {
                 "width": 1080,
                 "height": 1920,
-                "frameRate": 30,
-                "videoFrames": 90,
+                "frameRate": 60 if fps == 60 else 30,
+                "videoFrames": 180 if fps == 60 else 90,
                 "actualDuration": 3,
                 "sha256": sha256(file),
                 "compositionId": "UniversalShort",
                 "productionMode": "universal_studio",
                 "format": "short",
                 "fullDecode": True,
+                **({"renderProfile": "universal-broadcast-v1"} if fps == 60 else {}),
             }
         ),
         encoding="utf-8",
@@ -79,6 +92,10 @@ def test_accepts_dark_static_nonblack_scene_with_audio(tmp_path, codec_tools):
         ({"black": True}, "Black frames"),
         ({"black_hold": (0.9, 1.95)}, "Black frames"),
         ({"black_hold": (1.95, 3)}, "Black frames"),
+        ({"black_hold": (1, 1.63)}, "Black frames"),
+        ({"width": 720, "height": 1280}, "MP4 streams"),
+        ({"fps": 24}, "MP4 streams"),
+        ({"clipping": True}, "Audio peak"),
         ({"no_audio": True}, "MP4 streams"),
     ],
 )
@@ -93,6 +110,14 @@ def test_accepts_brief_black_transition(tmp_path, codec_tools):
     file, receipt = render_fixture(tmp_path, codec_tools[0], black_hold=(1.3, 1.5))
     outcome = audit_media(file, receipt, ROOT, ffmpeg=codec_tools[0], ffprobe=codec_tools[1])
     assert outcome["passed"], outcome
+
+
+def test_broadcast_receipt_and_60fps_decode(tmp_path, codec_tools):
+    file, receipt = render_fixture(tmp_path, codec_tools[0], fps=60)
+    outcome = audit_media(file, receipt, ROOT, ffmpeg=codec_tools[0], ffprobe=codec_tools[1])
+    assert outcome["passed"], outcome
+    assert (outcome["width"], outcome["height"], outcome["frameRate"]) == (1080, 1920, 60)
+    assert outcome["videoFrames"] == 180
 
 
 def test_cli_rejects_mismatched_hash_and_emits_sanitized_receipt_only(tmp_path, codec_tools):

@@ -22,17 +22,29 @@ test('wildlife ambient and arbitrary narrated briefs route to their own modes',(
   for(const prompt of [
     'Bald eagle field recording Short','bioluminescent deep sea creatures ambient short',
     'gentle ocean waves at dusk','rain and thunder for deep sleep',
+    'Bald eagle sounds without narration','A red fox field recording documentary',
   ]) assert.equal(parseOpenIntent(prompt).productionMode,'wildlife_youtube',prompt);
   for(const prompt of [
     'funny babies laughing','tell a story about an owl in a forest','Why wolves howl',
     'explain why moon phases change','comedy sketch in a coffee shop on a rainy day',
     'A video short with Philadelphia Eagles football','paper airplane','retirement party recap',
+    'Top ten eagles','A documentary on grizzly bears','Tell a story with narration about a wolf',
+    'Peregrine falcon versus a race car','a full-length narrated scene in a campground',
+    'Five facts about bald eagles','How red foxes hunt','a documentary on the sounds eagles use to communicate',
   ]) assert.equal(parseOpenIntent(prompt).productionMode,'universal_studio',prompt);
   const uncommon=parseOpenIntent('Pinyon jay sounds');
   assert.equal(inferProductionMode({...uncommon,species:{scientific:'Gymnorhinus cyanocephalus'}}),'wildlife_youtube');
   assert.equal(requestedProductionMode(),'auto');
   assert.throws(()=>requestedProductionMode('publish'),/Choose Auto/);
   assert.throws(()=>parseOpenIntent('Funny babies laughing','publish'),/Short or Full video/);
+});
+
+test('resolution and frame rate are output descriptors rather than parts of the subject',()=>{
+  const project=parseOpenIntent('Make a 30-second Short about an opening chess trap at 1080 x 1920 and 60fps');
+  assert.equal(project.durationSeconds,30);
+  assert.equal(project.productionMode,'universal_studio');
+  assert.doesNotMatch(project.subject,/1080|1920|60fps/i);
+  assert.match(project.subject,/opening chess trap/i);
 });
 
 test('dynamic species keep geographic and biological words intact',async(t)=>{

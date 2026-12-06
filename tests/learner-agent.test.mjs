@@ -91,3 +91,22 @@ test('preserves corrupt memory before recording a fresh history',async()=>{
     assert.equal(classifyLearnerFailure({code:'SOURCE_MATCH_UNAVAILABLE',message:'No verified bird recording.'}),'source-audio-no-match');
   });
 });
+
+test('learns from verified HD footage and QA-passing transitions',async()=>{
+  await withStore(async file=>{
+    const learner=createLearnerAgent({file});
+    const evidence={search:{discovery:[
+      {query:'sunrise footage',kind:'clip',provider:'Commons',state:'searched',verifiedMatches:1,hdMatches:1},
+      {query:'sunrise video',kind:'clip',provider:'Commons',state:'searched',verifiedMatches:0,hdMatches:0,lowResolutionRejected:3},
+    ]},transitions:['cut','cross-dissolve'],qa:{status:'pass'}};
+    const first=await learner.record(tutorial,{runId:'first',...evidence});
+    assert.equal(first.search.hdClipMatches,1);
+    assert.equal(first.search.lowResolutionRejections,3);
+    assert.equal((await learner.recommend(second)).transition,null);
+    await learner.record(tutorial,{runId:'second',...evidence});
+    const suggestion=await createLearnerAgent({file}).recommend(second);
+    assert.ok(suggestion.queries.includes('ceramic mug footage'));
+    assert.ok(!suggestion.queries.includes('ceramic mug video'));
+    assert.equal(suggestion.transition,'cross-dissolve');
+  });
+});

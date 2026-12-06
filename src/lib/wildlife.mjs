@@ -1,6 +1,7 @@
 import {habitatFocus,requestedLocationMatch,termPattern} from './geography.mjs';
 import {matchScore,normalizedName,resolveTaxon} from './taxon.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
+import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 export const roster = [
   ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle|eagle|eagles','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
@@ -180,6 +181,24 @@ function titleFor(project,assets) {
 export function seoFor(project,assets) {
   if (assets.generatedPlan) {
     const plan=assets.generatedPlan;
+    if(project.productionMode===UNIVERSAL_STUDIO) {
+      const name=plan.title.replace(/[<>]/g,'');
+      const footage=assets.clips??[];
+      const photos=assets.photos??[];
+      const illustratedLabel=plan.fictional?'Animated Story':'Illustrated Video';
+      const mediaType=footage.length?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
+      const treatment=footage.length?'with licensed illustrative footage and original graphics':'with original graphics'+(photos.length?' and licensed photographs':'');
+      const outline=[...new Set(plan.scenes.map(scene=>scene.heading).filter(Boolean))].slice(0,8).join(' · ');
+      const sources=[['Footage credits',footage],['Photograph credits',photos]].flatMap(([heading,items])=>
+        items.length?[heading+'\n'+[...new Set(items.map(sourceLine))].join('\n')]:[]);
+      const shareAlike=[...footage,...photos].some(asset=>asset.shareAlike)?
+        'Adaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
+      const soundtrack=assets.generatedAudio?.narration?'Computer-generated narration and an original score.':'Original score.';
+      const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike].filter(Boolean).join('\n\n');
+      return {title:project.metadataEdits?.title||(name+' | '+mediaType).slice(0,100),
+        description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
+        tags:[name,mediaType.toLowerCase(),'Quiet Interval'],chapters:''};
+    }
     const mode=plan.fictional?'Original fictional animation':'Original illustrated video';
     const audio=assets.generatedAudio?.narration?'Computer-generated narration and an original synthesized score.':'Original synthesized score.';
     const name=plan.title.replace(/[<>]/g,'');
