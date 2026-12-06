@@ -3,6 +3,7 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {mkdir, open, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {runPythonYoutubeUpload} from './youtube-python.mjs';
 
 export const YOUTUBE_CHANNEL_ID = 'UC0ylLr49b5EY8PB3Zy5uybg';
 export const YOUTUBE_CALLBACK_URL = 'http://127.0.0.1:3456/api/youtube/callback';
@@ -154,6 +155,12 @@ function normalizeRelease(input, now) {
   return {visibility:'scheduled',privacyStatus:'private',publishAt:new Date(at).toISOString()};
 }
 
+function autonomousPrivate(input,release) {
+  if(input.automationMode!=='universal_studio'||release.visibility!=='private'||release.publishAt){
+    throw fail('Automatic transfers only stage universal exports privately.','automation_requires_private');
+  }
+}
+
 function metadataFor(input) {
   const title=typeof input.title==='string'?input.title.trim():'';
   let description=typeof input.description==='string'?input.description.replace(/\r\n?/g,'\n').trim():'';
@@ -219,6 +226,7 @@ export function createYoutubeConnector({
   now=Date.now,
   delay=sleep,
   processingWaitMs=90000,
+  pythonTransfer=runPythonYoutubeUpload,
 }={}){
   let pending;
   let cachedAccess;
@@ -416,6 +424,19 @@ export function createYoutubeConnector({
     return allowedSession(response.headers.get('location'));
   }
 
+  async function transferWithPython(job,input,size,connection,token) {
+    const request={videoFile:input.videoFile,sha256:job.sha256,size,resume:Boolean(job.hasSent),
+      simulation:false,sessionUrl:allowedSession(job.sessionUrl),accessToken:token};
+    try{
+      return await pythonTransfer(request,input.onProgress);
+    }catch(error){
+      if(error.code!=='oauth_retry') throw error;
+      const refreshed=await access(connection,true);
+      await inspectChannel(refreshed);
+      return pythonTransfer({...request,resume:true,accessToken:refreshed},input.onProgress);
+    }
+  }
+
   async function transfer(job,file,size,connection,token,onProgress){
     const url=allowedSession(job.sessionUrl);
     let statusProbe=job.hasSent;
@@ -577,7 +598,10 @@ export function createYoutubeConnector({
       throw fail('Pick an exact completed export with a SHA-256 receipt.','invalid_export');
     }
     const release=normalizeRelease(input,now);
+    const autonomous=input.transport==='python';
+    if(autonomous) autonomousPrivate(input,release);
     const metadata=metadataFor(input);
+    const metadataDigest=createHash('sha256').update(JSON.stringify(metadata)).digest('hex');
     writing=true;
     let file;
     try{
@@ -601,10 +625,17 @@ export function createYoutubeConnector({
       if(job&&(job.title!==metadata.snippet.title||job.channelId!==YOUTUBE_CHANNEL_ID||job.size!==data.size)){
         throw fail('This exact file already has an upload identity. Review its existing video in Studio.','existing_upload');
       }
+      if(job?.metadataDigest && job.metadataDigest!==metadataDigest){
+        throw fail('Keep the exact metadata of the saved upload when retrying this file.','existing_upload');
+      }
+      if(autonomous&&job&&(job.projectId!==input.projectId||(!job.videoId&&job.transferEngine!=='python'))){
+        throw fail('This file has a different saved upload job. Review it in Studio.','existing_upload');
+      }
       if(!job){
         const sessionUrl=await initiate(metadata,token,data.size);
         job={projectId:input.projectId,sha256,title:metadata.snippet.title,channelId:YOUTUBE_CHANNEL_ID,size:data.size,sessionUrl,
           selfDeclaredMadeForKids:metadata.status.selfDeclaredMadeForKids,containsSyntheticMedia:metadata.status.containsSyntheticMedia};
+        if(autonomous) Object.assign(job,{transferEngine:'python',metadataDigest});
         await persist();
       }
       if(job.selfDeclaredMadeForKids!==metadata.status.selfDeclaredMadeForKids||job.containsSyntheticMedia!==metadata.status.containsSyntheticMedia){
@@ -616,7 +647,12 @@ export function createYoutubeConnector({
         const starting={...job};
         job.hasSent=true;
         await persist();
-        const result=await transfer(starting,file,data.size,connection,token,input.onProgress);
+        const result=autonomous
+          ? await transferWithPython(starting,input,data.size,connection,token)
+          : await transfer(starting,file,data.size,connection,token,input.onProgress);
+        if(!VIDEO_ID.test(result?.id??'')||result.snippet?.channelId!==YOUTUBE_CHANNEL_ID){
+          throw fail('The upload returned no verifiable video ID for this channel. Check Studio before retrying.','unconfirmed_upload');
+        }
         job.videoId=result.id;
         if(typeof result.status?.containsSyntheticMedia==='boolean') job.disclosureEcho=result.status.containsSyntheticMedia;
         delete job.sessionUrl;
@@ -686,9 +722,26 @@ export function createYoutubeConnector({
     }
   }
 
-  return {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload};
+  async function dryRunYoutubeUpload(input={}){
+    autonomousPrivate(input,normalizeRelease(input,now));
+    metadataFor(input);
+    const sha256=typeof input.sha256==='string'?input.sha256.toLowerCase():'';
+    if(!SHA256.test(sha256)||typeof input.videoFile!=='string'||!input.projectId){
+      throw fail('Pick an exact completed export with a SHA-256 receipt.','invalid_export');
+    }
+    await imageFor(input.thumbnailFile);
+    const data=await stat(input.videoFile);
+    const receipt=await pythonTransfer({videoFile:input.videoFile,sha256,size:data.size,resume:false,
+      simulation:true,sessionUrl:null,accessToken:null},input.onProgress);
+    if(receipt?.simulation!==true||receipt.sha256!==sha256||receipt.visibility!=='private'||!(receipt.probes>0)){
+      throw fail('The upload simulation did not return a matching Private receipt.','python_upload_failed');
+    }
+    return {simulation:true,sha256,visibility:'private',transport:'python',probes:receipt.probes};
+  }
+
+  return {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload,dryRunYoutubeUpload};
 }
 
 const connector=globalThis[Symbol.for('western-wildlife.youtube-connector')]??=createYoutubeConnector();
-export const {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload}=connector;
+export const {youtubeStatus,importYoutubeClient,beginYoutubeOAuth,finishYoutubeOAuth,uploadYoutube,readYoutubeUpload,dryRunYoutubeUpload}=connector;
 

@@ -12,16 +12,21 @@ import edge_tts
 from edge_tts.exceptions import EdgeTTSException
 
 
-async def synthesize(directory: Path, voice: str, scenes: list[str]) -> list[list[dict]]:
+async def synthesize(
+    directory: Path, voice: str, scenes: list[str], rate: int = 0
+) -> list[list[dict]]:
     if not 1 <= len(scenes) <= 20 or any(
         not isinstance(text, str) or not 1 <= len(text) <= 500 for text in scenes
     ):
         raise ValueError("Invalid narration script.")
+    if type(rate) is not int or not -20 <= rate <= 20:
+        raise ValueError("Invalid speech rate.")
 
     async def render(index: int, text: str) -> list[dict]:
         communication = edge_tts.Communicate(
             text,
             voice,
+            rate=f"{rate:+d}%",
             boundary="WordBoundary",
             connect_timeout=6,
             receive_timeout=10,
@@ -56,9 +61,10 @@ def main() -> int:
     try:
         manifest = Path(sys.argv[1]).resolve(strict=True)
         config = json.loads(manifest.read_text(encoding="utf-8"))
-        print(
-            json.dumps(asyncio.run(synthesize(manifest.parent, config["voice"], config["scenes"])))
+        words = asyncio.run(
+            synthesize(manifest.parent, config["voice"], config["scenes"], config.get("rate", 0))
         )
+        print(json.dumps(words))
     except (
         EdgeTTSException,
         aiohttp.ClientError,

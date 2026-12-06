@@ -33,6 +33,7 @@ test('a broad wildlife eagle search keeps the bird and excludes similarly named 
   ],requests));
   assert.deepEqual(result.photos.map(({label})=>label),['Golden eagle']);
   assert.ok(requests.some(({params})=>params.q==='eagle bird of prey'));
+  assert.ok(result.discovery.some(row=>row.provider==='Openverse' && row.verifiedMatches===1));
 });
 
 test('a sound prompt finds relevant infant pictures without requiring the recorded action in their title',async()=>{

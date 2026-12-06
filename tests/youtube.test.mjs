@@ -104,8 +104,8 @@ function mockGoogle(){
     setPause:on=>{pauseTransfer=on;},setInspectPartial:on=>{inspectPartial=on;},setDenyThumbnail:on=>{denyThumbnail=on;}};
 }
 
-async function connect(google){
-  const connector=createYoutubeConnector({fetch:google.api,store:google.store,now:()=>epoch,processingWaitMs:0,delay:async()=>{}});
+async function connect(google,options={}){
+  const connector=createYoutubeConnector({fetch:google.api,store:google.store,now:()=>epoch,processingWaitMs:0,delay:async()=>{},...options});
   await connector.importYoutubeClient(JSON.stringify(syntheticClient));
   const {authorizationUrl}=await connector.beginYoutubeOAuth();
   const link=new URL(authorizationUrl);
@@ -249,6 +249,58 @@ test('a denied thumbnail keeps the approved upload Private without repeating the
     assert.equal(second.thumbnailIssue,first.thumbnailIssue);
     assert.equal(google.inserts(),1);
     assert.equal(google.thumbnails(),1);
+  });
+});
+
+test('automation uses the saved Python session on retry and cannot write scheduling or visibility',async ()=>{
+  const google=mockGoogle();
+  await fixture(async input=>{
+    let calls=0;
+    const {connector,permission}=await connect(google,{pythonTransfer:async spec=>{
+      const registry=await google.store.read('uploads');
+      assert.equal(registry[input.sha256].sessionUrl,session);
+      assert.equal(registry[input.sha256].hasSent,true);
+      assert.equal(registry[input.sha256].transferEngine,'python');
+      assert.equal(spec.sessionUrl,session);
+      assert.equal(spec.simulation,false);
+      assert.equal(spec.accessToken,'dummy-bearer');
+      assert.equal(spec.sha256,input.sha256);
+      assert.equal(spec.resume,calls>0);
+      if(++calls===1) throw Object.assign(new Error('interrupted'),{code:'upload_interrupted'});
+      return {id:videoId,snippet:{channelId:YOUTUBE_CHANNEL_ID}};
+    }});
+    await permission();
+    const options={...input,automationMode:'universal_studio',transport:'python',visibility:'private'};
+    await assert.rejects(connector.uploadYoutube({...options,automationMode:'wildlife_youtube'}),{code:'automation_requires_private'});
+    await assert.rejects(connector.uploadYoutube({...options,visibility:'scheduled',publishAt:new Date(epoch+600000).toISOString(),
+      approvedForRelease:true}),{code:'automation_requires_private'});
+    assert.equal(google.inserts(),0);
+    await assert.rejects(connector.uploadYoutube(options),{code:'upload_interrupted'});
+    await assert.rejects(connector.uploadYoutube({...options,description:'Changed'}),{code:'existing_upload'});
+    const receipt=await connector.uploadYoutube(options);
+    assert.equal(receipt.visibility,'private');
+    assert.equal(receipt.videoId,videoId);
+    const existing=await connector.uploadYoutube({...input,existingVideoId:videoId});
+    assert.equal(existing.videoId,videoId);
+    assert.equal(calls,2);
+    assert.equal(google.inserts(),1);
+    assert.equal(google.visibilityWrites(),0);
+  });
+});
+
+test('the real Python dry run verifies and resumes the local file without OAuth or a network request',async ()=>{
+  const connector=createYoutubeConnector({
+    fetch:async()=>assert.fail('a dry run must not call Google'),
+    store:{
+      read:async()=>assert.fail('a dry run must not open the OAuth registry'),
+      write:async()=>assert.fail('a dry run must not write the upload registry'),
+    },
+  });
+  await fixture(async input=>{
+    const options={...input,automationMode:'universal_studio',visibility:'private'};
+    const receipt=await connector.dryRunYoutubeUpload(options);
+    assert.deepEqual(receipt,{simulation:true,sha256:input.sha256,visibility:'private',transport:'python',probes:1});
+    await assert.rejects(connector.dryRunYoutubeUpload({...options,sha256:'e'.repeat(64)}),{code:'changed_file'});
   });
 });
 

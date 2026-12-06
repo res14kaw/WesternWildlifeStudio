@@ -5,7 +5,7 @@ import path from 'node:path';
 import {brand,resolvePrompt,seoFor} from './wildlife.mjs';
 import {refineBrief} from './prompt-providers.mjs';
 import {credentialKeys,mergeProviderSettings,providerPermissionFlags,providerRegistry,providerSettingsStatus,testProviderHealth} from './api-vault.mjs';
-import {readYoutubeUpload,uploadYoutube,youtubeStatus} from './youtube.mjs';
+import {dryRunYoutubeUpload,readYoutubeUpload,uploadYoutube,youtubeStatus} from './youtube.mjs';
 import {refreshTrends,startTrendWatch,trendSnapshot} from './trends.mjs';
 import {prepareAssets} from './asset-engine.mjs';
 import {binaries,createMix} from './media.mjs';
@@ -17,11 +17,14 @@ import {
   sourceMatchError,UNIVERSAL_STUDIO,wantsRecordedSound,WILDLIFE_YOUTUBE,
 } from './production-mode.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
+import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
+import {auditFailure,auditRenderedMedia,automaticUploadRequest,verifyUploadFile} from './upload-workflow.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
 const stateFile = path.join(storage,'studio.json');
 const settingsFile = path.join(storage,'settings.json');
+const learner=createLearnerAgent({file:path.join(storage,'studio-memory.json')});
 let healthCache=null;
 let healthCheck=null;
 const active = new Set(['queued','preparing','rendering','swapping']);
@@ -46,6 +49,10 @@ const memory = globalThis.westernWildlifeStudio ??= (() => {
   for (const project of projects) {
     if(project.youtubeUpload?.state==='uploading') project.youtubeUpload={...project.youtubeUpload,state:'interrupted',
       message:'The connector will check its saved upload identity before taking another action.'};
+    if(['auditing','uploading'].includes(project.automaticUpload?.state)) {
+      project.automaticUpload={...project.automaticUpload,state:'interrupted',
+        message:'Studio restarted. Retry this exact private upload from Review.'};
+    }
     if (active.has(project.status)) {
       project.status = 'interrupted';
       project.message = 'Interrupted by shutdown. Use Retry to resume from the saved files.';
@@ -167,15 +174,23 @@ export async function createProject(input) {
   const sourceMode=input.sourceMode ?? 'auto';
   const modeChoice=requestedProductionMode(input.productionMode);
   const plan=await resolveProductionPrompt(input.prompt,input.format,sourceMode,modeChoice);
+  const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
   const project={...plan,formatChoice:input.format ?? 'auto',trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
-    sourceMode,modeChoice,
-    renderAfterPrepare:input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
+    sourceMode,modeChoice,automaticUpload,
+    renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   memory.projects.unshift(project);
   return enqueue(project,'prepare');
 }
 
 export async function projectAction(id, action, input={}) {
   const project=projectById(id);
+  if(action==='retry-upload') {
+    if(!['blocked','interrupted'].includes(project.automaticUpload?.state)||project.status!=='finished') {
+      throw new Error('There is no interrupted automatic upload for this export.');
+    }
+    void finishAutomaticUpload(project);
+    return publicProject(project);
+  }
   if(action==='metadata'){
     if(project.status!=='ready'||!project.assets||project.youtubeUpload?.receipt?.videoId){
       throw new Error('YouTube details can be edited on a prepared project before rendering or uploading.');
@@ -218,6 +233,7 @@ export async function projectAction(id, action, input={}) {
 }
 
 let youtubeActive=false;
+let activeUpload=null;
 function savedYoutubeUpload(audience,receipt){
   const issue=receipt.thumbnailIssue||receipt.releaseIssue;
   const waiting=receipt.pendingProcessing||!receipt.visibilityConfirmed;
@@ -242,7 +258,55 @@ export async function refreshYoutubeUpload(id) {
   }
 }
 
-export async function startYoutubeUpload(id,input) {
+async function uploadGate(project) {
+  const proof=project.export;
+  if(project.mediaQa?.sha256!==proof.sha256||!project.mediaQa.passed) {
+    project.mediaQa=await auditRenderedMedia(proof,root);
+    save();
+    await recordLearning(project,{qa:learnerQa(project.mediaQa)});
+  }
+  if(!project.mediaQa.passed) throw new Error('Upload paused after media QA: '+auditFailure(project.mediaQa)+'.');
+  await verifyUploadFile(proof);
+}
+
+function uploadInput(project,audience) {
+  return {projectId:project.id,videoFile:project.export.files.video,thumbnailFile:project.export.files.thumbnail,
+    sha256:project.export.sha256,title:project.seo.title,description:project.seo.description,tags:project.seo.tags,
+    format:project.format,selfDeclaredMadeForKids:audience.selfDeclaredMadeForKids,
+    containsSyntheticMedia:audience.containsSyntheticMedia};
+}
+
+async function finishAutomaticUpload(project) {
+  const job=project.automaticUpload;
+  if(project.productionMode!==UNIVERSAL_STUDIO||!['queued','blocked','interrupted'].includes(job?.state)) return;
+  const update=(state,message)=>{Object.assign(job,{state,message});save();};
+  update('auditing','Checking the exact rendered file');
+  try {
+    if(project.status!=='finished') throw new Error('The final export is unavailable.');
+    await uploadGate(project);
+    if(job.mode==='dry-run') {
+      const result=await dryRunYoutubeUpload({...uploadInput(project,job),automationMode:UNIVERSAL_STUDIO,visibility:'private'});
+      job.simulation=result;
+      update('dry-run','Private upload protocol verified offline.');
+      return;
+    }
+    if(activeUpload) await activeUpload;
+    update('uploading','Staging the video as Private on YouTube');
+    const result=await startYoutubeUpload(project.id,{...job,sha256:project.export.sha256,visibility:'private'},{automatic:true});
+    if(!result.receipt?.videoId) throw new Error(result.message);
+    if(result.receipt.visibility!=='private'||!result.receipt.visibilityConfirmed) {
+      update('review','Check the existing video in YouTube Studio for its saved visibility.');
+      return;
+    }
+    job.videoId=result.receipt.videoId;
+    update(result.state==='finished'?'uploaded':'review',result.state==='finished'?'Private upload verified on YouTube.':result.message);
+  } catch(error) {
+    await recordLearning(project,{failures:[classifyLearnerFailure(error)]});
+    update('blocked',sanitizeError(error));
+  }
+}
+
+export async function startYoutubeUpload(id,input,{automatic=false}={}) {
   const project=projectById(id);
   const proof=project.export;
   if(project.status!=='finished' || !proof?.files?.video || input.sha256!==proof.sha256)
@@ -260,6 +324,8 @@ export async function startYoutubeUpload(id,input) {
       prior.sha256!==proof.sha256 || input.reviewed!==true)
       throw new Error('Stage the processed video as Private and complete the exact-file and Studio review first.');
   }
+  if(automatic&&(project.productionMode!==UNIVERSAL_STUDIO||releasing)) throw new Error('Automatic uploads can stage Universal Studio projects as Private.');
+  await uploadGate(project);
   if(!(await youtubeStatus({refresh:true})).connected) throw new Error('Connect and verify Wild Calls of North America first.');
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
   youtubeActive=true;
@@ -278,20 +344,36 @@ export async function startYoutubeUpload(id,input) {
       project.youtubeUpload.message='Waiting for YouTube processing';
     }
   };
-  void uploadYoutube({projectId:id,videoFile:proof.files.video,thumbnailFile:proof.files.thumbnail,sha256:proof.sha256,
-    title:project.seo.title,description:project.seo.description,tags:project.seo.tags,format:project.format,
-    selfDeclaredMadeForKids:audience.madeForKids,containsSyntheticMedia:audience.synthetic,visibility:input.visibility,
+  const operation=uploadYoutube({...uploadInput(project,input),visibility:input.visibility,
+    ...(automatic?{transport:'python',automationMode:UNIVERSAL_STUDIO}:{}),
     approvedForRelease:releasing && input.reviewed===true,publishAt:input.publishAt,existingVideoId:prior?.videoId,onProgress,
   }).then(receipt=>{
     project.youtubeUpload=savedYoutubeUpload(audience,receipt);
   },error=>{
     project.youtubeUpload={...audience,state:'failed',receipt:prior,message:sanitizeError(error)};
-  }).finally(()=>{youtubeActive=false;save();});
+  }).finally(()=>{youtubeActive=false;activeUpload=null;save();});
+  activeUpload=operation;
+  if(automatic) await operation;
   return project.youtubeUpload;
 }
 
 function sanitizeError(error) {
   return (error?.message || 'Unexpected project error.').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').slice(0,950);
+}
+
+function learnerQa(audit) {
+  return {status:audit.passed?'pass':'fail',codes:audit.checks.filter(check=>!check.passed)
+    .map(check=>check.name.toLowerCase().replace(/[^a-z0-9]+/g,'-'))};
+}
+
+async function recordLearning(project,evidence) {
+  if(!project.learningRunId) return;
+  try {
+    await learner.record(project,{runId:project.learningRunId,...evidence});
+    delete project.learningNotice;
+  } catch {
+    project.learningNotice='The learner could not save this run.';
+  }
 }
 
 async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto') {
@@ -306,13 +388,15 @@ async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto
   return {...plan,productionMode};
 }
 
-async function prepareProduction(project, work, job, emit) {
+async function prepareProduction(project, work, job, emit, evidence) {
   const treatment=productionChoice(project.prompt,project.sourceMode);
   if (job.refreshAssets || !project.productionMode) {
     const plan=await resolveProductionPrompt(project.prompt,project.formatChoice,project.sourceMode,project.modeChoice);
     Object.assign(project,{species:null,...plan});
   }
   project.trend=trends();
+  const suggestion=await learner.recommend(project).catch(()=>null);
+  evidence.search={queries:project.visualQueries,skipped:true,hits:0,attempted:0,discovery:[]};
   const assetSettings=settings();
   let percent=5;
   const options={
@@ -320,9 +404,25 @@ async function prepareProduction(project, work, job, emit) {
   };
   let sourceGap;
   let visuals={photos:[],clips:[],alternates:[]};
+  const search=async (queries=project.visualQueries,refresh=job.refreshAssets)=>{
+    evidence.search.skipped=false;
+    evidence.search.queries=[...new Set([...(evidence.search.queries??[]),...(queries??[])])];
+    try {
+      const assets=await prepareAssets({...project,visualQueries:queries},
+        {...assetSettings,xenocanto:assetSettings.xenoCanto},{...options,refresh});
+      evidence.search.hits+=(assets.photos?.length??0)+(assets.clips?.length??0);
+      evidence.search.discovery.push(...(assets.discovery??[]));
+      evidence.search.attempted+=assets.discovery?.length??1;
+      return assets;
+    } catch(error) {
+      evidence.search.attempted++;
+      evidence.search.discovery.push(...(error.discovery??[]));
+      throw error;
+    }
+  };
   if (project.productionMode===WILDLIFE_YOUTUBE) {
     try {
-      const assets=await prepareAssets(project,{...assetSettings,xenocanto:assetSettings.xenoCanto},options);
+      const assets=await search();
       if(project.species && !assets.call && wantsRecordedSound(project.prompt)) {
         throw sourceMatchError('No verified recording matched the requested '+project.species.common+' sound.');
       }
@@ -331,13 +431,32 @@ async function prepareProduction(project, work, job, emit) {
     } catch (error) {
       if (treatment==='recorded' || !isMissingSource(error)) throw error;
       sourceGap=error.message;
+      evidence.failures.push(classifyLearnerFailure(error));
       visuals.photos=error.verifiedPhotos ?? [];
     }
   }
   emit(52,sourceGap?'Creating an illustrated version with original audio':'Writing and illustrating the scenes');
   const generatedPlan=await createCreativePlan(project);
   if (project.productionMode===UNIVERSAL_STUDIO && project.sourceMode!=='illustrated' && !generatedPlan.fictional) {
-    visuals=await prepareAssets(project,assetSettings,options);
+    try {
+      visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries);
+    } catch(error) {
+      if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
+      evidence.failures.push('provider-unavailable');
+    }
+    if(!visuals.photos.length) {
+      evidence.failures.push('visual-no-match');
+      if(suggestion?.recoveryQueries?.length) {
+        emit(56,'Trying a simpler licensed image search');
+        evidence.recoveries.push('query-simplification','asset-retry');
+        try {
+          visuals=await search(suggestion.recoveryQueries,true);
+        } catch(error) {
+          if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
+          evidence.failures.push('provider-unavailable');
+        }
+      }
+    }
     if(!visuals.photos.length) {
       sourceGap='No verified photographs matched the brief. The video uses original graphics.';
     }
@@ -347,9 +466,14 @@ async function prepareProduction(project, work, job, emit) {
     generatedPlan.narration=false;
   }
   emit(62,generatedPlan.narration===false?'Creating the original soundtrack':'Preparing scene narration and music');
-  const mix=await createCreativeAudio(project,generatedPlan,work);
+  const mix=await createCreativeAudio(project,generatedPlan,work,{voice:suggestion?.voice??{}});
+  evidence.failures.push(...mix.failures);
+  evidence.recoveries.push(...mix.recoveries);
   const generatedAudio={mode:mix.audioMode,narration:mix.audioMode==='synthetic-narration-and-score',
-    voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings};
+    voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings,
+    rate:mix.rate,tempo:mix.tempo,music:mix.music};
+  evidence.narration=generatedAudio;
+  evidence.music=mix.music;
   return {assets:{...visuals,generatedPlan,generatedAudio,sourceGap},mix};
 }
 
@@ -367,11 +491,13 @@ async function processJobs() {
         project.progress = Math.max(project.progress, Math.round(progress));
         project.message = message;
       };
+      const evidence={failures:[],recoveries:[]};
       try {
         await mkdir(work,{recursive:true});
         emit(3,'Starting ' + status);
         if (job.action === 'prepare') {
-          const {assets,mix}=await prepareProduction(project,work,job,emit);
+          project.learningRunId=randomUUID();
+          const {assets,mix}=await prepareProduction(project,work,job,emit,evidence);
           const publicDir = path.join(root,'public/cache',project.id);
           await mkdir(publicDir,{recursive:true});
           await copyFile(mix.preview,path.join(publicDir,'preview.m4a'));
@@ -380,6 +506,7 @@ async function processJobs() {
           project.seo = seoFor(project,project.assets);
           emit(77,'Making the thumbnail');
           project.thumbnailUrl = await thumbnail(project,work);
+          await recordLearning(project,{...evidence,status:'prepared',qa:{status:'pending'}});
         } else if (job.action === 'swap') {
           emit(25,'Changing the first verified photograph');
           const {photos,alternates = []} = project.assets;
@@ -393,7 +520,11 @@ async function processJobs() {
           project.seo = seoFor(project,project.assets);
           project.thumbnailUrl = await thumbnail(project,work);
         } else {
+          project.learningRunId??=randomUUID();
           project.export = await exportProject(project,work,emit);
+          emit(97,'Auditing the final MP4');
+          project.mediaQa=await auditRenderedMedia(project.export,root);
+          await recordLearning(project,{status:'rendered',qa:learnerQa(project.mediaQa)});
           if(job.openOutput) {
             try {await openOutputFolder(project.export.files);}
             catch {project.export.openOutputError='The export was saved. Windows could not open the folder.';}
@@ -401,6 +532,10 @@ async function processJobs() {
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
         emit(100,job.action === 'render' ? 'Exported and verified on Desktop' : 'Ready to preview or export');
+        if(job.action==='render' && project.automaticUpload?.state==='queued') {
+          save();
+          void finishAutomaticUpload(project);
+        }
         if(job.action==='prepare' && project.renderAfterPrepare){
           project.renderAfterPrepare=false;
           enqueue(project,'render',{openOutput:project.openAfterRender});
@@ -409,6 +544,7 @@ async function processJobs() {
         project.status = 'failed';
         project.error = sanitizeError(error);
         project.message = 'Project paused after an error';
+        await recordLearning(project,{...evidence,status:'failed',failures:[...evidence.failures,classifyLearnerFailure(error)]});
         console.error('[Western Wildlife Studio]',project.id,project.error);
       }
       save();

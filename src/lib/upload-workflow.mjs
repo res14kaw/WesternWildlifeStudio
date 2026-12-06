@@ -1,0 +1,58 @@
+import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {createReadStream,existsSync} from 'node:fs';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {binaries} from './media.mjs';
+import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+
+const execute=promisify(execFile);
+
+export function automaticUploadRequest(input,productionMode) {
+  if(input==null) return null;
+  if(productionMode!==UNIVERSAL_STUDIO) throw new Error('Automatic uploads are available only in Universal Studio.');
+  if(!['private','dry-run'].includes(input.mode)) throw new Error('Choose private upload or dry run.');
+  const {mode,selfDeclaredMadeForKids,containsSyntheticMedia}=input;
+  if(typeof selfDeclaredMadeForKids!=='boolean'||typeof containsSyntheticMedia!=='boolean') {
+    throw new Error('Choose the audience and realistic synthetic media settings for this video.');
+  }
+  return {mode,selfDeclaredMadeForKids,containsSyntheticMedia,state:'queued'};
+}
+
+export async function verifyUploadFile(proof) {
+  const sha=createHash('sha256');
+  for await (const bytes of createReadStream(proof.files.video)) sha.update(bytes);
+  if (sha.digest('hex')!==proof.sha256) throw new Error('The current MP4 no longer matches its render receipt.');
+}
+
+export async function auditRenderedMedia(proof,root=process.cwd()) {
+  if(!proof?.fullDecode||!proof.files?.video||!proof.files?.receipt||!proof.sha256) {
+    return {passed:false,checks:[{name:'Render receipt',passed:false,detail:'A complete Remotion export is required.'}]};
+  }
+  const venv=path.join(root,'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+  const python=process.env.WWS_AUDIT_PYTHON || (existsSync(venv)?venv:
+    (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
+  const {ffmpeg,ffprobe}=binaries();
+  const args=[path.join(root,'scripts','studio_auditor.py'),'--media',proof.files.video,'--receipt',proof.files.receipt,
+    '--ffmpeg',ffmpeg,'--ffprobe',ffprobe];
+  let stdout;
+  try {
+    ({stdout}=await execute(python,args,{windowsHide:true,timeout:720000,maxBuffer:256*1024}));
+  } catch (error) {
+    stdout=error.stdout;
+  }
+  try {
+    const audit=JSON.parse(stdout);
+    if(!Array.isArray(audit.checks)||typeof audit.passed!=='boolean') throw new Error('invalid report');
+    if(audit.passed&&(audit.sha256!==proof.sha256||audit.compositionId!==proof.compositionId)) {
+      return {passed:false,checks:[{name:'Render identity',passed:false,detail:'Audit identity differs from the Studio export.'}]};
+    }
+    return audit;
+  } catch {
+    return {passed:false,checks:[{name:'Media auditor',passed:false,detail:'The media auditor did not return a valid result.'}]};
+  }
+}
+
+export function auditFailure(audit) {
+  return (audit?.checks ?? []).filter(check=>!check.passed).map(check=>check.name).slice(0,4).join(', ')||'media verification';
+}

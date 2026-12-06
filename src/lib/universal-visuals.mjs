@@ -461,20 +461,33 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     }
     found.push({provider:'DuckDuckGo Commons discovery',kind:'photo',query:primary,...result});
   }
-  const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets).filter(matches));
-  const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets));
+  const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets).filter(matches)).slice(0,12);
+  const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets)).slice(0,3);
   const verifyClip=async ()=>{
-    for(const candidate of clips.slice(0,3)){
+    for(const candidate of clips){
       const verified=await tools.validate([candidate],'clip',1);
       if(verified.length)return verified;
     }
     return [];
   };
   const [verifiedPhotos,verifiedClips] = await Promise.all([
-    tools.validate(photos.slice(0,12),'photo',4),verifyClip(),
+    tools.validate(photos,'photo',4),verifyClip(),
   ]);
+  const checked={photo:new Set(photos.map(item=>item.mediaUrl)),clip:new Set(clips.map(item=>item.mediaUrl))};
+  const verified={
+    photo:new Set(verifiedPhotos.map(item=>item.mediaUrl)),
+    clip:new Set(verifiedClips.map(item=>item.mediaUrl)),
+  };
+  const exhausted={photo:verifiedPhotos.length<4,clip:verifiedClips.length===0};
   return {photos:verifiedPhotos,clips:verifiedClips,
-    discovery:found.map(({provider,kind,query,assets,state})=>({provider,kind,query,possibleMatches:assets.length,state})),
+    discovery:found.map(({provider,kind,query,assets,state})=>{
+      const matching=kind==='photo'?assets.filter(matches):assets;
+      const hits=new Set(matching.filter(item=>verified[kind].has(item.mediaUrl)).map(item=>item.mediaUrl));
+      // A result outside the bounded validation set has no measured outcome.
+      const complete=state==='searched' && (!matching.length ||
+        (exhausted[kind] && matching.every(item=>checked[kind].has(item.mediaUrl))));
+      return {provider,kind,query,possibleMatches:assets.length,state,verifiedMatches:hits.size||(complete?0:null)};
+    }),
   };
 }
 

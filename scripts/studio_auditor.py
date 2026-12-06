@@ -32,8 +32,10 @@ try:
         source_fingerprint,
         source_paths,
     )
+    from .media_audit import audit_media
 except ImportError:  # Direct script execution from VS Code's task.
     from auto_github_backup import SECRET_PATTERNS, backup_project, source_fingerprint, source_paths
+    from media_audit import audit_media
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDERS = {
@@ -490,12 +492,26 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--watch", action="store_true")
+    mode.add_argument("--media", type=Path, help="Run technical upload QA on one local MP4.")
+    parser.add_argument("--receipt", type=Path, help="Render receipt for --media.")
+    parser.add_argument("--ffmpeg", help="FFmpeg executable for --media.")
+    parser.add_argument("--ffprobe", help="FFprobe executable for --media.")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--interval", type=float, default=2.0)
     parser.add_argument("--debounce", type=float, default=3.0)
     parser.add_argument("--no-backup", action="store_true")
     parser.add_argument("--skip-network", action="store_true")
     args = parser.parse_args()
+    if args.media:
+        if not args.receipt:
+            parser.error("--receipt is required with --media")
+        outcome = audit_media(
+            args.media, args.receipt, args.root, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe
+        )
+        print(json.dumps(outcome))
+        return 0 if outcome["passed"] else 1
+    if args.receipt or args.ffmpeg or args.ffprobe:
+        parser.error("--receipt, --ffmpeg and --ffprobe require --media")
     if args.interval < 0.2 or args.debounce < 0:
         parser.error("interval must be >= 0.2 seconds and debounce must be nonnegative")
     try:

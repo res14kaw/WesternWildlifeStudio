@@ -12,6 +12,7 @@ const rate = 24000;
 const scoreChords = [[0, 4, 7], [-3, 0, 4], [-5, 0, 3], [-5, -1, 2]];
 const tau = Math.PI * 2;
 const ffargs = ['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-y', '-threads', '2'];
+const ducking = Object.freeze({threshold:.038,ratio:8,attack:18,release:360,bedGainDb:-9,targetLufs:-14});
 
 function waveHeader(dataLength) {
   const header = Buffer.alloc(44);
@@ -78,10 +79,12 @@ const speechCommand = Buffer.from([
   'Add-Type -AssemblyName System.Speech',
   '$synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()',
   'try {',
-  "  $voice = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'en' } | Select-Object -First 1",
+  "  $voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'en' }",
+  "  $voice = $voices | Where-Object { $_.VoiceInfo.Name -eq $env:WWS_CREATIVE_VOICE } | Select-Object -First 1",
+  '  if (-not $voice) { $voice = $voices | Select-Object -First 1 }',
   "  if (-not $voice) { throw 'No enabled English voice.' }",
   '  $synth.SelectVoice($voice.VoiceInfo.Name)',
-  '  $synth.Rate = 0',
+  '  $synth.Rate = [int]$env:WWS_CREATIVE_RATE',
   '  $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:WWS_CREATIVE_NARRATION_MANIFEST | ConvertFrom-Json',
   '  foreach ($cue in $manifest) {',
   '    $synth.SetOutputToWaveFile($cue.destination)',
@@ -92,14 +95,14 @@ const speechCommand = Buffer.from([
   '} finally { $synth.Dispose() }',
 ].join('\n'), 'utf16le').toString('base64');
 
-async function edgeSpeech(cues, work) {
-  if (process.env.WWS_OFFLINE_TTS === '1') return null;
+async function edgeSpeech(cues, work, preset) {
   const venv = path.join(process.cwd(), '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   const python = process.env.WWS_TTS_PYTHON || (existsSync(venv) ? venv :
     (process.env.WWS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')));
-  const voice = process.env.WWS_EDGE_VOICE || 'en-US-EmmaMultilingualNeural';
+  const learnedVoice=preset.provider==='edge-tts'&&/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/.test(preset.voiceName)?preset.voiceName:'';
+  const voice = process.env.WWS_EDGE_VOICE || learnedVoice || 'en-US-EmmaMultilingualNeural';
   const manifest = path.join(work, 'edge-narration.json');
-  await writeFile(manifest, JSON.stringify({voice, scenes:cues.map(({text}) => text)}), 'utf8');
+  await writeFile(manifest, JSON.stringify({voice,rate:preset.rate,scenes:cues.map(({text}) => text)}), 'utf8');
   try {
     const {stdout} = await execute(python, [path.join(process.cwd(), 'scripts/edge_narration.py'), manifest], {
       windowsHide:true, timeout:26000, maxBuffer:128 * 1024,
@@ -111,31 +114,33 @@ async function edgeSpeech(cues, work) {
       await run(ffmpeg, [...ffargs, '-i', path.join(work, 'edge-' + index + '.mp3'), '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', cue.destination], {timeout:12000});
       cue.words = marks[index];
     }
-    return {voiceName:voice, voiceProvider:'edge-tts'};
+    return {voiceName:voice,voiceProvider:'edge-tts',rate:preset.rate};
   } catch {
     return null;
   }
 }
 
-async function offlineSpeech(cues, work) {
+async function offlineSpeech(cues, work, preset) {
+  for (const cue of cues) delete cue.words;
   try {
     if (process.platform !== 'win32') {
       for (const cue of cues) {
-        await execute('espeak-ng', ['-w', cue.destination, '--', cue.text], {timeout:10000});
+        await execute('espeak-ng', ['-s',String(Math.round(175*(1+preset.rate/100))),'-w',cue.destination,'--',cue.text], {timeout:10000});
       }
-      return {voiceName:'eSpeak NG', voiceProvider:'espeak-ng'};
+      return {voiceName:'eSpeak NG',voiceProvider:'espeak-ng',rate:preset.rate};
     }
     if (!process.env.SystemRoot) return null;
     const manifest = path.join(work, 'narration-input.json');
     await writeFile(manifest, JSON.stringify(cues), 'utf8');
     const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const {stdout} = await execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', speechCommand], {
-      env: {...process.env, WWS_CREATIVE_NARRATION_MANIFEST: manifest},
+      env: {...process.env,WWS_CREATIVE_NARRATION_MANIFEST:manifest,WWS_CREATIVE_VOICE:String(preset.voiceName||''),
+        WWS_CREATIVE_RATE:String(Math.round(preset.rate/10))},
       windowsHide: true,
       timeout: 25000,
       maxBuffer: 32 * 1024,
     });
-    return {voiceName:stdout.trim(), voiceProvider:'windows-sapi'};
+    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10};
   } catch {
     return null;
   }
@@ -166,17 +171,38 @@ function wordTimings(cue, oldMs) {
   });
 }
 
-async function createNarration(project, plan, work) {
+async function createNarration(project, plan, work, voice) {
   const windowSeconds = sceneWindow(project);
   const cues = plan.scenes.map((scene,index) => ({
     text:String(scene.narration || scene.caption || scene.heading).trim().slice(0,500),
     destination:path.join(work, 'narration-' + index + '.wav'),
   }));
   const useVoice = plan.narration !== false && !/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i.test(project.prompt ?? '');
-  const empty = {cues:[],sceneTimings:buildSceneTimings(windowSeconds, cues)};
+  const empty = {cues:[],sceneTimings:buildSceneTimings(windowSeconds,cues),failures:[],recoveries:[]};
   if (!useVoice) return empty;
-  const provider = await edgeSpeech(cues, work) ?? await offlineSpeech(cues, work);
-  if (!provider) return empty;
+  const preset={...voice,rate:Number.isFinite(voice.rate)?Math.max(-20,Math.min(20,Math.round(voice.rate))):0};
+  const offline=process.env.WWS_OFFLINE_TTS==='1';
+  const offlineFirst=offline||['windows-sapi','espeak-ng'].includes(preset.provider);
+  let provider;
+  if (offlineFirst) {
+    provider=await offlineSpeech(cues,work,preset);
+    if (!provider&&!offline) {
+      empty.failures.push('tts-unavailable');
+      empty.recoveries.push('switch-tts-provider');
+      provider=await edgeSpeech(cues,work,preset);
+    }
+  } else {
+    provider=await edgeSpeech(cues,work,preset);
+    if (!provider) {
+      empty.failures.push('tts-unavailable');
+      empty.recoveries.push('switch-tts-provider');
+      provider=await offlineSpeech(cues,work,preset);
+    }
+  }
+  if (!provider) {
+    if(!empty.failures.length) empty.failures.push('tts-unavailable');
+    return empty;
+  }
 
   const durations = await Promise.all(cues.map(cue => milliseconds(cue.destination)));
   const speechBudget = narrationBudgetMs(windowSeconds, cues.length);
@@ -192,7 +218,7 @@ async function createNarration(project, plan, work) {
   }
   const sceneTimings = buildSceneTimings(windowSeconds, cues);
   for (const [index,cue] of cues.entries()) cue.offset = sceneTimings[index].voiceStartMs;
-  return {...provider,cues,sceneTimings};
+  return {...empty,...provider,cues,sceneTimings,tempo};
 }
 
 async function mixScore(score, scoreSeconds, narration, duration, work) {
@@ -202,7 +228,7 @@ async function mixScore(score, scoreSeconds, narration, duration, work) {
   const fade = Math.min(0.35, duration * 0.1);
   const filters = [
     '[0:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration=' + duration
-      + ',volume=' + (cues.length ? '-9dB' : '0dB')
+      + ',volume=' + (cues.length ? ducking.bedGainDb : 0) + 'dB'
       + ',afade=t=in:d=' + fade + ',afade=t=out:st=' + (duration - fade) + ':d=' + fade + '[score]',
   ];
   for (const [index, cue] of cues.entries()) {
@@ -215,7 +241,7 @@ async function mixScore(score, scoreSeconds, narration, duration, work) {
     const voices = cues.map((_, index) => '[voice' + index + ']').join('');
     filters.push(voices + 'amix=inputs=' + cues.length + ':normalize=0:duration=longest,apad,atrim=duration='
       + duration + ',asplit[sidechain][narration]');
-    filters.push('[score][sidechain]sidechaincompress=threshold=0.038:ratio=8:attack=18:release=360[ducked]');
+    filters.push(`[score][sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
     filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=first[program]');
   }
   filters.push((cues.length ? '[program]' : '[score]') + 'alimiter=limit=0.78:level=disabled[out]');
@@ -234,14 +260,14 @@ async function mixScore(score, scoreSeconds, narration, duration, work) {
   return balanceProgram(normalized, work);
 }
 
-export async function createCreativeAudio(project, plan, work) {
+export async function createCreativeAudio(project, plan, work, {voice={}} = {}) {
   const duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error('The soundtrack requires a valid video duration.');
   await mkdir(work, {recursive: true});
   const score = path.join(work, 'generated-score.wav');
   const [scoreLength, narration] = await Promise.all([
     writeScore(plan, score),
-    createNarration(project, plan, work),
+    createNarration(project, plan, work, voice),
   ]);
   const mixed = await mixScore(score, scoreLength, narration, duration, work);
   const preview = path.join(work, 'creative-preview.m4a');
@@ -260,8 +286,10 @@ export async function createCreativeAudio(project, plan, work) {
     return Number((peak / 32768).toFixed(4));
   });
   const hasNarration = narration.cues.length > 0;
-  return {mixed, preview, waveform, waveformDurationSeconds, sceneTimings:narration.sceneTimings,
+  return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,
+    failures:narration.failures,recoveries:narration.recoveries,
+    music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration},
     audioMode: hasNarration ? 'synthetic-narration-and-score' : 'generated-score',
-    ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider} : {}),
+    ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider,rate:narration.rate,tempo:narration.tempo} : {}),
   };
 }
