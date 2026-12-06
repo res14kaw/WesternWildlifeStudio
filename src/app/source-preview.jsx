@@ -2,7 +2,8 @@
 
 import {useMemo,useState} from 'react';
 import {formatClock} from '../lib/wildlife.mjs';
-import {externalSourceUrl,localSourceUrl,sourcePreviewFor} from './source-preview.mjs';
+import {externalSourceUrl,sourcePreviewFor} from './source-preview.mjs';
+import {previewPlaybackUrl} from '../video/preview-media.mjs';
 import './source-preview.css';
 
 function seekFragment(start,end) {
@@ -23,12 +24,18 @@ function SourceCredits({asset}) {
 }
 
 function SourceVisual({item}) {
-  const safeUrl=localSourceUrl(item.asset?.url);
-  if(!safeUrl) return <p className="source-preview-notice">No cached visual is available to preview.</p>;
+  const safeUrl=previewPlaybackUrl(item.asset?.url);
+  const [failed,setFailed]=useState(false);
+  const reportFailure=event=>{
+    console.error('[Studio source preview] Cached visual playback failed.',{type:item.visual,mediaCode:event.currentTarget.error?.code});
+    setFailed(true);
+  };
+  if(!safeUrl) return <p className="source-preview-notice" role="alert" data-testid="source-preview-error">No cached visual is available to preview.</p>;
   return <div className="source-preview-visual">
-    {item.visual==='video'?<video data-source-preview-asset="video" src={safeUrl+seekFragment(item.sourceStart,item.sourceEnd)}
-      preload="metadata" controls muted playsInline aria-label={item.asset.label||item.type}/>:
-      <img data-source-preview-asset="image" src={safeUrl} alt={item.asset.label||item.type} loading="lazy"/>}
+    {failed?<p className="source-preview-notice" role="alert" data-testid="source-preview-error">The cached visual could not be opened.</p>:
+      item.visual==='video'?<video data-source-preview-asset="video" src={safeUrl+seekFragment(item.sourceStart,item.sourceEnd)}
+        preload="metadata" controls muted playsInline aria-label={item.asset.label||item.type} onError={reportFailure}/>:
+        <img data-source-preview-asset="image" src={safeUrl} alt={item.asset.label||item.type} loading="lazy" onError={reportFailure}/>}
     <div>
       <strong>{item.type}</strong>
       {item.asset.visualNote && <p>{item.asset.visualNote}</p>}
@@ -38,15 +45,26 @@ function SourceVisual({item}) {
   </div>;
 }
 
+function SourceAudio({url,label,recording=label}) {
+  const [failed,setFailed]=useState(false);
+  if(!url||failed) return <p className="source-preview-notice" role="alert" data-testid="source-preview-error">
+    {label} could not be opened from the local cache.
+  </p>;
+  return <audio data-source-recording={recording} src={url} controls preload="none" aria-label={label}
+    onError={event=>{
+      console.error('[Studio source preview] Cached audio playback failed.',{mediaCode:event.currentTarget.error?.code});
+      setFailed(true);
+    }}/>;
+}
+
 function Recording({label,asset,maxCallSeconds}) {
-  const url=localSourceUrl(asset.url);
+  const url=previewPlaybackUrl(asset.url);
   const start=label==='Species recording'&&Number.isFinite(asset.offset)&&asset.offset>0?asset.offset:null;
   const excerpt=start===null?'':seekFragment(start,start+maxCallSeconds);
   return <li className="source-preview-recording">
     <strong>{label}</strong>
     {asset.label && <p>{asset.label}</p>}
-    {url?<audio data-source-recording={label} src={url+excerpt} controls preload="none" aria-label={label}/>:
-      <p className="source-preview-notice">The recording is unavailable in the local cache.</p>}
+    <SourceAudio url={url?url+excerpt:null} label={label}/>
     <SourceCredits asset={asset}/>
   </li>;
 }
@@ -60,7 +78,8 @@ export default function SourcePreview({project,busy=false,onReplace}) {
   const row=preview.rows.find(item=>item.id===selected)??preview.rows[0];
   const candidate=row?.choices.find(item=>item.key===replacement);
   const canReplace=typeof onReplace==='function'&&project.status==='ready'&&!project.youtubeUpload?.receipt?.videoId;
-  const mixSource=preview.mix+(preview.universal&&row?seekFragment(row.start,row.end):'');
+  const mixUrl=previewPlaybackUrl(preview.mix);
+  const mixSource=mixUrl?mixUrl+(preview.universal&&row?seekFragment(row.start,row.end):''):null;
 
   function selectSource(event) {
     setSelected(event.target.value);
@@ -102,7 +121,7 @@ export default function SourcePreview({project,busy=false,onReplace}) {
     {!row&&!preview.warnings.length&&<p className="source-preview-notice">This project has no cached visuals.</p>}
     {preview.mix&&<div className="source-preview-mix">
       <strong>{preview.mixLabel}{preview.universal&&row?' for this scene':''}</strong>
-      <audio key={mixSource} data-source-recording="mix" src={mixSource} controls preload="none" aria-label={preview.mixLabel}/>
+      <SourceAudio key={mixSource} url={mixSource} recording="mix" label={preview.mixLabel}/>
     </div>}
     {preview.tracks.length>0&&<ul className="source-preview-recordings" aria-label="Original recordings">
       {preview.tracks.map(item=><Recording key={item.asset.url} {...item} maxCallSeconds={project.format==='short'?12:16}/>)}

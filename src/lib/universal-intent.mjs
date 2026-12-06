@@ -1,5 +1,5 @@
 import {requestedLocationMatch} from './geography.mjs';
-import {inferProductionMode,maleDeerSubjectName,requestedProductionMode,UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {inferProductionMode,maleDeerSubjectName,requestedProductionMode,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,withoutFieldAudioSuffix} from './production-mode.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -209,15 +209,18 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const sceneDetails=[scenicTerrain,sceneWeather,sceneTime,season,location?.label].filter(Boolean);
   const uniqueDetails=sceneDetails.filter(item=>!context?.toLowerCase().includes(item.toLowerCase()));
   const setting=distinct([context,...uniqueDetails],4).join(' · ');
-  const queryPlan=selectQueries({full:scene,subject:primarySubject,setting,location,audioKind,audioContext,style});
   const intent = {
     prompt:raw,kind:'topic',subject:titleCase(deerFocus?scene.replace(/\blife\s+a\s+male deer\b/iu,'life of a male deer'):scene),
     primarySubject,setting,location,
-    season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,...queryPlan,
+    season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,
   };
   const productionMode=mode==='auto'?inferProductionMode(intent):mode;
+  if(productionMode===WILDLIFE_YOUTUBE&&wantsAnimalRecording(raw,primarySubject)) {
+    intent.primarySubject=withoutFieldAudioSuffix(primarySubject)||primarySubject;
+  }
+  const queryPlan=selectQueries({full:scene,subject:intent.primarySubject,setting,location,audioKind,audioContext,style});
   const display=runtime(timing,raw,productionMode,deerFocus);
   const sixtyFrames=/\b(?:60\s*(?:fps|frames? per second)|1080p\s*60)\b/i.test(raw);
   const frameRate=productionMode===UNIVERSAL_STUDIO&&(display.format==='short'||sixtyFrames)?60:30;
-  return {...intent,...display,frameRate,productionMode};
+  return {...intent,...queryPlan,...display,frameRate,productionMode};
 }

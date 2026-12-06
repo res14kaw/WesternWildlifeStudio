@@ -3,13 +3,14 @@ import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {verifyReviewWorkspace} from './review-proof.mjs';
 import {verifyCalendarWorkspace,verifyRenderResume} from './production-proof.mjs';
+import {verifyCoyoteWorkspace} from './coyote-proof.mjs';
 
 export async function saveDesktopProof(file,proof) {
   await mkdir(path.dirname(file),{recursive:true});
   await writeFile(file,JSON.stringify(proof,null,2)+'\n');
 }
 
-export async function runDesktopProof(window,mode,details) {
+export async function runDesktopProof(window,mode,details,proofFile) {
   const evaluate=code=>window.webContents.executeJavaScript(code,true);
   const call=(route,body)=>evaluate(`window.studio.request(${JSON.stringify(route)},${JSON.stringify(body)})`);
   const health=await call('health');
@@ -23,6 +24,11 @@ export async function runDesktopProof(window,mode,details) {
   }
   const before=await call('studio');
   const proof={...details,ui:window.webContents.getURL(),health,projects:before.projects.length};
+  if(['coyote','coyote-preview','coyote-review'].includes(mode)) {
+    await mkdir(path.dirname(proofFile),{recursive:true});
+    const coyote=await verifyCoyoteWorkspace({evaluate,call,projects:before.projects,mode,proofFile});
+    return {...proof,coyote,passed:true};
+  }
   if(mode==='review') return {...proof,media:await verifyReviewWorkspace(evaluate,before.projects),passed:true};
   if(mode==='calendar') return {...proof,calendar:await verifyCalendarWorkspace(evaluate,call,before.projects,health.workspace),passed:true};
   if(['resume-prepare','checkpoint','resume'].includes(mode)) {

@@ -1,7 +1,7 @@
 import {habitatFocus,requestedLocationMatch,termPattern} from './geography.mjs';
 import {matchScore,normalizedName,resolveTaxon} from './taxon.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
-import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {UNIVERSAL_STUDIO,withoutFieldAudioSuffix} from './production-mode.mjs';
 
 export const roster = [
   ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle|eagle|eagles','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
@@ -66,9 +66,9 @@ function readBrief(prompt, requestedFormat) {
   const alternative=sceneSuffix?normalizedName(sceneSuffix[1].replace(/\b(based|filmed|recorded|set|in|near|from)\b/gi,' ')):core;
   // Keep biological words in a first lookup candidate. "Singing cisticola"
   // must not become "cisticola" just because singing can also describe audio.
-  const literal=normalizedName(untimed.replace(commandWords,' ').replace(seasonPhrase?.[0]??'',' ')
+  const literal=withoutFieldAudioSuffix(normalizedName(untimed.replace(commandWords,' ').replace(seasonPhrase?.[0]??'',' ')
     .replace(/\b(based|filmed|recorded|set|in|near|from)\b/gi,' ')
-    .replace(/(?:\s+(?:sounds?|calls?|calling|howls?|howling|chirps?|chirping|singing|relaxing|relaxation|calming|soothing|ambient|asmr|footage))+\s*$/i,''));
+    .replace(/(?:\s+(?:relaxing|relaxation|calming|soothing|ambient|asmr|footage))+\s*$/i,'')));
   return {raw,location,format,durationSeconds,vibe,season,core,alternative,literal};
 }
 

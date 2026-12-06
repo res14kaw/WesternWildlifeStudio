@@ -27,3 +27,20 @@ test('createMix produces a nonempty crossfaded bed and repeats it only to the re
     await rm(directory, {recursive: true, force: true});
   }
 });
+
+test('a wildlife preview keeps synchronized audio beyond the former 90-second limit', {timeout: 45000}, async () => {
+  const directory=await mkdtemp(join(tmpdir(),'wws-long-audio-mix-test-'));
+  try {
+    const source=join(directory,'source.wav');
+    await run(binaries().ffmpeg,['-nostdin','-v','error','-f','lavfi','-i',
+      'sine=frequency=983:sample_rate=44100:duration=4.25','-af','volume=3',source]);
+    const {preview,waveform,waveformDurationSeconds}=await createMix({format:'long',durationSeconds:96},
+      {ambience:{path:source,duration:4.25}},directory);
+    const output=await probe(preview);
+    assert.equal(Number(output.format.duration),96);
+    assert.equal(waveformDurationSeconds,96);
+    assert.ok(waveform.slice(-10).every(peak=>peak>0));
+  } finally {
+    await rm(directory,{recursive:true,force:true});
+  }
+});

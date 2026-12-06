@@ -17,8 +17,8 @@ import {createCreativeAudio} from './creative-audio.mjs';
 import {createFinalReview,hasCompleteFinalReview} from './final-review.mjs';
 import {updatePostingCalendar} from './posting-calendar.mjs';
 import {
-  isMaleDeerSubject,productionChoice,requestedProductionMode,
-  sourceMatchError,UNIVERSAL_STUDIO,wantsRecordedSound,WILDLIFE_YOUTUBE,
+  explicitlyRequestsAnimalRecording,isMaleDeerSubject,isScriptedPrompt,productionChoice,requestedProductionMode,
+  requiresWildlifeSubjectAudio,sourceMatchError,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,
 } from './production-mode.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
@@ -297,6 +297,9 @@ export async function projectAction(id, action, input={}) {
     return enqueue(project,'render',{openOutput:project.openAfterRender});
   }
   if (action === 'reprepare') {
+    if(project.status==='finished'||project.export||project.youtubeUpload?.receipt?.videoId) {
+      throw new Error('Create a new project to rebuild a video that already has an export or YouTube receipt.');
+    }
     if(input.reviewFirst===true && !active.has(project.status)) project.renderAfterPrepare=false;
     return enqueue(project,'prepare',{refreshAssets:input.refreshAssets!==false,reparse:true});
   }
@@ -492,10 +495,13 @@ async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto
     const universal=intent.productionMode===UNIVERSAL_STUDIO?intent:parseOpenIntent(prompt,format,UNIVERSAL_STUDIO);
     const explicitIllustration=sourceMode==='illustrated'||/\b(?:animated|animation|cartoon|fiction(?:al)?|imaginary|illustrated)\b/i.test(prompt);
     const requiresSubjectVisuals=treatment==='recorded'||(!explicitIllustration&&isMaleDeerSubject(prompt));
-    return {...universal,requiresSubjectVisuals,title:universal.subject,chapters:[]};
+    const requiresSubjectAudio=explicitlyRequestsAnimalRecording(prompt,universal.primarySubject)||
+      (!explicitIllustration&&!isScriptedPrompt(prompt,universal.primarySubject)&&wantsAnimalRecording(prompt,universal.primarySubject));
+    return {...universal,requiresSubjectVisuals,requiresSubjectAudio,title:universal.subject,chapters:[]};
   }
   const plan=await resolvePrompt(prompt,format);
-  return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:treatment==='recorded'};
+  return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:treatment==='recorded',
+    requiresSubjectAudio:requiresWildlifeSubjectAudio(plan,modeChoice)};
 }
 
 function mergeVisuals(first,second) {
@@ -547,11 +553,11 @@ async function prepareProduction(project, work, job, emit, evidence) {
   };
   if (project.productionMode===WILDLIFE_YOUTUBE) {
     const assets=await search();
-    if(project.species && !assets.call && wantsRecordedSound(project.prompt)) {
-      throw sourceMatchError('No verified recording matched the requested '+project.species.common+' sound.');
-    }
     emit(52,'Mixing and checking the source audio');
     return {assets,mix:await createMix(project,assets,work)};
+  }
+  if(project.requiresSubjectAudio) {
+    throw sourceMatchError('This brief requires a verified animal recording. Choose Wildlife YouTube to make a field-recording video with matching visuals. Universal Studio does not currently combine narration with a required animal recording.');
   }
   emit(52,'Writing the scenes');
   const generatedPlan=await createCreativePlan(project,{
@@ -678,17 +684,21 @@ async function processJobs() {
           project.export = await exportProject(project,work,emit);
           emit(97,'Auditing the final MP4');
           project.mediaQa=await auditRenderedMedia(project.export,root);
-          await recordLearning(project,{status:'finished',qa:learnerQa(project.mediaQa),
-            failures:project.mediaQa.passed?[]:['qa-failed']});
+          if(!project.mediaQa.passed) {
+            evidence.qa=learnerQa(project.mediaQa);
+            evidence.failures.push('qa-failed');
+            throw new Error('Final video failed media verification: '+auditFailure(project.mediaQa)+'. Check the Media QA details before retrying.');
+          }
+          await recordLearning(project,{status:'finished',qa:learnerQa(project.mediaQa)});
           if(job.openOutput) {
             try {await openOutputFolder(project.export.files);}
             catch {project.export.openOutputError='The export was saved. Windows could not open the folder.';}
           }
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
-        emit(100,job.action==='render'?(project.mediaQa.passed
-          ?project.productionMode===UNIVERSAL_STUDIO?'Exported and verified locally':'Exported and verified on Desktop'
-          :'Exported. Media QA requires attention.'):'Ready to preview or export');
+        emit(100,job.action==='render'?
+          (project.productionMode===UNIVERSAL_STUDIO?'Exported and verified locally':'Exported and verified on Desktop'):
+          'Preview prepared. Play it in Review, then render the final MP4.');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();
           queueAutomaticUpload(project);

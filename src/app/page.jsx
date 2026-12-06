@@ -352,6 +352,7 @@ export default function Studio() {
   const [flash,setFlash] = useState('');
   const [refineStatus,setRefineStatus]=useState('');
   const [connected,setConnected] = useState(false);
+  const [connectionError,setConnectionError] = useState('');
   const [youtube,setYoutube] = useState(null);
   const [trend,setTrend] = useState(null);
   const [trendLoading,setTrendLoading] = useState(true);
@@ -362,7 +363,10 @@ export default function Studio() {
   const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&productionMode!=='wildlife_youtube';
   const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
-  const canRender = project?.status==='ready' && Boolean(assets && project.thumbnailUrl);
+  const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
+  const hasPreview=Boolean(assets&&project?.status!=='preparing'&&
+    !(project?.status==='queued'&&project.lastAction==='prepare')&&
+    !(project?.status==='failed'&&project.lastAction==='prepare'));
   const receipt=project?.youtubeUpload?.receipt;
   const previewAr = project?.format==='long' ? 'wide' : 'portrait';
   const freeEnhancers=['groq','gemini','openRouter','pollinations'].filter(key=>snapshot.settings?.[key]);
@@ -376,20 +380,28 @@ export default function Studio() {
     const data = await api('studio');
     setSnapshot(data);
     setConnected(true);
+    setConnectionError('');
   }
 
   useEffect(()=>{
     let ended = false;
-    function poll() {
-      api('studio').then(data=>{if(!ended){setSnapshot(data);setConnected(true);}}).catch(()=>{if(!ended)setConnected(false);});
+    let timer;
+    async function poll() {
+      try {
+        const data=await api('studio');
+        if(!ended) {setSnapshot(data);setConnected(true);setConnectionError('');}
+      } catch(failure) {
+        if(!ended) {setConnected(false);setConnectionError(failure.message||'Studio could not load the project library.');}
+      } finally {
+        if(!ended) timer=setTimeout(poll,1500);
+      }
     }
     const syncConnection=()=>{void api('youtube/status').then(data=>{if(!ended)setYoutube(data);}).catch(()=>{});};
     poll();
     syncConnection();
     window.addEventListener('focus',syncConnection);
-    const interval=setInterval(poll,1500);
     api('trends').then(data=>{if(!ended)setTrend(data);}).catch(()=>{}).finally(()=>{if(!ended)setTrendLoading(false);});
-    return ()=>{ended=true;clearInterval(interval);window.removeEventListener('focus',syncConnection);};
+    return ()=>{ended=true;clearTimeout(timer);window.removeEventListener('focus',syncConnection);};
   },[]);
 
   useEffect(()=>{
@@ -511,6 +523,7 @@ export default function Studio() {
           </button>)}
         </nav>}
         {error && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>{error}</span><button type="button" className="icon-button" onClick={()=>setError('')} aria-label="Dismiss error"><X size={15} aria-hidden="true"/></button></div>}
+        {connectionError && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>Studio worker unavailable. {connectionError} Retrying…</span></div>}
         {screen==='projects' && <Sidebar snapshot={snapshot} selected={project} onSelect={select} onNew={newProject} tab={tab} setTab={setTab}
           trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}/>}
         {screen==='create' && <section className="panel workflow-section create-screen" aria-labelledby="create-heading">
@@ -519,7 +532,7 @@ export default function Studio() {
             <label htmlFor="prompt">Video prompt</label>
             <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} required
               placeholder="Show how to fold a paper airplane"/>
-            <p className="muted">Describe the video. The studio can use licensed sources or create animated scenes and a soundtrack.</p>
+            <p className="muted">Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.</p>
             <fieldset className="format-picker">
               <legend>Format</legend>
               <div className="format-options">{formats.map(([value,label,detail])=><label key={value}>
@@ -584,7 +597,11 @@ export default function Studio() {
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
             <ProjectProgress project={project} busy={busy} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
-            {!finished && assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
+            {canRender && <div className="workflow-actions">
+              <p className="muted" role="status">Preview ready. Play the picture and sound below, then render the final MP4.</p>
+              <button type="button" className="button-primary workflow-primary" data-testid="render-final" disabled={busy}
+                onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final MP4</button>
+            </div>}
             {project?.mediaQa && <details className="project-sources">
               <summary>{project.mediaQa.passed?'Media QA passed':'Media QA blocked upload'}</summary>
               <ul>{project.mediaQa.checks.map(check=><li key={check.name}>{check.name} · {check.passed?'Passed':check.detail}</li>)}</ul>
@@ -596,19 +613,20 @@ export default function Studio() {
             </div>}
             {finished ? <FinalReview key={project.id+':'+project.export.sha256} project={project} busy={busy} onSave={body=>action('final-review',body)}/> :
               <div className={'preview-canvas ' + previewAr}>
-                {assets ? <div className="player-shell"><Suspense fallback={<p className="muted">Loading player…</p>}>
+                {hasPreview ? <div className="player-shell"><Suspense fallback={<p className="muted" role="status">Loading picture and sound…</p>}>
                   <Preview key={project.id} project={project} assets={assets}/>
                 </Suspense></div> :
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
                     ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
               </div>}
-            {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':assets?'Remotion preview':'Preparing media'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
-            {(!project || finished || canRender) && <div className="workflow-actions">
+            {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':hasPreview?'Remotion preview':activeStatuses.has(project.status)?'Preparing media':'Preview unavailable'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
+            {(!project || finished) && <div className="workflow-actions">
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
-                finished ? <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button> :
-                <button type="button" className="button-primary workflow-primary" disabled={busy} onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final video</button>}
+                <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button>}
             </div>}
-            {finished && assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
+            {(finished||hasPreview)&&assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
+            {canRender&&!project.offline&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
+              onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
           </section>
           {project?.seo && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}

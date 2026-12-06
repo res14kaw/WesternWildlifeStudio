@@ -125,7 +125,8 @@ test('a contradictory mission cannot appear as an exact or fallback shot',()=>{
 
 test('an online URL, unverified subject, or invalid local cache path cannot satisfy required visuals',()=>{
   assert.equal(localVisualPath('http://127.0.0.1:3456/cache/deer/stag-a.jpg'),'deer/stag-a.jpg');
-  for(const url of ['https://example.com/cache/deer/stag-a.jpg','/cache/../other.jpg','/cache/deer%2Fa.jpg','/cache/deer/error.html']) {
+  assert.equal(localVisualPath('http://localhost:3456/cache/deer/stag-a.jpg'),'deer/stag-a.jpg');
+  for(const url of ['https://example.com/cache/deer/stag-a.jpg','http://localhost:3457/cache/deer/stag-a.jpg','/cache/../other.jpg','/cache/deer%2Fa.jpg','/cache/deer/error.html']) {
     assert.equal(localVisualPath(url),null);
   }
   const photos=[stag('a',{url:'https://example.com/deer.jpg'}),stag('b',{visualMatch:'related-scene'}),stag('c',{bytes:0})];

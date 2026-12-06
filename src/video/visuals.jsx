@@ -1,5 +1,6 @@
-import {AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, staticFile, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Freeze, getRemotionEnvironment, Img, OffthreadVideo, Sequence, staticFile, useVideoConfig} from 'remotion';
 import {clipWindow} from './subject-media.mjs';
+import {previewPlaybackUrl} from './preview-media.mjs';
 
 export {clipWindow} from './subject-media.mjs';
 
@@ -15,6 +16,9 @@ export const sans = 'Inter, "Segoe UI", Arial, sans-serif';
 
 export function publicUrl(value) {
   if (!value) return '';
+  // During final rendering, the media worker assigns its own temporary HTTP origin.
+  const preview=getRemotionEnvironment().isPlayer?previewPlaybackUrl(value):null;
+  if(preview) return preview;
   if (/^(?:https?:|blob:|data:)/i.test(value)) return value;
   return staticFile(value.replace(/^\/?(?:public\/)?/, ''));
 }

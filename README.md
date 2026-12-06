@@ -5,14 +5,14 @@ Install **Western Wildlife Studio** with its Windows MSI and open it from Start.
 If this Windows profile already has a Studio library under `%USERPROFILE%\WesternWildlifeStudio`, the desktop app opens it in place. Fresh installations use `%LOCALAPPDATA%\WesternWildlifeStudio\library`. Saved exports keep their existing paths. The YouTube connection uses the same Windows-protected store. Close the old browser-based Studio server before opening its library in the desktop app.
 
 1. Describe a subject, setting, mood and format. Try **make a humming bird video short based in ohio**, **bioluminescent deep sea creatures ambient short**, or **thunderstorm over desert canyon 10 mins**.
-2. Choose **Create video** to search, assemble and export in one job, or **Prepare preview** to review the selected media first. The plan shows search queries and actual source locations.
+2. Choose **Create video** to search, assemble and export in one job, or **Build preview** to review the selected media first. The plan shows search queries and actual source locations. From the preview, select **Render final MP4** to export.
 3. Universal Studio saves each H.264 MP4, PNG thumbnail, and YouTube metadata and credits in a timestamped folder under **exports** in the library. The receipt records the MP4 SHA-256, Remotion composition, and source used in each cut. Wildlife sessions save to **Western Wildlife Exports** on the Desktop.
 
 Choose **Create offline** in the desktop app for local illustrations and Windows narration. To reuse previously verified photos, clips, and audio offline, render an already prepared project with its cached files present. Online media searches and YouTube transfers require internet. Remotion uses a temporary local media listener during rendering. Google sign-in uses a separate temporary loopback callback.
 
 Universal Studio defaults to a two-minute landscape export at 1080p30 when you omit the duration. Use “short,” “Reels,” or “TikTok” for portrait, or request “1080p60” for 60 fps landscape. It renders longer programs in chapters and joins them into one MP4. Wildlife Shorts and long listening sessions retain their channel-specific formats and soundtrack workflow.
 
-The studio verifies commercial reuse terms, actual media and source credits before using assets. Exact species still go through the verified wildlife path. General prompts use a separate visual and sound search. When an isolated recording is missing, a labeled environmental soundtrack can carry the scene. The app pauses when it cannot verify a relevant licensed asset. Illustrative imagery is labeled. Review the actual final picture and sound before release.
+The studio verifies commercial reuse terms, media and source credits before using assets. In Auto, prompts such as **Create a 42-second Coyote Short in California** use the wildlife pipeline. A named wildlife Short or a brief asking for recorded animal calls requires a matching recording. The app pauses if it cannot verify one. Wildlife videos may pair visuals with a separately sourced recording. General prompts use a separate visual and sound search. Illustrative imagery is labeled. Review the final picture and sound before release.
 
 ## Review and plan releases
 

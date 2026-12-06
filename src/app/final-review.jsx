@@ -46,6 +46,7 @@ export default function FinalReview({project,busy,onSave}) {
   const loopReview=useRef(null);
   const [phone,setPhone]=useState(false);
   const [duration,setDuration]=useState(0);
+  const [playbackState,setPlaybackState]=useState('loading');
   const [playbackError,setPlaybackError]=useState('');
   const [reviewer,setReviewer]=useState(saved?.reviewer??'');
   const [checks,setChecks]=useState(()=>Object.fromEntries(reviewChecks.map(({key})=>[key,saved?.checks[key]??false])));
@@ -54,7 +55,18 @@ export default function FinalReview({project,busy,onSave}) {
 
   function play(video) {
     setPlaybackError('');
-    void video.play().catch(()=>setPlaybackError('Playback could not start. Use the player controls to try again.'));
+    void video.play().catch(error=>{
+      console.warn('[Western Wildlife Studio] Final MP4 playback could not start',project.id,error.name);
+      setPlaybackError('Playback could not start. Press Play in the video controls to try again.');
+    });
+  }
+
+  function mediaError(event) {
+    const code=event.currentTarget.error?.code;
+    console.error('[Western Wildlife Studio] Final MP4 could not open',project.id,code);
+    setPlaybackState('error');
+    setPlaybackError(code===3?'The exact final MP4 could not be decoded. Check the Media QA report and render again.':
+      'The exact final MP4 could not be opened. Check that its export folder is available.');
   }
 
   function jump(stop) {
@@ -96,9 +108,13 @@ export default function FinalReview({project,busy,onSave}) {
       <video ref={reviewPlayer} className={'rendered-player'+(phone?' final-review-phone':'')} controls playsInline preload="metadata"
         aria-label="Exact rendered video" data-testid="final-review-player"
         src={base+'/playback?sha='+encodeURIComponent(proof.sha256)}
-        onLoadedMetadata={event=>setDuration(event.currentTarget.duration)}
-        onError={()=>setPlaybackError('The exact final MP4 could not be opened.')}
+        onLoadedMetadata={event=>{setDuration(event.currentTarget.duration);setPlaybackState('ready');}}
+        onWaiting={()=>setPlaybackState('buffering')}
+        onCanPlay={()=>setPlaybackState('ready')}
+        onPlaying={()=>{setPlaybackState('ready');setPlaybackError('');}}
+        onError={mediaError}
         onEnded={replayOpening} onTimeUpdate={stopAtOpening}/>
+      {['loading','buffering'].includes(playbackState)&&<p className="muted" role="status">{playbackState==='loading'?'Opening final MP4…':'Buffering final MP4…'}</p>}
       <div className="final-review-toolbar final-review-jumps" aria-label="Review playback points">
         {finalReviewStops(project,duration).map(stop=><button className="subbutton" type="button" data-review-stop={stop.id}
           key={stop.id} onClick={()=>jump(stop)}>{stop.label}</button>)}

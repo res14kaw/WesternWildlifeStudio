@@ -3,7 +3,7 @@ import test from 'node:test';
 import {requestedLocation} from '../src/lib/geography.mjs';
 import {parsePrompt,resolvePrompt,seoFor,verifiedSubject} from '../src/lib/wildlife.mjs';
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
-import {productionChoice,inferProductionMode,isMissingSource,requestedProductionMode,sourceMatchError} from '../src/lib/production-mode.mjs';
+import {explicitlyRequestsAnimalRecording,inferProductionMode,isMissingSource,productionChoice,requestedProductionMode,requiresWildlifeSubjectAudio,sourceMatchError} from '../src/lib/production-mode.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 
 test('novel subjects can use animation without mislabeling an explicitly authentic request',()=>{
@@ -37,6 +37,40 @@ test('wildlife ambient and arbitrary narrated briefs route to their own modes',(
   assert.equal(requestedProductionMode(),'auto');
   assert.throws(()=>requestedProductionMode('publish'),/Choose Auto/);
   assert.throws(()=>parseOpenIntent('Funny babies laughing','publish'),/Short or Full video/);
+});
+
+test('animal field videos resolve their species and require verified animal audio',async()=>{
+  for(const prompt of [
+    'Create a 42-second Coyote Short in California.',
+    'A coyote yipping in California',
+    'A coyote howls in California',
+    'A coyote with synchronized sounds',
+  ]) {
+    const intent=parseOpenIntent(prompt);
+    assert.equal(intent.productionMode,'wildlife_youtube',prompt);
+    assert.equal(intent.primarySubject.toLowerCase(),'coyote',prompt);
+    const wildlife=await resolvePrompt(prompt);
+    assert.equal(wildlife.species.scientific,'Canis latrans',prompt);
+    assert.equal(wildlife.durationSeconds,42,prompt);
+    assert.equal(requiresWildlifeSubjectAudio(wildlife,'auto'),true,prompt);
+  }
+  const owl=await resolvePrompt('Great Horned Owl calling');
+  assert.equal(owl.species.scientific,'Bubo virginianus');
+  assert.equal(requiresWildlifeSubjectAudio(owl,'auto'),true);
+  const gorilla=parseOpenIntent('Gorilla vocalizations');
+  assert.equal(gorilla.productionMode,'wildlife_youtube');
+  assert.equal(gorilla.primarySubject,'Gorilla');
+  assert.equal(requiresWildlifeSubjectAudio(gorilla,'auto'),true);
+  const ambience=parseOpenIntent('Gentle ocean waves at dusk');
+  assert.equal(requiresWildlifeSubjectAudio(ambience,'auto'),false);
+  for(const prompt of ['Why wolves howl','A cartoon coyote howling','Coyote with no calls']) {
+    assert.equal(parseOpenIntent(prompt).productionMode,'universal_studio',prompt);
+  }
+  const narrated='A narrated coyote documentary with authentic coyote howls';
+  assert.equal(parseOpenIntent(narrated).productionMode,'universal_studio');
+  assert.equal(explicitlyRequestsAnimalRecording(narrated,'coyote'),true);
+  assert.equal(parseOpenIntent('A 12-minute coyote documentary with real howls').productionMode,'wildlife_youtube');
+  assert.equal(parseOpenIntent('Coyote yips','auto','universal_studio').productionMode,'universal_studio');
 });
 
 test('resolution and frame rate are output descriptors rather than parts of the subject',()=>{

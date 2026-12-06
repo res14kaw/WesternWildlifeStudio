@@ -197,15 +197,16 @@ export async function createMix(project, assets, cacheDir) {
   await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',raw,'-af',filter,'-ar','48000','-ac','2','-c:a','flac',initial]);
   const mixed = await balanceProgram(initial,cacheDir);
   const preview = path.join(cacheDir,'preview.m4a');
-  await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',mixed,'-t',String(Math.min(90, duration)),'-c:a','aac','-b:a','192k','-movflags','+faststart',preview]);
-  const {stdout} = await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',preview,'-ar','3600','-ac','1','-f','s16le','pipe:1']);
+  const sampleRate=Math.min(3600,Math.floor(450000/duration));
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',mixed,'-c:a','aac','-b:a','192k','-movflags','+faststart',preview]);
+  const {stdout} = await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',preview,'-ar',String(sampleRate),'-ac','1','-f','s16le','pipe:1']);
   const waveform = Array.from({length:224},(_,i)=>{
     const total = stdout.length / 2;
     let peak = 0;
     for (let index = Math.floor(i * total / 224); index < Math.floor((i+1) * total / 224); index++) peak = Math.max(peak,Math.abs(stdout.readInt16LE(index * 2)) / 32768);
     return Number(peak.toFixed(4));
   });
-  return {mixed,preview,waveform,waveformDurationSeconds:Math.min(90,duration),callOffset:start};
+  return {mixed,preview,waveform,waveformDurationSeconds:duration,callOffset:start};
 }
 
 export async function mux(visual, mixed, output, project, onProgress) {

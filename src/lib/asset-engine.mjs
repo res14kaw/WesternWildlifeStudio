@@ -127,7 +127,7 @@ const curatedCalls = new Map([
     offset: 0.13, excerptDuration: 8.21, label: 'Wolf howling', expectedHash: 'bfc073e6226f2a21a87567b898c5e5674a53284353128da0d1e0f69b97e8b62f',
   })],
   ['canis latrans', galleryCall('sounds-coyotes.htm', 'nri-CoyotesMOJA.mp3', 'Mojave National Preserve, California', {
-    offset: 0.03, excerptDuration: 9.72, label: 'Coyotes calling', expectedHash: '69bfee365fa27be7e945ad667dbb91dfa85e3730e304d6412e07c9fd87b9038b',
+    offset: 0.03, excerptDuration: 9.72, label: 'Coyotes yipping and howling', expectedHash: '69bfee365fa27be7e945ad667dbb91dfa85e3730e304d6412e07c9fd87b9038b',
   })],
   ['cervus canadensis', yellowstoneCall('sounds-elk.htm', 'yell-YELLElkChorus150922T04ms01.mp3',
     'Jennifer Jerrett / NPS & MSU Acoustic Atlas', 'Elk bugling chorus')],
@@ -1210,6 +1210,7 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
 
 async function prepareOpenAssets(project, settings, options, context) {
   const helpers=universalHelpers(context);
+  const matchesRequestedCall=({call,ambience})=>Boolean(call||ambience?.audioRole==='featured');
   const cacheFolder=join(options.root ?? process.cwd(),'data','open-asset-selections');
   const cacheKey=sha256(JSON.stringify([4,project.visualQueries,project.audioQueries,project.audioKind,project.location?.label,
     ...['pexels','pixabay','freesound','freesoundCommercial','jamendo','jamendoCommercial'].map(key=>Boolean(settings[key]))])).slice(0,24);
@@ -1226,7 +1227,7 @@ async function prepareOpenAssets(project, settings, options, context) {
           cacheAsset(saved.ambience,'ambience',context),
           saved.background?cacheAsset(saved.background,'ambience',context):null,
         ]);
-        if(photos.length+clips.length>0){
+        if(photos.length+clips.length>0&&(!project.requiresSubjectAudio||matchesRequestedCall({call,ambience}))){
           options.emit?.('Reusing checksum-verified visuals and separately sourced sound');
           return {photos,clips,call,ambience,background,alternates:[],discovery:saved.discovery};
         }
@@ -1249,6 +1250,9 @@ async function prepareOpenAssets(project, settings, options, context) {
   const {call=null,ambience,background=null}=sound.value;
   if(!photos.length && !clips.length) throw Object.assign(
     sourceMatchError('No licensed high-resolution visual matched “'+project.subject+'”.'),{discovery});
+  if(project.requiresSubjectAudio&&!matchesRequestedCall({call,ambience})) {
+    throw Object.assign(sourceMatchError('No verified, reusable animal recording matched “'+project.primarySubject+'”.'),{discovery});
+  }
   if(!ambience) throw Object.assign(sourceMatchError('No licensed recording matched this scene or its sound environment.'),{discovery});
   const cite=asset=>{
     if(!asset) return null;
@@ -1282,16 +1286,18 @@ export async function prepareAssets(project, settings = {}, options = {}) {
   const scopeId = [provenanceVersion, species.scientific, scoped.label, scoped.state, scoped.country, scoped.region, scoped.requested,
     ambienceSearch(scoped), ...providerScope].join('|');
   const selection = join(catalog, sha256(scopeId).slice(0, 24) + '.json');
-  const existing = options.refresh ? null : await cachedSelection(selection, context).catch(() => null);
+  const saved = options.refresh ? null : await cachedSelection(selection, context).catch(() => null);
+  const existing = project.requiresSubjectAudio && !saved?.[1] ? null : saved;
   if (existing) options.emit?.('Reusing checksum-verified assets and actual recording locations');
   else options.emit?.('Looking up licensed wildlife media' + (scoped.requested && scoped.label ? ' for ' + scoped.label : ''));
   const locate = existing ? null : await resolveINatPlace(scoped);
   const knownClipMissing = curatedClips.has(species.scientific.toLowerCase()) && !existing?.[3]?.length;
   const lookUpClip = existing?.[3] === undefined || knownClipMissing;
   const clipPromise = lookUpClip ? prepareClips(species, settings, context, scoped).catch(() => []) : Promise.resolve(existing[3]);
+  const findCall=()=>prepareCall(species,settings,context,scoped,locate);
   const [photos, call, ambience] = existing ?? await Promise.all([
     preparePhotos(species, settings, context, scoped, locate),
-    prepareCall(species, settings, context, scoped, locate).catch(()=>null),
+    project.requiresSubjectAudio ? findCall() : findCall().catch(()=>null),
     prepareAmbience(species, settings, context, scoped),
   ]);
   const clips = await clipPromise;

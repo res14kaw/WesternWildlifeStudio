@@ -1,8 +1,7 @@
 import {apolloMissionConflict,apolloMissionIds} from '../lib/visual-identity.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {broadcastVisualRejection} from '../lib/visual-quality.mjs';
-
-const localOrigin='http://127.0.0.1:3456';
+import {normalizeCacheUrl} from '../lib/cache-media.mjs';
 
 export function clipWindow(asset) {
   const duration = Number(asset?.durationSeconds ?? asset?.duration) || 0;
@@ -13,7 +12,7 @@ export function clipWindow(asset) {
 
 export function localVisualPath(url) {
   if (typeof url!=='string') return null;
-  const path=url.startsWith(localOrigin+'/')?url.slice(localOrigin.length):url;
+  const path=normalizeCacheUrl(url);
   const match=/^\/cache\/((?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:jpe?g|png|webp|mp4|webm|ogv))$/i.exec(path);
   return match?.[1]??null;
 }

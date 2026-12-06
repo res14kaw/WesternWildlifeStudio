@@ -18,7 +18,7 @@ const samePath=(first,second)=>path.resolve(first).toLowerCase()===path.resolve(
 const appRoot=app.getAppPath();
 const ui=path.join(appRoot,'dist-desktop','ui');
 const runtime=app.isPackaged?path.join(process.resourcesPath,'runtime'):path.join(appRoot,'.desktop-runtime');
-const proofState={package:app.isPackaged,executable:process.execPath,workspace,mode:proofMode};
+const proofState={package:app.isPackaged,version:app.getVersion(),executable:process.execPath,workspace,mode:proofMode};
 let window;
 let worker;
 const pending=new Map();
@@ -108,7 +108,7 @@ function createWindow() {
     show:false,icon:path.join(appRoot,'launcher','WesternWildlifeStudio.ico'),
     webPreferences:{
       preload:path.join(appRoot,'desktop','preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,
-      webSecurity:true,devTools:!app.isPackaged,
+      webSecurity:true,devTools:!app.isPackaged,backgroundThrottling:!proofPath,
     },
   });
   window.on('closed',()=>{window=null;});
@@ -130,9 +130,13 @@ async function start() {
   await app.whenReady();
   if(requestedWorkspace&&!path.isAbsolute(requestedWorkspace)) throw new Error('The supplied Studio workspace must be an absolute path.');
   if(proofPath&&!path.isAbsolute(proofPath)) throw new Error('The verification receipt needs an absolute path.');
-  if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar'].includes(proofMode)&&
+  if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar','coyote-review'].includes(proofMode)&&
     (!requestedWorkspace||samePath(workspace,legacyWorkspace)||process.env.WWS_OFFLINE!=='1')) {
     throw new Error('Offline verification requires an isolated Studio workspace and WWS_OFFLINE=1.');
+  }
+  if(proofPath&&['coyote','coyote-preview'].includes(proofMode)&&
+    (!requestedWorkspace||samePath(workspace,legacyWorkspace)||process.env.WWS_OFFLINE==='1')) {
+    throw new Error('The recorded Coyote proof requires an isolated online Studio workspace.');
   }
   if(await legacyOwnsWorkspace()) {
     throw new Error('Close the original Studio server before opening this project library in the desktop app.');
@@ -164,7 +168,7 @@ async function start() {
   });
   await createWindow();
   if(proofPath) {
-    const result=await runDesktopProof(window,proofMode,proofState);
+    const result=await runDesktopProof(window,proofMode,proofState,proofPath);
     await saveDesktopProof(proofPath,result);
     app.quit();
     return;

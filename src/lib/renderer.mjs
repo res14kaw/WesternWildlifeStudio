@@ -12,6 +12,7 @@ import {broadcastVisualShots,localVisualPath,shotLabel} from '../video/subject-m
 import {broadcastRenderChunks,broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
 import {withDesktopRenderMedia} from './desktop-render-media.mjs';
 import {bundleDigest,fileDigest,openRenderCheckpoints,renderFingerprint} from './render-checkpoints.mjs';
+import {normalizeCacheUrl} from './cache-media.mjs';
 
 const root=process.cwd(),origin='http://127.0.0.1:3456';
 const desktopApp=process.env.WWS_DESKTOP_APP==='1';
@@ -60,8 +61,8 @@ function renderingProps(project) {
   const requiresSubjectVisuals=productionMode==='universal_studio'&&project.requiresSubjectVisuals===true;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
-    ...record,url:new URL(record.url,origin).href,
-    ...(record.posterUrl?{posterUrl:new URL(record.posterUrl,origin).href}:{}),
+    ...record,url:new URL(normalizeCacheUrl(record.url),origin).href,
+    ...(record.posterUrl?{posterUrl:new URL(normalizeCacheUrl(record.posterUrl),origin).href}:{}),
   });
   const photos=(project.assets.photos??[]).map(toPublic);
   const clips=(project.assets.clips??[]).map(toPublic);
@@ -122,8 +123,8 @@ function mediaScope(render) {
 }
 
 function localMediaUrl(register,value) {
-  if(!register) return new URL(value,origin).href;
-  const url=new URL(value,origin);
+  const url=new URL(normalizeCacheUrl(value),origin);
+  if(!register) return url.href;
   if(url.origin!==origin||url.search||url.hash||!url.pathname.startsWith('/cache/')) {
     throw new Error('This render needs verified media from the local project cache.');
   }
@@ -400,7 +401,7 @@ async function saveBundle(temporary,target,project,verification,narration) {
   const drafts=folderFiles(pending,Boolean(narration),isBroadcast);
   let destination;
   try {
-    const thumb=path.join(root,'public',project.thumbnailUrl.slice(1));
+    const thumb=path.join(root,'public',normalizeCacheUrl(project.thumbnailUrl).slice(1));
     if(thumb.toLowerCase().endsWith('.png')) await copyFile(thumb,drafts.thumbnail);
     else await run(binaries().ffmpeg,['-hide_banner','-v','error','-y','-i',thumb,'-frames:v','1','-threads','1',drafts.thumbnail]);
     await copyFile(temporary,drafts.video);

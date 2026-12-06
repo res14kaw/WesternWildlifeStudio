@@ -1,11 +1,9 @@
 import {broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
 import {broadcastVisualShots,shotLabel} from '../video/subject-media.mjs';
+import {cachedPreviewPath} from '../video/preview-media.mjs';
 
-export function localSourceUrl(value) {
-  if(typeof value!=='string') return null;
-  const url=value.replace(/^http:\/\/(?:127\.0\.0\.1|localhost):3456(?=\/)/,'');
-  return /^\/cache\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:jpe?g|png|webp|mp4|webm|ogv|m4a|wav|flac|mp3|ogg|opus)$/i.test(url)?url:null;
-}
+export {cachedPreviewPath as localSourceUrl};
+const localSourceUrl=cachedPreviewPath;
 
 export function externalSourceUrl(value) {
   if(typeof value!=='string') return null;
