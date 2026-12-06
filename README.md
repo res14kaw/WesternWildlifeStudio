@@ -14,6 +14,16 @@ Universal Studio defaults to a two-minute landscape export at 1080p30 when you o
 
 The studio verifies commercial reuse terms, actual media and source credits before using assets. Exact species still go through the verified wildlife path. General prompts use a separate visual and sound search. When an isolated recording is missing, a labeled environmental soundtrack can carry the scene. The app pauses when it cannot verify a relevant licensed asset. Illustrative imagery is labeled. Review the actual final picture and sound before release.
 
+## Review and plan releases
+
+**Build preview** opens the cached photos or footage, audio, source credits and license before rendering. Open the scene or source selector to check the match. A prepared project can replace one visual when it has another verified match. Older projects may show saved references for only part of the video. Their exact MP4 remains the reference for what appeared on screen.
+
+After rendering, **Review** plays the exact MP4 next to its thumbnail and contains a phone preview and playback markers. Technical checks and the named listening, visual, transition and rights review are recorded separately. Review completion is tied to the file hash. Releases require a saved current review and the separate YouTube Studio copyright check.
+
+The seven-day **Posting calendar** in Publishing lets you plan two Shorts and one full video per day in your chosen time zone. Planning stays local. Only a confirmed YouTube receipt fills a scheduled release slot. Open a planned project to review it or choose its release options.
+
+If a long Universal render stops after completing a chapter, reopen the project and select **Resume render**. For chaptered renders over three minutes, the app matches the render inputs and settings, validates the saved chapter files, and re-encodes any missing or changed parts.
+
 ## Free API & Keys Vault
 
 **Settings → Auto-locate & test keys** checks supported Windows environment variable names and the single .env in this project. The vault records provider health without showing secrets. Keys pasted into Settings are stored in the local ignored data folder. Existing environment values are used in place.

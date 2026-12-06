@@ -3,11 +3,14 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {
   Activity,ArrowDownToLine,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
-  FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,Shuffle,SlidersHorizontal,Sparkles,Trees,Wind,X,
+  FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
+import FinalReview from './final-review.jsx';
+import PostingCalendar from './posting-calendar.jsx';
+import SourcePreview from './source-preview.jsx';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -214,7 +217,8 @@ function ProjectRow({project,selected,onSelect}) {
   const upload=project.youtubeUpload;
   const receipt=upload?.receipt;
   const progress=upload?.state==='uploading' ? (upload.phase==='processing'?'Processing':'Uploading') : receipt?.pendingProcessing?'Processing':null;
-  return <button type="button" className={'project-row' + (selected ? ' selected' : '')} aria-current={selected ? 'true' : undefined} onClick={()=>onSelect(project.id)}>
+  return <button type="button" className={'project-row' + (selected ? ' selected' : '')} data-project-id={project.id}
+    aria-current={selected ? 'true' : undefined} onClick={()=>onSelect(project.id)}>
     <div className="project-icon">{project.assets?.photos?.[0] ? <img src={project.assets.photos[0].url} alt=""/> : <Bird size={18} aria-hidden="true"/>}</div>
     <div className="project-info"><strong>{projectSubject(project)}</strong><span>{project.format==='short'?'Short':'Full video'} · {formatClock(project.durationSeconds)}</span></div>
     {receipt?.visibilityConfirmed && !progress ? <YoutubeReceiptBadge receipt={receipt}/> :
@@ -294,7 +298,7 @@ function ProjectProgress({project,busy,onRetry}) {
     <div className="job-status"><span>{project.message}</span>{working && <span>{project.progress}%</span>}</div>
     {working && <progress max="100" value={project.progress} aria-label="Project progress"/>}
     {project.error && <p className="job-error" role="alert">{project.error}</p>}
-    {needsRetry && <button type="button" className="subbutton" disabled={busy} onClick={onRetry}><RefreshCw size={16} aria-hidden="true"/>Retry project</button>}
+    {needsRetry && <button type="button" className="subbutton" disabled={busy} onClick={onRetry}><RefreshCw size={16} aria-hidden="true"/>{project.lastAction==='render'?'Resume render':'Retry project'}</button>}
   </div>;
 }
 
@@ -340,7 +344,7 @@ export default function Studio() {
   const [autoPrivate,setAutoPrivate] = useState(false);
   const [autoAudience,setAutoAudience] = useState('');
   const [autoDisclosure,setAutoDisclosure] = useState('');
-  const [previewFirst,setPreviewFirst] = useState(false);
+  const [previewFirst,setPreviewFirst] = useState(true);
   const [tab,setTab] = useState('queue');
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [busy,setBusy] = useState(false);
@@ -361,7 +365,6 @@ export default function Studio() {
   const canRender = project?.status==='ready' && Boolean(assets && project.thumbnailUrl);
   const receipt=project?.youtubeUpload?.receipt;
   const previewAr = project?.format==='long' ? 'wide' : 'portrait';
-  const sourceCount = (assets?.photos?.length || 0) + (assets?.alternates?.length || 0);
   const freeEnhancers=['groq','gemini','openRouter','pollinations'].filter(key=>snapshot.settings?.[key]);
   const selectedEnhancer=freeEnhancers.length===1?freeEnhancers[0]:undefined;
   const savedTrend = snapshot.trends;
@@ -422,7 +425,7 @@ export default function Studio() {
     setAutoPrivate(false);
     setAutoAudience('');
     setAutoDisclosure('');
-    setPreviewFirst(false);
+    setPreviewFirst(true);
     setRefineStatus('');
     goTo('create','prompt');
   }
@@ -549,7 +552,7 @@ export default function Studio() {
                 </label>
                 {productionMode==='universal_studio'&&!localRender && <>
                   <label className="terms-check">
-                    <input type="checkbox" checked={autoPrivate} onChange={event=>{setAutoPrivate(event.target.checked);if(event.target.checked)setPreviewFirst(false);}}/>
+                    <input type="checkbox" checked={autoPrivate} onChange={event=>{setAutoPrivate(event.target.checked);setPreviewFirst(!event.target.checked);}}/>
                     Upload privately after media QA
                   </label>
                   {autoPrivate&&<>
@@ -580,7 +583,8 @@ export default function Studio() {
             <div className="screen-heading"><div><h1 id="review-heading">Review video</h1>{project && <p>{projectSubject(project)} · {formatClock(project.durationSeconds)}</p>}</div>
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
-            <ProjectProgress project={project} busy={busy} onRetry={()=>action('retry')}/>
+            <ProjectProgress project={project} busy={busy} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
+            {!finished && assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
             {project?.mediaQa && <details className="project-sources">
               <summary>{project.mediaQa.passed?'Media QA passed':'Media QA blocked upload'}</summary>
               <ul>{project.mediaQa.checks.map(check=><li key={check.name}>{check.name} · {check.passed?'Passed':check.detail}</li>)}</ul>
@@ -590,28 +594,29 @@ export default function Studio() {
               {['blocked','interrupted'].includes(project.automaticUpload.state)&&project.mediaQa?.passed&&
                 <button type="button" className="subbutton" disabled={busy} onClick={()=>action('retry-upload')}>Retry exact private transfer</button>}
             </div>}
-            <div className={'preview-canvas ' + previewAr}>
-              {finished ? <video className="rendered-player" key={project.export.sha256} controls playsInline preload="metadata" aria-label="Exact rendered video"
-                src={'/api/projects/'+project.id+'/playback?sha='+encodeURIComponent(project.export.sha256)}/> :
-                assets ? <div className="player-shell"><Suspense fallback={<p className="muted">Loading player…</p>}>
+            {finished ? <FinalReview key={project.id+':'+project.export.sha256} project={project} busy={busy} onSave={body=>action('final-review',body)}/> :
+              <div className={'preview-canvas ' + previewAr}>
+                {assets ? <div className="player-shell"><Suspense fallback={<p className="muted">Loading player…</p>}>
                   <Preview key={project.id} project={project} assets={assets}/>
                 </Suspense></div> :
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
                     ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
-            </div>
+              </div>}
             {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':assets?'Remotion preview':'Preparing media'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
             {(!project || finished || canRender) && <div className="workflow-actions">
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
                 finished ? <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button> :
                 <button type="button" className="button-primary workflow-primary" disabled={busy} onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final video</button>}
-              {canRender && !receipt?.videoId && sourceCount>1 && <button type="button" className="subbutton" disabled={busy} onClick={()=>action('swap')}><Shuffle size={16} aria-hidden="true"/>Swap photo</button>}
             </div>}
+            {finished && assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
           </section>
           {project?.seo && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
             project={project} busy={busy} onSave={data=>action('metadata',data)} onCopy={copy}/>}
         </>}
         {screen==='publish' && <>
+          <PostingCalendar calendar={snapshot.calendar} projects={snapshot.projects}
+            onSave={async input=>{await api('calendar',input);await refresh();}} onOpen={(projectId,next)=>select(projectId,next)}/>
           <section className="panel workflow-section publish-screen" aria-labelledby="publish-heading">
             <div className="screen-heading"><div><h1 id="publish-heading">Publish video</h1>{project && <p>{project.seo?.title || projectSubject(project)}</p>}</div></div>
             {finished || receipt ? <>

@@ -1,6 +1,6 @@
 import {
   checkProviderVault,createProject,enhance,projectAction,projectDownload,refreshYoutubeUpload,
-  startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
+  savePostingCalendar,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
 } from './studio.mjs';
 import {beginYoutubeOAuth,importYoutubeClient,youtubeStatus} from './youtube.mjs';
 import {watchForYoutubeDesktopExport,youtubeSetupStatus} from './youtube-setup.mjs';
@@ -22,8 +22,8 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
     const segments=route.split('/');
     const project=segments[0]==='projects'&&segments[1];
     if(method==='file') {
-      if(project&&segments[2]==='playback'&&segments.length===3) return {file:projectDownload(project,'video'),playback:true};
-      if(project&&segments[2]==='download'&&segments.length===4) return {file:projectDownload(project,segments[3])};
+      if(project&&segments[2]==='playback'&&segments.length===3) return {file:await projectDownload(project,'video',input?.sha),playback:true};
+      if(project&&segments[2]==='download'&&segments.length===4) return {file:await projectDownload(project,segments[3],input?.sha)};
     }
     if(method==='GET') {
       if(route==='health') return {app:'Western Wildlife Studio',status:'ready',...(desktop?{desktop,offline,workspace:process.cwd()}:{})};
@@ -36,6 +36,7 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       if(!input||typeof input!=='object'||Array.isArray(input)) throw new StudioRouteError('Expected a Studio request object.');
       if(route==='projects') return createProject(offline?{...input,offline:true}:input);
       if(route==='settings') return updateSettings(input);
+      if(route==='calendar') return savePostingCalendar(input);
       if(route==='trends') return trends(!offline);
       if(route==='enhance') return offline?unavailable():enhance(input.prompt,input.provider);
       if(route==='vault/check') return offline?unavailable():checkProviderVault();

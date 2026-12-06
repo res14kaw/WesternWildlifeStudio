@@ -130,7 +130,8 @@ async function start() {
   await app.whenReady();
   if(requestedWorkspace&&!path.isAbsolute(requestedWorkspace)) throw new Error('The supplied Studio workspace must be an absolute path.');
   if(proofPath&&!path.isAbsolute(proofPath)) throw new Error('The verification receipt needs an absolute path.');
-  if(proofPath&&proofMode==='offline'&&(!requestedWorkspace||samePath(workspace,legacyWorkspace)||process.env.WWS_OFFLINE!=='1')) {
+  if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar'].includes(proofMode)&&
+    (!requestedWorkspace||samePath(workspace,legacyWorkspace)||process.env.WWS_OFFLINE!=='1')) {
     throw new Error('Offline verification requires an isolated Studio workspace and WWS_OFFLINE=1.');
   }
   if(await legacyOwnsWorkspace()) {

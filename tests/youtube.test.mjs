@@ -102,6 +102,7 @@ function mockGoogle(){
   };
   return {store,api,inserts:()=>inserts,putCalls:()=>putCalls,mediaSends:()=>mediaSends,thumbnails:()=>thumbnails,
     visibilityWrites:()=>visibilityWrites,setRemoteStatus:status=>{resource.status={...resource.status,...status};},
+    setPublishedAt:value=>{resource.snippet.publishedAt=value;},
     setVisibilityDisclosureEcho:value=>{visibilityDisclosureEcho=value;},
     setChannel:id=>{channelId=id;},setUploadUri:uri=>{uploadUri=uri;},
     setPause:on=>{pauseTransfer=on;},setInspectPartial:on=>{inspectPartial=on;},setDenyThumbnail:on=>{denyThumbnail=on;}};
@@ -186,14 +187,17 @@ test('refreshing a saved receipt reads changes made in Studio without another tr
     const receipt=await connector.uploadYoutube(input);
     const request={projectId:input.projectId,format:input.format,receipt};
     const publishAt=new Date(epoch+600000).toISOString();
+    google.setPublishedAt(publishAt);
     google.setRemoteStatus({privacyStatus:'private',publishAt});
     const scheduled=await connector.readYoutubeUpload(request);
     assert.equal(scheduled.visibility,'scheduled');
     assert.equal(scheduled.publishAt,publishAt);
+    assert.equal(scheduled.publishedAt,undefined);
     google.setRemoteStatus({privacyStatus:'public',publishAt:null});
     const published=await connector.readYoutubeUpload(request);
     assert.equal(published.visibility,'public');
     assert.equal(published.visibilityConfirmed,true);
+    assert.equal(published.publishedAt,publishAt);
     assert.equal(published.videoId,receipt.videoId);
     assert.equal(published.thumbnailSaved,true);
     assert.equal(published.pendingProcessing,false);

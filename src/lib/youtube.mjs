@@ -551,10 +551,12 @@ export function createYoutubeConnector({
   function publicReceipt(video,job,footer={}){
     const privacy=video.status?.privacyStatus;
     const publishAt=video.status?.publishAt??null;
+    const publicTime=privacy==='public'?Date.parse(video.snippet?.publishedAt):NaN;
     return {
       videoId:video.id,id:video.id,projectId:job.projectId,channelId:YOUTUBE_CHANNEL_ID,title:video.snippet?.title,
       sha256:job.sha256,visibility:publishAt&&privacy==='private'?'scheduled':privacy,
       privacyStatus:privacy,publishAt,visibilityConfirmed:['private','unlisted','public'].includes(privacy),
+      ...(Number.isFinite(publicTime)?{publishedAt:new Date(publicTime).toISOString()}:{}),
       url:'https://www.youtube.com/watch?v='+video.id,studioUrl:'https://studio.youtube.com/video/'+video.id+'/edit',
       uploadStatus:video.status?.uploadStatus??null,processingStatus:video.processingDetails?.processingStatus??null,
       thumbnailSaved:video.contentDetails?.hasCustomThumbnail===true,thumbnailSha256:job.thumbnailSha256??null,

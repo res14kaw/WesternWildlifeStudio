@@ -72,10 +72,12 @@ export function desktopProtocol({workspace,ui,requestWorker}) {
       if(segments[0]==='api') {
         const route=segments.slice(1).join('/');
         if(!projectFile.test(route)) return new Response(null,{status:404});
-        const result=await requestWorker('file',route);
+        const sha=url.searchParams.get('sha')??undefined;
+        const result=await requestWorker('file',route,sha===undefined?undefined:{sha});
         if(typeof result?.file!=='string'||!path.isAbsolute(result.file)) return new Response(null,{status:404});
         const playback=segments.at(-1)==='playback';
-        return await streamStudioFile(request,result.file,{type:playback?'video/mp4':undefined,attachment:!playback});
+        const display=playback||segments.at(-1)==='thumbnail'&&sha!==undefined;
+        return await streamStudioFile(request,result.file,{type:playback?'video/mp4':undefined,attachment:!display});
       }
       if(url.pathname!=='/'&&segments[0]!=='assets') return new Response(null,{status:404});
       const html=url.pathname==='/';

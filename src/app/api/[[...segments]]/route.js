@@ -66,21 +66,22 @@ export async function GET(request, context) {
   if (segments[0] === 'media') return assetResponse(request,segments.slice(1));
   if (request.method==='GET' && segments.join('/')==='youtube/callback') return oauthCallback(request);
   const action=segments.join('/');
+  const sha=new URL(request.url).searchParams.get('sha')??undefined;
   if (segments[0]==='projects' && segments[2]==='playback' && segments.length===3) {
     try {
-      const {file}=await dispatch('file',action);
+      const {file}=await dispatch('file',action,{sha});
       return await mediaResponse(request,file,
         {'Content-Type':'video/mp4','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'});
     }catch{return json({error:'The exact rendered video is unavailable.'},404);}
   }
   if (segments[0]==='projects' && segments[2]==='download' && segments.length===4) {
     try {
-      const {file}=await dispatch('file',action);
+      const {file}=await dispatch('file',action,{sha});
       const type=types[path.extname(file).slice(1).toLowerCase()] ?? (file.endsWith('.json')?'application/json':'text/plain; charset=utf-8');
       const info=await stat(file);
       return new Response(request.method==='HEAD'?null:Readable.toWeb(createReadStream(file)),{headers:{
         'Content-Type':type,'Content-Length':String(info.size),'Cache-Control':'private,no-store',
-        'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(path.basename(file)),
+        ...(segments[3]!=='thumbnail'||sha===undefined?{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(path.basename(file))}:{}),
       }});
     }catch{return json({error:'The requested output is unavailable.'},404);}
   }

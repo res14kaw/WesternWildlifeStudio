@@ -2,6 +2,7 @@
 
 import {useEffect,useState} from 'react';
 import {ArrowUpRight,CloudUpload,Link2} from 'lucide-react';
+import {hasCompleteFinalReview} from '../lib/final-review.mjs';
 
 const cloud='https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const credentials='https://console.cloud.google.com/apis/credentials';
@@ -91,6 +92,7 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
   const exactExport=project.status==='finished'&&Boolean(project.export?.sha256);
   const active=busy || upload?.state==='uploading';
   const savedPrivate=saved&&receipt.visibility==='private';
+  const finalReviewed=hasCompleteFinalReview(project);
   const canRelease=savedPrivate&&draftMatches&&exactExport&&!receipt.pendingProcessing&&!receipt.thumbnailIssue&&receipt.thumbnailSaved;
   const canFinishPrivate=savedPrivate&&draftMatches&&exactExport&&!receipt.pendingProcessing&&!receipt.thumbnailIssue&&!receipt.thumbnailSaved;
   const busyLabel=upload?.phase==='processing'?'YouTube is processing the video':upload?.phase==='transfer'?'Uploading to YouTube':'Working with YouTube…';
@@ -110,7 +112,7 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
     event.preventDefault();
     const next=canRelease?visibility:'private';
     if(active||!exactExport||(!next)||(receipt?.videoId&&!canFinishPrivate&&!canRelease)||
-      (next!=='private'&&(!canRelease||!reviewed))) return;
+      (next!=='private'&&(!canRelease||!finalReviewed||!reviewed))) return;
     try{
       const date=next==='scheduled' ? new Date(publishAt) : null;
       if(date && (!Number.isFinite(date.getTime()) || date.getTime()<=Date.now())) throw new Error('Choose a future publish time.');
@@ -147,6 +149,7 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
     {!exactExport&&!receipt?.videoId&&connection?.connected && <p className="muted hint">Render the final video in Review to prepare it for upload.</p>}
     {connection?.connected && (!receipt?.videoId||canFinishPrivate||canRelease) && <form onSubmit={submit}>
       {canRelease ? <>
+        {!finalReviewed&&<p className="muted hint">Complete the exact MP4 checklist in Review to enable release.</p>}
         <label className="youtube-field">Release visibility
           <select value={visibility} onChange={event=>{setVisibility(event.target.value);setReviewed(false);}} disabled={active} required>
             <option value="" disabled>Choose a release option</option>
@@ -160,13 +163,13 @@ export function UploadPanel({api,project,connection,onConnect,onQueued}) {
         </label>}
         {visibility && <label className="terms-check">
           <input type="checkbox" checked={reviewed} onChange={event=>setReviewed(event.target.checked)} disabled={active}/>
-          <span>I reviewed the exact video and audio, confirmed source rights, and checked for copyright issues in YouTube Studio.</span>
+          <span>I checked this staged video for copyright issues in YouTube Studio.</span>
         </label>}
       </> : !receipt?.videoId && <>
         <label className="terms-check"><input type="checkbox" checked={madeForKids} disabled={active} onChange={event=>setMadeForKids(event.target.checked)}/>Made for kids</label>
         <label className="terms-check"><input type="checkbox" checked={synthetic} disabled={active} onChange={event=>setSynthetic(event.target.checked)}/>Disclose realistic altered or synthetic content</label>
       </>}
-      <button className="button-primary render-button" disabled={active||!exactExport||(canRelease&&(!visibility||!reviewed))}>
+      <button className="button-primary render-button" disabled={active||!exactExport||(canRelease&&(!visibility||!finalReviewed||!reviewed))}>
         <CloudUpload size={17} aria-hidden="true"/><span>{active?busyLabel:canFinishPrivate?'Finish private setup':canRelease?(visibility==='scheduled'?'Schedule video':visibility==='public'?'Publish video':'Save visibility'):'Upload privately to YouTube'}</span>
       </button>
     </form>}

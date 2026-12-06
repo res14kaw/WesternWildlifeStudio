@@ -10,9 +10,12 @@ import {refreshTrends,startTrendWatch,trendSnapshot} from './trends.mjs';
 import {prepareAssets} from './asset-engine.mjs';
 import {describeVisualSearchFailure} from './universal-visuals.mjs';
 import {binaries,createMix} from './media.mjs';
-import {exportProject,openOutputFolder,thumbnail} from './renderer.mjs';
+import {desktop,exportProject,openOutputFolder,thumbnail} from './renderer.mjs';
+import {existingExportFile} from './export-location.mjs';
 import {createCreativePlan} from './creative-plan.mjs';
 import {createCreativeAudio} from './creative-audio.mjs';
+import {createFinalReview,hasCompleteFinalReview} from './final-review.mjs';
+import {updatePostingCalendar} from './posting-calendar.mjs';
 import {
   isMaleDeerSubject,productionChoice,requestedProductionMode,
   sourceMatchError,UNIVERSAL_STUDIO,wantsRecordedSound,WILDLIFE_YOUTUBE,
@@ -20,12 +23,13 @@ import {
 import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
-import {broadcastVisualShots,isVerifiedLocalVisual} from '../video/subject-media.mjs';
+import {broadcastVisualShots,isVerifiedLocalVisual,replaceBroadcastVisual} from '../video/subject-media.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
 const stateFile = path.join(storage,'studio.json');
 const settingsFile = path.join(storage,'settings.json');
+const calendarFile = path.join(storage,'posting-calendar.json');
 const learner=createLearnerAgent({file:path.join(storage,'studio-memory.json')});
 let healthCache=null;
 let healthCheck=null;
@@ -122,10 +126,14 @@ export function trends(refresh=false) {
 }
 
 const downloadable=new Set(['video','thumbnail','title','description','tags','metadata','review','receipt']);
-export function projectDownload(id,kind) {
+export async function projectDownload(id,kind,expectedSha) {
   if(!downloadable.has(kind)) throw new Error('Unknown export file.');
-  const file=projectById(id).export?.files?.[kind];
-  if(!file || !existsSync(file)) throw new Error('The requested export file is unavailable.');
+  const output=projectById(id).export;
+  if(expectedSha!==undefined&&(!/^[a-f0-9]{64}$/.test(expectedSha)||expectedSha!==output?.sha256)) {
+    throw new Error('That export version is no longer available.');
+  }
+  const file=await existingExportFile(output,kind,{desktopDirectory:desktop});
+  if(!file) throw new Error('The requested export file is unavailable.');
   return file;
 }
 
@@ -135,15 +143,16 @@ function publicAssets(assets) {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
       bytes,sha256,sceneId,sceneIds,contextSceneIds,inPointSeconds,outPointSeconds,posterUrl,
-      audioRole,visualMatch,visualNote,missionIdentity,generated,illustrative,mediaKind}=asset;
+      audioRole,visualMatch,visualNote,missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset}=asset;
     return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
       durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote,
-      missionIdentity,generated,illustrative,mediaKind};
+      missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset};
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
     ambience:show(assets.ambience), background:show(assets.background), discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
     generatedPlan:assets.generatedPlan,generatedAudio:assets.generatedAudio,sourceGap:assets.sourceGap,
+    visualOverrides:assets.visualOverrides,
   };
 }
 
@@ -159,11 +168,22 @@ export function studioSnapshot() {
     if (!assets) continue;
     for (const asset of [...assets.photos,...assets.alternates,...assets.clips,assets.call,assets.ambience,assets.background].filter(Boolean)) vault.set(asset.url,asset);
   }
-  return {projects,brand,vault:[...vault.values()],settings:settingsStatus(),trends:trends()};
+  return {projects,brand,vault:[...vault.values()],settings:settingsStatus(),trends:trends(),calendar:readPostingCalendar()};
+}
+
+function readPostingCalendar() {
+  return readJson(calendarFile,{timeZone:null,plans:[]});
+}
+
+export function savePostingCalendar(input) {
+  const calendar=updatePostingCalendar(readPostingCalendar(),input,memory.projects);
+  saveJson(calendarFile,calendar);
+  return calendar;
 }
 
 function enqueue(project, action, input={}) {
   if (active.has(project.status)) throw new Error('That project is already in the queue.');
+  delete project.finalReview;
   project.status = 'queued';
   project.lastAction = action;
   project.progress = 0;
@@ -174,6 +194,28 @@ function enqueue(project, action, input={}) {
   save();
   setTimeout(processJobs,0);
   return publicProject(project);
+}
+
+function replacePreparedVisual(project, input) {
+  const assets=project.assets;
+  if(input.sceneId!==undefined) return replaceBroadcastVisual(project,assets,input);
+  const photos=[...assets.photos];
+  const alternates=[...(assets.alternates??[])];
+  if(input.currentUrl!==undefined||input.replacementUrl!==undefined) {
+    const current=photos.findIndex(asset=>asset.url===input.currentUrl);
+    const replacement=alternates.findIndex(asset=>asset.url===input.replacementUrl);
+    if(current<0||replacement<0||photos.some(asset=>asset.url===input.replacementUrl)) {
+      throw new Error('Choose a different verified photo from this project’s alternatives.');
+    }
+    [photos[current],alternates[replacement]]=[alternates[replacement],photos[current]];
+  } else if(alternates.length) {
+    const first=photos.shift();
+    photos.unshift(alternates.shift());
+    alternates.push(first);
+  } else {
+    photos.push(photos.shift());
+  }
+  return {...assets,photos,alternates};
 }
 
 export async function createProject(input) {
@@ -206,6 +248,17 @@ export async function projectAction(id, action, input={}) {
   if(project.youtubeUpload?.state==='uploading'||['waiting','auditing','uploading'].includes(project.automaticUpload?.state)) {
     if(action!=='open-output') throw new Error('Wait for the current upload to finish before changing this project.');
   }
+  if(action==='final-review') {
+    const proof=project.export;
+    const review=createFinalReview(project,input);
+    await verifyUploadFile({...proof,files:{...proof.files,video:await projectDownload(id,'video',review.sha256)}});
+    if(project.export!==proof||project.status!=='finished'||project.youtubeUpload?.state==='uploading') {
+      throw new Error('The project changed during review. Open its current final export and try again.');
+    }
+    project.finalReview=review;
+    save();
+    return publicProject(project);
+  }
   if(action==='metadata'){
     if(project.status!=='ready'||!project.assets||project.youtubeUpload?.receipt?.videoId){
       throw new Error('YouTube details can be edited on a prepared project before rendering or uploading.');
@@ -225,7 +278,7 @@ export async function projectAction(id, action, input={}) {
     return publicProject(project);
   }
   if(action==='open-output') {
-    await openOutputFolder(project.export?.files);
+    await openOutputFolder({video:await projectDownload(id,'video')});
     return {opened:true};
   }
   if (action === 'retry') {
@@ -236,14 +289,30 @@ export async function projectAction(id, action, input={}) {
       refreshAssets:lastAction==='prepare'&&input.refreshAssets!==false,
     });
   }
+  if (action === 'resume-render') {
+    if(!['failed','interrupted'].includes(project.status)||project.lastAction!=='render'||!project.assets||
+      !project.mixPath||!existsSync(project.mixPath)) {
+      throw new Error('There is no interrupted render with prepared local media to resume.');
+    }
+    return enqueue(project,'render',{openOutput:project.openAfterRender});
+  }
   if (action === 'reprepare') {
     if(input.reviewFirst===true && !active.has(project.status)) project.renderAfterPrepare=false;
     return enqueue(project,'prepare',{refreshAssets:input.refreshAssets!==false,reparse:true});
   }
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
-  if (action === 'swap' && project.assets.photos.length + (project.assets.alternates?.length || 0) < 2) {
-    throw new Error('Only one verified photograph is available for this project.');
+  if (action === 'swap') {
+    if(project.status!=='ready'||project.youtubeUpload?.receipt?.videoId) {
+      throw new Error('Choose a prepared project that has not been uploaded to replace a source.');
+    }
+    if(input.sceneId===undefined&&project.assets.photos.length+(project.assets.alternates?.length??0)<2) {
+      throw new Error('Only one verified photograph is available for this project.');
+    }
+    const replacement={...Object.fromEntries(['sceneId','currentKey','replacementKey','currentUrl','replacementUrl']
+      .filter(key=>Object.hasOwn(input,key)).map(key=>[key,input[key]]))};
+    replacePreparedVisual(project,replacement);
+    project.pendingSourceReplacement=replacement;
   }
   return enqueue(project,action,input);
 }
@@ -275,7 +344,11 @@ export async function refreshYoutubeUpload(id) {
 }
 
 async function uploadGate(project) {
-  const proof=project.export;
+  const saved=project.export;
+  const entries=await Promise.all(['video','thumbnail','receipt'].filter(kind=>saved.files[kind]).map(async kind=>
+    [kind,await projectDownload(project.id,kind,saved.sha256)]));
+  if(project.export!==saved||project.status!=='finished') throw new Error('The export changed during upload preparation.');
+  const proof={...saved,files:{...saved.files,...Object.fromEntries(entries)}};
   if(project.mediaQa?.sha256!==proof.sha256||!project.mediaQa.passed||project.mediaQa.policyVersion!==MEDIA_AUDIT_POLICY) {
     project.mediaQa=await auditRenderedMedia(proof,root);
     save();
@@ -283,11 +356,12 @@ async function uploadGate(project) {
   }
   if(!project.mediaQa.passed) throw new Error('Upload paused after media QA: '+auditFailure(project.mediaQa)+'.');
   await verifyUploadFile(proof);
+  return proof;
 }
 
-function uploadInput(project,audience) {
-  return {projectId:project.id,videoFile:project.export.files.video,thumbnailFile:project.export.files.thumbnail,
-    sha256:project.export.sha256,title:project.seo.title,description:project.seo.description,tags:project.seo.tags,
+function uploadInput(project,audience,proof) {
+  return {projectId:project.id,videoFile:proof.files.video,thumbnailFile:proof.files.thumbnail,
+    sha256:proof.sha256,title:project.seo.title,description:project.seo.description,tags:project.seo.tags,
     format:project.format,selfDeclaredMadeForKids:audience.selfDeclaredMadeForKids,
     containsSyntheticMedia:audience.containsSyntheticMedia};
 }
@@ -316,8 +390,8 @@ async function finishAutomaticUpload(project) {
       throw new Error('The requested narration is missing. Restore a voice provider before uploading.');
     }
     if(job.mode==='dry-run') {
-      await uploadGate(project);
-      const result=await dryRunYoutubeUpload({...uploadInput(project,job),automationMode:UNIVERSAL_STUDIO,visibility:'private'});
+      const proof=await uploadGate(project);
+      const result=await dryRunYoutubeUpload({...uploadInput(project,job,proof),automationMode:UNIVERSAL_STUDIO,visibility:'private'});
       job.simulation=result;
       update('dry-run','Private upload protocol verified offline.');
       return;
@@ -352,15 +426,17 @@ export async function startYoutubeUpload(id,input,{automatic=false}={}) {
     throw new Error('Confirm both YouTube audience and synthetic media settings.');
   const releasing=input.visibility!=='private';
   if(releasing){
+    if(!hasCompleteFinalReview(project)) throw new Error('Save a complete final review for the current MP4 first.');
     if(!prior?.visibilityConfirmed || prior.visibility!=='private' || prior.pendingProcessing || prior.thumbnailIssue || !prior.thumbnailSaved ||
       prior.sha256!==proof.sha256 || input.reviewed!==true)
       throw new Error('Stage the processed video as Private and complete the exact-file and Studio review first.');
   }
   if(automatic&&(project.productionMode!==UNIVERSAL_STUDIO||releasing)) throw new Error('Automatic uploads can stage Universal Studio projects as Private.');
-  await uploadGate(project);
+  const approved=await uploadGate(project);
   if(!(await youtubeStatus({refresh:true})).connected) throw new Error('Connect and verify Wild Calls of North America first.');
   if(youtubeActive) throw new Error('A YouTube transfer is already in progress.');
   if(project.export!==proof||project.status!=='finished') throw new Error('The approved export changed while preparing the transfer.');
+  if(releasing&&!hasCompleteFinalReview(project)) throw new Error('The final review changed while preparing the release.');
   youtubeActive=true;
   const audience={madeForKids:input.selfDeclaredMadeForKids,synthetic:input.containsSyntheticMedia};
   project.youtubeUpload={...audience,state:'uploading',message:releasing?'Checking the staged YouTube video':'Uploading privately',receipt:prior};
@@ -377,7 +453,7 @@ export async function startYoutubeUpload(id,input,{automatic=false}={}) {
       project.youtubeUpload.message='Waiting for YouTube processing';
     }
   };
-  const operation=uploadYoutube({...uploadInput(project,input),visibility:input.visibility,
+  const operation=uploadYoutube({...uploadInput(project,input,approved),visibility:input.visibility,
     ...(automatic?{transport:'python',automationMode:UNIVERSAL_STUDIO}:{}),
     approvedForRelease:releasing && input.reviewed===true,publishAt:input.publishAt,existingVideoId:prior?.videoId,onProgress,
   }).then(receipt=>{
@@ -588,17 +664,12 @@ async function processJobs() {
           project.thumbnailUrl = await thumbnail(project,work);
           await recordLearning(project,{...evidence,status:'prepared',qa:{status:'pending'}});
         } else if (job.action === 'swap') {
-          emit(25,'Changing the first verified photograph');
-          const {photos,alternates = []} = project.assets;
-          if (alternates.length) {
-            const first = photos.shift();
-            photos.unshift(alternates.shift());
-            alternates.push(first);
-          } else {
-            photos.push(photos.shift());
-          }
-          project.seo = seoFor(project,project.assets);
-          project.thumbnailUrl = await thumbnail(project,work);
+          emit(25,'Replacing the selected visual');
+          const assets=replacePreparedVisual(project,project.pendingSourceReplacement??{});
+          const seo=seoFor(project,assets);
+          const thumbnailUrl=await thumbnail({...project,assets,seo},work);
+          Object.assign(project,{assets,seo,thumbnailUrl});
+          delete project.pendingSourceReplacement;
         } else {
           if(project.productionMode===WILDLIFE_YOUTUBE && project.assets.generatedPlan && project.assets.sourceGap) {
             throw new Error('This older project has no verified source footage or field recording. Prepare it again before rendering.');
@@ -634,6 +705,9 @@ async function processJobs() {
         console.error('[Western Wildlife Studio]',project.id,project.error);
       }
       save();
+      if(job.action==='render'&&project.status==='finished'&&project.mediaQa?.passed) {
+        await project.export.clearRenderCheckpoints?.().catch(()=>{});
+      }
     }
   } finally {
     memory.running = false;

@@ -63,7 +63,7 @@ function artwork(scene,plan) {
   return {kind,graphicsKey,selectionKey:graphicsKey,contextual:false,exact:false};
 }
 
-export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
+export function broadcastVisualShots(project,assets,{requireFiles=false,includeChoices=false}={}) {
   const scenes=assets?.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('This video requires a prepared scene plan with verified subject visuals.');
   if(requireFiles) {
@@ -85,7 +85,10 @@ export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
   const timings=assets.generatedAudio?.sceneTimings;
   const frameCount=timings?.at(-1)?.endFrame;
   const timed=timings?.length===scenes.length && frameCount>0;
-  return scenes.map((scene,index)=>{
+  const overrides=assets.visualOverrides??{};
+  const manual=Object.keys(overrides).length>0;
+  const alternatives=[];
+  const shots=scenes.map((scene,index)=>{
     const duration=timed?project.durationSeconds*(timings[index].endFrame-timings[index].startFrame)/frameCount
       :scene.durationSeconds??project.durationSeconds/scenes.length;
     const slices=clips.flatMap(asset=>clipSlices(asset,duration,fps));
@@ -108,9 +111,10 @@ export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
     const exactShot=next(exact);
     const availableNow=({asset})=>!groundedSubject(asset)||!matchesScene(asset,following);
     const visualMode=scene.visualMode;
+    const diagramCandidates=visualMode==='diagram'?illustrations.map(item=>({...item,kind:'diagram'})):[];
     let shot;
     if(visualMode==='diagram') {
-      const diagram=next(illustrations.map(item=>({...item,kind:'diagram'})));
+      const diagram=next(diagramCandidates);
       shot=diagram??(!requireFiles?artwork(scene,assets.generatedPlan):null);
     } else if(visualMode==='ai_illustration') {
       shot=next(illustrations)??(!requireFiles?artwork(scene,assets.generatedPlan):null);
@@ -124,8 +128,51 @@ export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
     const matched=exact.includes(shot);
     previous=shot.selectionKey;
     lastShown.set(previous,index);
+    if(includeChoices||manual) {
+      const choices=visualMode==='diagram'?diagramCandidates:visualMode==='ai_illustration'?illustrations:
+        [...exact,...contextual,...broad,...(project.sourceMode==='recorded'?[]:illustrations)];
+      alternatives.push(choices.map(candidate=>({...candidate,exact:exact.includes(candidate),contextual:!exact.includes(candidate)&&!generatedArt(candidate.asset)})));
+    }
     return {...shot,exact:matched,contextual:Boolean(shot.asset)&&!matched&&!generatedArt(shot.asset)};
   });
+  // Keep the automatic assignments stable. Replacing one shot must not reshuffle the subsequent scenes.
+  for(const [index,{sceneId}] of scenes.entries()) {
+    if(!Object.hasOwn(overrides,sceneId)) continue;
+    const choice=alternatives[index].find(candidate=>candidate.selectionKey===overrides[sceneId]);
+    if(!choice) throw new Error('The selected visual no longer covers scene '+(index+1)+'. Recheck the source preview.');
+    shots[index]=choice;
+  }
+  for(const [index,shot] of shots.entries()) {
+    if(index>0&&shot.selectionKey===shots[index-1].selectionKey) {
+      throw new Error('Scene '+(index+1)+' repeats the previous image or source frame. Choose another verified visual.');
+    }
+  }
+  if(!includeChoices) return shots;
+  return shots.map((shot,index)=>{
+    const used=new Set([shot.asset?.url]);
+    const excluded=new Set([shots[index-1]?.selectionKey,shots[index+1]?.selectionKey]);
+    const choices=alternatives[index].filter(choice=>{
+      if(used.has(choice.asset.url)||excluded.has(choice.selectionKey)) return false;
+      used.add(choice.asset.url);
+      return true;
+    });
+    return {...shot,choices};
+  });
+}
+
+export function replaceBroadcastVisual(project,assets,{sceneId,currentKey,replacementKey}={}) {
+  if(typeof sceneId!=='string'||typeof currentKey!=='string'||typeof replacementKey!=='string') {
+    throw new Error('Choose a scene and one of its verified visual sources.');
+  }
+  const index=assets.generatedPlan?.scenes?.findIndex(scene=>scene.sceneId===sceneId)??-1;
+  const shot=broadcastVisualShots(project,assets,{requireFiles:true,includeChoices:true})[index];
+  if(!shot||shot.selectionKey!==currentKey) throw new Error('The scene changed. Refresh its source preview before replacing it.');
+  if(!shot.choices.some(choice=>choice.selectionKey===replacementKey)) {
+    throw new Error('Choose a verified visual offered for this scene.');
+  }
+  const revised={...assets,visualOverrides:{...assets.visualOverrides,[sceneId]:replacementKey}};
+  broadcastVisualShots(project,revised,{requireFiles:true});
+  return revised;
 }
 
 export function shotLabel(shot) {
