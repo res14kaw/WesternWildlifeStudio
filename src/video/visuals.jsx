@@ -162,18 +162,18 @@ export function Eyebrow({children, fontSize = 27, color = colors.amber}) {
   }}>{children}</div>;
 }
 
-export function BrandMark({size = 46}) {
+export function BrandMark({size = 46, name='Quiet Interval', initial='Q'}) {
   return (
     <div style={{display: 'flex', alignItems: 'center', gap: size * .3, color: colors.cream}}>
       <span aria-hidden style={{
         width: size, height: size, boxSizing: 'border-box', border: `${size * .043}px solid ${colors.amber}`,
         borderRadius: '50%', display: 'grid', placeItems: 'center', color: colors.amber,
         fontFamily: serif, fontSize: size * .57, fontWeight: 700, lineHeight: 1,
-      }}>Q</span>
+      }}>{initial}</span>
       <span style={{
         whiteSpace: 'nowrap', fontFamily: sans, fontSize: size * .45, fontWeight: 700,
         lineHeight: 1.1, letterSpacing: '.14em', textTransform: 'uppercase',
-      }}>Quiet Interval</span>
+      }}>{name}</span>
     </div>
   );
 }

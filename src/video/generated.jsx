@@ -342,7 +342,7 @@ function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
   }}>{index?' ':''}{text.trim()}</span>);
 }
 
-function BroadcastShot({scene,assets,elapsed,span,thumbnail,hold,plan,palette,title}) {
+function BroadcastShot({project,scene,assets,elapsed,span,thumbnail,hold,plan,palette,title}) {
   const {fps,width,height}=useVideoConfig();
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
@@ -352,7 +352,8 @@ function BroadcastShot({scene,assets,elapsed,span,thumbnail,hold,plan,palette,ti
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*4;
   const zoom=camera==='pull-back'?1.095-smooth*.075:camera==='hold'?1.015:1.02+smooth*.065;
   const motion=`translate3d(${x}%, 0, 0) scale(${zoom})`;
-  const heading=thumbnail?title:scene.heading;
+  const heading=thumbnail?project.coverTitle||title:scene.heading;
+  const coverInset=project.coverSide==='right'?'27% 5% 10% 57%':'29% 42% 10% 5%';
   const photoNote=asset?(clip?'Source footage':'Source photo'):plan.fictional?'Animated fiction':'Illustration';
   const safe=portrait?76:thumbnail?64:105;
   const story=scene.beatType==='hook'||scene.beatType==='climax';
@@ -368,9 +369,9 @@ function BroadcastShot({scene,assets,elapsed,span,thumbnail,hold,plan,palette,ti
     }
     <BroadcastGrade phase={phase} />
     <div style={{position:'absolute',left:safe,top:portrait?126:thumbnail?46:58}}>
-      <BrandMark size={portrait?37:39} />
+      <BrandMark size={portrait?37:39} name={project.watermark} initial={project.watermark?.[0]} />
     </div>
-    {thumbnail?<div style={{position:'absolute',inset:'29% 42% 10% 5%',display:'flex',alignItems:'end',
+    {thumbnail?<div style={{position:'absolute',inset:coverInset,display:'flex',alignItems:'end',
       background:asset?'radial-gradient(ellipse at 0 90%, #08131fba, transparent 90%)':undefined}}>
       <div style={{...headingStyle(heading,true,true),textShadow:'0 4px 34px #04080b',lineHeight:1.02}}>{heading}</div>
     </div>:<>
@@ -411,10 +412,10 @@ function BroadcastVideo({project,assets,thumbnail}) {
     transition==='zoom-punch'?`scale(${1+(1-enter)*.09})`:undefined;
   const showSpeech=scene.narrationText||timings[index]?.text||scene.caption;
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
-    {enter<1&&<BroadcastShot key={'departing-'+index} scene={scenes[index-1]} assets={assets} elapsed={ends(index-1)-boundaries(index-1)}
+    {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={scenes[index-1]} assets={assets} elapsed={ends(index-1)-boundaries(index-1)}
       span={ends(index-1)-boundaries(index-1)} thumbnail={false} hold plan={plan} palette={palette} title={title} />}
     <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter,transform:slide}}>
-      <BroadcastShot scene={scene} assets={assets} elapsed={elapsed} span={span} thumbnail={thumbnail}
+      <BroadcastShot project={project} scene={scene} assets={assets} elapsed={elapsed} span={span} thumbnail={thumbnail}
         plan={plan} palette={palette} title={title} />
     </Sequence>
     {!thumbnail&&showSpeech&&<div style={{

@@ -45,7 +45,8 @@ export function compositionId(project) {
 }
 
 function renderingProps(project) {
-  const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode}=project;
+  const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
+    watermark,coverTitle,coverSide}=project;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
     ...record,url:new URL(record.url,origin).href,
@@ -56,7 +57,8 @@ function renderingProps(project) {
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
   const generated=project.assets.generatedPlan?{generatedPlan:project.assets.generatedPlan,generatedAudio:project.assets.generatedAudio}:{};
-  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode},
+  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
+    watermark,coverTitle,coverSide},
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
