@@ -99,7 +99,7 @@ function simplifyBrief(value) {
 
 function getLocation(scene) {
   const match=requestedLocationMatch(scene);
-  if(!match || locationContext.test(match.location.label)) return {scene,location:null};
+  if(!match || locationContext.test(match.location.label) || /^(?:the )?(?:midnight|twilight|bathypelagic|mesopelagic|abyssopelagic) zone$/iu.test(match.location.label)) return {scene,location:null};
   if(match.location.region==='Requested region' && !/^[\p{L}.'’ -]{2,60}$/u.test(match.location.label)) {
     return {scene,location:null};
   }

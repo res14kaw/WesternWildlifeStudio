@@ -2,6 +2,7 @@ node_modules/
 .next/
 data/
 public/cache/
+/exports/
 *.log
 
 # Local development environments, audit state and secrets

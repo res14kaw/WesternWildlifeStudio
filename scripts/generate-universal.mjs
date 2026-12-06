@@ -1,8 +1,15 @@
 import {createHash} from 'node:crypto';
-import {createReadStream} from 'node:fs';
+import {execFile,spawn} from 'node:child_process';
+import {closeSync,createReadStream,existsSync,openSync,readdirSync} from 'node:fs';
+import {mkdir} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {setTimeout as pause} from 'node:timers/promises';
 
 const base='http://127.0.0.1:3456/api/';
+const root=fileURLToPath(new URL('..',import.meta.url));
+const run=promisify(execFile);
 
 async function request(endpoint, body) {
   const response=await fetch(base+endpoint,{
@@ -12,6 +19,68 @@ async function request(endpoint, body) {
   const result=await response.json();
   if(!response.ok) throw new Error(result.error || 'Studio request failed with HTTP '+response.status);
   return result;
+}
+
+async function studioHealth() {
+  try {
+    const result=await request('health');
+    if(result.app!=='Western Wildlife Studio') throw new Error('Port 3456 is occupied by a different application.');
+    return true;
+  } catch(error) {
+    if(error.cause?.code==='ECONNREFUSED') return false;
+    throw error;
+  }
+}
+
+function mediaEnvironment() {
+  const env={...process.env,NEXT_TELEMETRY_DISABLED:'1'};
+  if(process.platform==='win32'&&env.LOCALAPPDATA) {
+    const tools=path.join(env.LOCALAPPDATA,'WesternWildlifeStudio','tools');
+    const install=existsSync(tools)&&readdirSync(tools).sort().reverse().find(name=>/^ffmpeg-[\w.-]+-essentials_build$/.test(name));
+    if(install) for(const tool of ['ffmpeg','ffprobe']) {
+      const file=path.join(tools,install,'bin',tool+'.exe');
+      const key='WWS_'+tool.toUpperCase();
+      if(!env[key]&&existsSync(file)) env[key]=file;
+    }
+  }
+  return env;
+}
+
+async function ensureStudio() {
+  if(await studioHealth()) return;
+  const next=path.join(root,'node_modules','next','dist','bin','next');
+  if(!existsSync(next)) throw new Error('Install Studio’s dependencies with npm.cmd ci before generating.');
+  const env=mediaEnvironment();
+  if(!existsSync(path.join(root,'.next','BUILD_ID'))) {
+    console.error('Building Western Wildlife Studio locally.');
+    try {
+      await run(process.execPath,[next,'build'],{cwd:root,env,windowsHide:true,timeout:240000,maxBuffer:1024*1024});
+    } catch(error) {
+      throw new Error('The local Studio build failed. '+String(error.stderr||error.message).slice(-1200));
+    }
+  }
+  if(await studioHealth()) return;
+  const storage=path.join(root,'data');
+  await mkdir(storage,{recursive:true});
+  const log=path.join(storage,'studio-server.log');
+  const output=openSync(log,'a');
+  try {
+    const child=spawn(process.execPath,[next,'start','--hostname','127.0.0.1','--port','3456'],{
+      cwd:root,env,windowsHide:true,detached:true,stdio:['ignore',output,output],
+    });
+    await new Promise((resolve,reject)=>{
+      child.once('error',reject);
+      child.once('spawn',resolve);
+    });
+    child.unref();
+  } finally {
+    closeSync(output);
+  }
+  for(let attempt=0;attempt<30;attempt++){
+    if(await studioHealth()) return;
+    await pause(1000);
+  }
+  throw new Error('Studio did not start. Read '+log+' for the local error.');
 }
 
 async function main() {
@@ -33,8 +102,7 @@ async function main() {
   }
   const automaticUpload=publish||dryRun?{mode:dryRun?'dry-run':'private',selfDeclaredMadeForKids:madeForKids??false,
     containsSyntheticMedia:synthetic??false}:undefined;
-  const {app}=await request('health').catch(()=>{throw new Error('Start Western Wildlife Studio on this computer before running the generator.');});
-  if(app!=='Western Wildlife Studio') throw new Error('Port 3456 did not identify as Western Wildlife Studio.');
+  await ensureStudio();
   const {id}=await request('projects',{
     prompt,productionMode:'universal_studio',sourceMode:args.includes('--illustrated')?'illustrated':'auto',
     renderAfterPrepare:true,openOutput:false,automaticUpload,
@@ -64,7 +132,8 @@ async function main() {
       const hash=createHash('sha256');
       for await(const bytes of createReadStream(files.video)) hash.update(bytes);
       if(hash.digest('hex')!==sha256) throw new Error('The saved MP4 hash differs from the render receipt.');
-      console.log(JSON.stringify({id,video:files.video,thumbnail:files.thumbnail,receipt:files.receipt,sha256,compositionId,
+      console.log(JSON.stringify({id,video:files.video,thumbnail:files.thumbnail,metadata:files.metadataMarkdown??files.metadata,
+        receipt:files.receipt,sha256,compositionId,
         resolution:width+'x'+height,fps:frameRate,durationSec:actualDuration,integratedLufs,
         voice:generatedMedia?.audio?.voiceProvider,
         ...(upload?{upload}:{}),mediaQa:job.mediaQa?.passed??null},null,2));

@@ -427,14 +427,18 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   const seconds=project.durationSeconds;
   if(project.productionMode!=='universal_studio'||!Number.isInteger(seconds)||seconds<4) return plan;
   const legacyDeer=isMaleDeerSubject(project.prompt)&&seconds===42;
+  const shortHunt=plan.dense45SecondCut&&seconds===45;
+  const maxSceneSeconds=shortHunt?5:6;
   const authoredCuts=plan.researchChapters?0:Math.min(plan.scenes.length,Math.round(seconds/5));
-  const count=Math.max(Math.ceil(seconds/7),Math.min(400,Math.floor(seconds/4),
-    Math.max(authoredCuts,Math.round(seconds/(legacyDeer?4.4:5.8)))));
+  const minCuts=Math.ceil(seconds/maxSceneSeconds);
+  const maxCuts=Math.min(400,Math.floor(seconds/4));
+  if(minCuts>maxCuts) throw new Error(`Choose a duration that fits 4–${maxSceneSeconds} second scenes.`);
+  const count=Math.max(minCuts,Math.min(maxCuts,Math.max(authoredCuts,Math.round(seconds/(shortHunt?4.5:legacyDeer?4.4:5.8)))));
   const genre=projectGenre(project,plan);
   const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
   const subject=text(project.primarySubject||project.subject||plan.title,78);
   const preferredTransition=transitions.includes(learnedTransition)?learnedTransition:undefined;
-  const {researchChapters,...visiblePlan}=plan;
+  const {researchChapters,dense45SecondCut:shortHuntPlan,...visiblePlan}=plan;
   const chapters=(researchChapters??standardChapters(plan,seconds)).slice(0,count);
   const assigned=chapterAssignments(chapters,count,Boolean(researchChapters));
   let offset=0;
@@ -464,9 +468,13 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
     const sfxCue=anchor.sfxCue??(beatType==='hook'?'soft-hit':beatType==='climax'?'rise':
       transition==='whip-pan'?'whoosh':'none');
     const musicMoods=genreMoods[genre];
+    const mediaPreference=anchor.mediaPreference??(anchor.kind==='diagram'?'diagram':genre==='history'?'archival_photo':'video');
+    const visualMode=mediaPreference==='diagram'?'diagram':plan.fictional||project.sourceMode==='illustrated'?'ai_illustration':'real_media';
+    const sourcedYear=anchor.researchExcerpt&&genre==='history'?anchor.caption.match(/\b(?:18|19|20)\d{2}\b/u)?.[0]:null;
+    const calloutBadge=anchor.calloutBadge??(sourcedYear?{value:sourcedYear,label:'Date in source',sourceUrl:plan.references?.at(-1)?.url}:null);
     return {...anchor,sceneId:'scene-'+String(index+1).padStart(3,'0'),beatType,chapterStart,
-      narrationText:anchor.caption,exactVisualEntities,fallbackSearchTerms,
-      mediaPreference:anchor.mediaPreference??(anchor.kind==='diagram'?'diagram':genre==='history'?'archival_photo':'video'),
+      narrationText:anchor.caption,exactVisualEntities,fallbackSearchTerms,exactVisualQuery:exactVisualEntities[0]??subject,
+      fallbackQuery:fallbackSearchTerms[0]??subject,visualMode,calloutBadge,mediaPreference,
       videoSearchQueries:queryList([...(anchor.videoSearchQueries??[]),...exactVisualEntities,subject+' footage',subject]),
       imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),...exactVisualEntities,...fallbackSearchTerms,subject+' photo',subject]),
       cameraMove,cameraMotion:cameraMove,transition,transitionType:transition,sfxCue,
@@ -474,7 +482,7 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
     };
   });
   return {...visiblePlan,genre,theme:projectLook(genre,seed,avoidThemes),chapters:chapterPlan,scenes,
-    pacing:{minSceneSeconds:4,maxSceneSeconds:7,hookSceneId:scenes[0].sceneId},
+    pacing:{minSceneSeconds:4,maxSceneSeconds:shortHuntPlan&&seconds===45?5:maxSceneSeconds,hookSceneId:scenes[0].sceneId},
   };
 }
 
@@ -485,11 +493,11 @@ function factHeading(query,chapterTitle) {
 }
 
 function sourcedAnchors(chapter,context) {
-  return chapter.beats.map(([caption,query,preference,researchExcerpt=false])=>{
+  return chapter.beats.map(([caption,query,preference,researchExcerpt=false,calloutBadge=null])=>{
     const heading=researchExcerpt?chapter.title:factHeading(query,chapter.title);
     const kind=preference==='diagram'?'diagram':researchExcerpt?'timeline':'scene';
     return {...scene(heading,caption,query,kind),caption,exactVisualEntities:[query],fallbackSearchTerms:[context],
-      mediaPreference:preference,researchExcerpt};
+      mediaPreference:preference,researchExcerpt,calloutBadge};
   });
 }
 
@@ -508,7 +516,7 @@ function sourcedPlan(project,baseline,guide,article) {
   }
   if(!guide&&uniqueNarration<Math.max(3,Math.floor(seconds/12))) return null;
   const references=[...(guide?.references??[]),...(article?.references??[article?.reference]).filter(Boolean)];
-  return {...baseline,title:guide?.title??baseline.title,genre,style:genre==='history'?'archival':
+  return {...baseline,title:guide?.title??baseline.title,dense45SecondCut:guide?.dense45SecondCut,genre,style:genre==='history'?'archival':
     genre==='nature'?'cinematic':'explanatory',provider:article?'local-research':'local',references,researchChapters,
     scenes:researchChapters.flatMap(({anchors})=>anchors),
   };

@@ -10,6 +10,31 @@ const cloudTypes={title:'Ten Basic Clouds, NOAA JetStream',url:'https://www.noaa
 const biography={title:'Life of John F. Kennedy, JFK Presidential Library',url:'https://www.jfklibrary.org/learn/about-jfk/life-of-john-f-kennedy'};
 const crisis={title:'The Cuban Missile Crisis, U.S. Department of State Office of the Historian',url:'https://history.state.gov/milestones/1961-1968/cuban-missile-crisis/1000'};
 const jfkSpeech={title:'President John F. Kennedy at Rice University, NASA',url:'https://www.nasa.gov/image-article/president-john-f-kennedy-rice-university/'};
+const midnightZone={title:'Layers of the Ocean, NOAA JetStream',url:'https://www.noaa.gov/jetstream/ocean/layers-of-ocean'};
+const crossota={title:'Crossota at Enigma Seamount, NOAA Ocean Exploration',url:'https://www.noaa.gov/stories/beauty-in-motion-jellyfish-thats-turning-heads'};
+const jellyfishFeeding={title:'Jellyfish, NOAA Ocean Exploration',url:'https://oceanexplorer.noaa.gov/multimedia/video-playlist-best-jellyfish/'};
+
+const jellyfish={title:'How Deep-Sea Jellyfish Hunt in the Midnight Zone',genre:'science',wikiTitle:'Jellyfish',
+  references:[midnightZone,crossota,jellyfishFeeding],context:'Deep sea jellyfish hydromedusa NOAA Ocean Exploration',
+  dense45SecondCut:true,chapters:[
+    {title:'A hunt without sunlight',sections:/lifestyle|feeding|ecology|habitat/i,beats:[
+      ['This deep-sea jelly can hunt without a chase.','NOAA deep sea jellyfish in black open water Okeanos Explorer','video'],
+      ['The midnight zone lies one to four kilometers down.','NOAA bathypelagic midnight zone ocean layers depth chart jellyfish','diagram'],
+      ['NOAA filmed this Crossota at about thirty-seven hundred meters.','NOAA Crossota Enigma Seamount jellyfish 2016 3700 meters','video',false,
+        {value:'3,700 m',label:'NOAA · Enigma Seamount',sourceUrl:crossota.url}],
+    ]},
+    {title:'The ambush clues',sections:/hunting|movement|prey|feeding|ecology/i,beats:[
+      ['Its bell was still. Its long tentacles were spread out.','NOAA Crossota Enigma Seamount still bell extended tentacles 2016','video'],
+      ['That posture suggests an ambush. The jelly may be waiting.','Crossota hydromedusa Enigma Seamount ambush tentacle diagram','diagram'],
+      ['The long tentacles reach well beyond the edge of its bell.','NOAA Crossota Enigma Seamount long tentacles extended 2016','video'],
+      ['In jellies, tentacles with stinging cells can catch prey on contact.','Jellyfish tentacle prey contact graphic stinging cells NOAA educational diagram','diagram'],
+    ]},
+    {title:'What the camera shows',sections:/locomotion|behavior|feeding/i,beats:[
+      ['Many jellies pulse their bells to swim through the water.','NOAA jellyfish bell pulsing swimming open ocean ROV','video'],
+      ['In this Crossota clip, the spread tentacles tell a different story.','NOAA Crossota jellyfish Enigma Seamount tentacles out original video','video'],
+      ['A still bell and spread tentacles are clues to a possible ambush.','NOAA deep sea Crossota jellyfish with tentacles spread','video'],
+    ]},
+  ]};
 
 const clouds={title:'How Clouds Form',genre:'science',wikiTitle:'Cloud',references:[cloudReference,cloudTypes],context:'cloud formation',chapters:[
   {title:'Water you cannot see',sections:/formation|moisture/i,beats:[
@@ -87,6 +112,7 @@ const kennedy={title:'John F. Kennedy: A Presidency in Brief',genre:'history',wi
 ]};
 
 export function referenceGuide(prompt) {
+  if(/\bjellyfish\b/iu.test(prompt)&&/\bmidnight zone\b/iu.test(prompt)&&/\b(?:hunt(?:s|ing)?|feed(?:s|ing)?|ambush)\b/iu.test(prompt)) return jellyfish;
   if(/\b(?:john (?:f\.?\s+|fitzgerald )?kennedy|jfk)\b/iu.test(prompt)) return kennedy;
   if(/\b(?:clouds? (?:com(?:e|ing) together|form(?:s|ing|ation)?|are formed|develop(?:s|ing)?)|(?:formation|birth) of (?:a )?clouds?)\b/iu.test(prompt)) return clouds;
   return null;
@@ -215,11 +241,17 @@ export function storyChapters({guide,article,seconds,genre}) {
         {title:'The new administration',sections:/administration|cabinet|peace corps/i,index:3},
         {title:'The limits of diplomacy',sections:/berlin|test ban|latin america|western europe|vietnam/i,index:4},
         {title:'A changed presidency',sections:/domestic policy|economy|immigration|civil liberties/i,index:6},
-      ]:[
+      ]:guide===clouds?[
         {title:'Cooling without a mountain',sections:/convection|cooling|adiabatic/i,index:2},
         {title:'Clouds at different heights',sections:/levels|genera|high.level|low.level/i,index:3},
         {title:'Clues in the atmosphere',sections:/orographic|distribution|effects|observation|classification/i,index:4},
         {title:'Tall storms and thin ice clouds',sections:/cirrus|nimbus|stratus/i,index:6},
+      ]:[
+        {title:'Life with little light',sections:/habitat|distribution|ecology/i,index:1},
+        {title:'A body made for drifting',sections:/anatomy|morphology|structure/i,index:2},
+        {title:'Movement in the open ocean',sections:/locomotion|behavior/i,index:3},
+        {title:'The life of a jellyfish',sections:/life cycle|development|reproduction/i,index:4},
+        {title:'Distinguishing different jellies',sections:/classification|diversity|taxonomy/i,index:6},
       ];
       for(const chapter of extra) chapters.splice(chapter.index,0,{...chapter,beats:[]});
     }
