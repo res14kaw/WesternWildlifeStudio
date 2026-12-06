@@ -49,7 +49,8 @@ const memory = globalThis.westernWildlifeStudio ??= (() => {
   for (const project of projects) {
     if(project.youtubeUpload?.state==='uploading') project.youtubeUpload={...project.youtubeUpload,state:'interrupted',
       message:'The connector will check its saved upload identity before taking another action.'};
-    if(['auditing','uploading'].includes(project.automaticUpload?.state)) {
+    if(['waiting','auditing','uploading'].includes(project.automaticUpload?.state)||
+        (project.automaticUpload?.state==='queued'&&project.status==='finished')) {
       project.automaticUpload={...project.automaticUpload,state:'interrupted',
         message:'Studio restarted. Retry this exact private upload from Review.'};
     }
@@ -188,10 +189,10 @@ export async function projectAction(id, action, input={}) {
     if(!['blocked','interrupted'].includes(project.automaticUpload?.state)||project.status!=='finished') {
       throw new Error('There is no interrupted automatic upload for this export.');
     }
-    void finishAutomaticUpload(project);
+    queueAutomaticUpload(project);
     return publicProject(project);
   }
-  if(project.youtubeUpload?.state==='uploading'||['auditing','uploading'].includes(project.automaticUpload?.state)) {
+  if(project.youtubeUpload?.state==='uploading'||['waiting','auditing','uploading'].includes(project.automaticUpload?.state)) {
     if(action!=='open-output') throw new Error('Wait for the current upload to finish before changing this project.');
   }
   if(action==='metadata'){
@@ -279,9 +280,19 @@ function uploadInput(project,audience) {
     containsSyntheticMedia:audience.containsSyntheticMedia};
 }
 
-async function finishAutomaticUpload(project) {
+let automaticUploads=Promise.resolve();
+
+function queueAutomaticUpload(project) {
   const job=project.automaticUpload;
   if(project.productionMode!==UNIVERSAL_STUDIO||!['queued','blocked','interrupted'].includes(job?.state)) return;
+  Object.assign(job,{state:'waiting',message:'Waiting for the private upload worker'});
+  save();
+  const upload=()=>finishAutomaticUpload(project);
+  automaticUploads=automaticUploads.then(upload,upload);
+}
+
+async function finishAutomaticUpload(project) {
+  const job=project.automaticUpload;
   const update=(state,message)=>{Object.assign(job,{state,message});save();};
   update('auditing','Checking the exact rendered file');
   try {
@@ -289,6 +300,9 @@ async function finishAutomaticUpload(project) {
     if(job.sha256&&job.sha256!==project.export?.sha256) throw new Error('This automatic upload is pinned to an earlier export.');
     job.sha256=project.export.sha256;
     save();
+    if(project.assets?.generatedPlan?.narration!==false&&!project.assets?.generatedAudio?.narration) {
+      throw new Error('The requested narration is missing. Restore a voice provider before uploading.');
+    }
     if(job.mode==='dry-run') {
       await uploadGate(project);
       const result=await dryRunYoutubeUpload({...uploadInput(project,job),automationMode:UNIVERSAL_STUDIO,visibility:'private'});
@@ -545,7 +559,7 @@ async function processJobs() {
         emit(100,job.action === 'render' ? (project.mediaQa.passed?'Exported and verified on Desktop':'Exported. Media QA requires attention.') : 'Ready to preview or export');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();
-          void finishAutomaticUpload(project);
+          queueAutomaticUpload(project);
         }
         if(job.action==='prepare' && project.renderAfterPrepare){
           project.renderAfterPrepare=false;

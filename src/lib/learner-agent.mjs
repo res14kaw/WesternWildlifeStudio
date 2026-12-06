@@ -214,7 +214,7 @@ function voiceLearnings(runs) {
 }
 
 export function createLearnerAgent({file=path.join(process.cwd(),'data','studio-memory.json')}={}) {
-  const filename=path.resolve(file);
+  const filename=path.resolve(/*turbopackIgnore: true*/ file);
   return {
     async recommend(project,{queries=project.visualQueries,subject=project.primarySubject || project.subject}={}) {
       const clean=text(subject,110);

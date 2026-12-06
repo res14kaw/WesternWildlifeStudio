@@ -730,7 +730,7 @@ export function createYoutubeConnector({
       throw fail('Pick an exact completed export with a SHA-256 receipt.','invalid_export');
     }
     await imageFor(input.thumbnailFile);
-    const data=await stat(input.videoFile);
+    const data=await stat(/*turbopackIgnore: true*/ input.videoFile);
     const receipt=await pythonTransfer({videoFile:input.videoFile,sha256,size:data.size,resume:false,
       simulation:true,sessionUrl:null,accessToken:null},input.onProgress);
     if(receipt?.simulation!==true||receipt.sha256!==sha256||receipt.visibility!=='private'||!(receipt.probes>0)){
