@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
+import {sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
 
 const root=process.cwd(), origin='http://127.0.0.1:3456';
 let bundlePromise,desktopPromise;
@@ -37,10 +38,13 @@ async function serveBundle() {
   catch(error){bundlePromise=undefined;throw error;}
 }
 
-export function compositionId(project) {return project.format==='short'?'WildlifeShort':'WildlifeLoop';}
+export function compositionId(project) {
+  if (project.productionMode==='universal_studio') return project.format==='short'?'UniversalShort':'UniversalVideo';
+  return project.format==='short'?'WildlifeShort':'WildlifeLoop';
+}
 
 function renderingProps(project) {
-  const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend}=project;
+  const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode}=project;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
     ...record,url:new URL(record.url,origin).href,
@@ -51,12 +55,12 @@ function renderingProps(project) {
   const call=project.assets.call?toPublic(project.assets.call):null;
   const ambience=project.assets.ambience?toPublic(project.assets.ambience):null;
   const generated=project.assets.generatedPlan?{generatedPlan:project.assets.generatedPlan,generatedAudio:project.assets.generatedAudio}:{};
-  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend},
+  return {project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode},
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
 }
 
 function revision(project) {
-  const template=project.assets.generatedPlan?'2026-12-illustrated-v2':'2026-12-documentary-v2';
+  const template=project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(renderingProps(project))).digest('hex').slice(0,18);
 }
 
@@ -129,18 +133,27 @@ function acceleratedArgs(args,encoder) {
 async function visualMaster(project,work,emit) {
   const file=path.join(work,'visual-'+revision(project)+'.mp4');
   const short=project.format==='short';
-  const expected=short?project.durationSeconds:90;
+  const universal=project.productionMode==='universal_studio';
+  const expected=short||universal?sceneWindow(project):VISUAL_LOOP_SECONDS;
+  if (universal && !project.assets.generatedPlan?.scenes?.length) throw new Error('The universal render requires a prepared scene plan.');
+  const id=compositionId(project);
+  const serveUrl=await serveBundle();
+  const render=options(renderingProps(project));
+  const composition=await selectComposition({serveUrl,id,...render});
+  if(composition.id!==id || composition.fps!==STUDIO_FPS || composition.durationInFrames!==Math.round(expected*STUDIO_FPS)
+    || composition.width!==(short?1080:1920) || composition.height!==(short?1920:1080)) {
+    throw new Error('The Remotion composition does not match the prepared format and timeline.');
+  }
   try{
     const existing=await probe(file);
-    if (Math.abs(Number(existing.format.duration)-expected)<=0.08) {
+    const video=existing.streams?.find(stream=>stream.codec_type==='video');
+    if (video?.width===composition.width && video?.height===composition.height
+      && Math.abs(Number(existing.format.duration)-expected)<=0.08) {
       emit(77,'Reusing the verified Remotion visual master');
       return file;
     }
   }catch{}
   const temp=path.join(work,'visual-in-progress.mp4');
-  const serveUrl=await serveBundle();
-  const render=options(renderingProps(project));
-  const composition=await selectComposition({serveUrl,id:compositionId(project),...render});
   const hardware=await workingEncoder(composition);
   const common={
     serveUrl,composition,...render,codec:'h264',hardwareAcceleration:'disable',
@@ -238,7 +251,7 @@ export async function exportProject(project,work,emit) {
   const verification={
     ...verified,compositionId:compositionId(project),visualMaster:visual,
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
-    format:project.format,title:project.seo.title,requestedLocation:project.location??null,
+    format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),

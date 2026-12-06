@@ -1,9 +1,12 @@
+import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+
 const maxBytes = 24 * 1024 * 1024;
 const wikimediaAgent = 'WesternWildlifeStudio/1.0 (https://www.youtube.com/channel/UC0ylLr49b5EY8PB3Zy5uybg)';
 const commonsApi = 'https://commons.wikimedia.org/w/api.php';
 const openverseApi = 'https://api.openverse.org/v1/images/';
 const nasaApi = 'https://images-api.nasa.gov/search';
 const inatApi = 'https://api.inaturalist.org/v1/observations';
+const duckDuckGoSearch = 'https://html.duckduckgo.com/html/';
 const infantPhotoReferences = ['File:Sleeping newborn infant.jpg','File:Mother and newborn baby, Moscow, Russia.jpg'];
 // This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
 const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
@@ -11,6 +14,7 @@ const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial 
 const unsuitable = /\b(?:screenshot|nsfw|gore|injured animal|held in hand|mist.netting|banding demonstration)\b/i;
 const soundActions = /\b(?:babbling|cooing|chirping|hooting|howling|roaring|snoring)\b/gi;
 const babyTerms = /\b(?:bab(?:y|ies)|infants?|newborns?)\b/i;
+const smilingInfant = /\b(?:laugh\w*|giggl\w*|smil\w*|grinn\w*|joyful|cheerful)\b/i;
 const nonBirdEagle = /\b(?:philadelphia eagles?|football|nfl|cheerleaders?|strike eagles?|f[ -]?15(?:e|ex)?|fighter (?:jet|aircraft)|squadrons?)\b/i;
 const birdEagle = /\b(?:birds?|raptors?|bird of prey|aquila|haliaeetus|accipitridae|(?:bald|golden|harpy|martial|wedge.tail(?:ed)?|sea) eagles?|eagle species)\b/i;
 const humanInfant = /\b(?:human|infants?|newborns?|baby (?:boy|girl|faces?)|family|mothers?|fathers?|parents?|caregivers?|toddler(?:s)?|cribs?|cradles?|bassinet(?:s)?|swaddl\w*|pacifiers?)\b/i;
@@ -61,11 +65,13 @@ function queryProfile(intent, plain) {
   const setting = plain(intent.setting ?? intent.settingContext ?? intent.setting_context ?? '');
   const sourceQueries = intent.visualQueries?.length ? intent.visualQueries : (intent.searchQueries ?? intent.queries ?? []);
   const isBaby = babyTerms.test(rawSubject) && !animalInfant.test(rawSubject);
+  const livelyInfant = isBaby && /\b(?:funny|laugh\w*|giggl\w*|smil\w*|grinn\w*)\b/i.test(rawSubject);
   const asVisual = value => {
     if (intent.species) return value;
     const withoutSound = value.replace(soundActions,' ').replace(/\s+/g,' ').trim();
     if (!isBaby) return withoutSound || value;
-    return withoutSound.replace(/\bhuman\b/gi,' ').replace(/\s+/g,' ').trim() || value;
+    return withoutSound.replace(livelyInfant?/\b(?:human|funny|laugh\w*|giggl\w*|smil\w*|grinn\w*)\b/gi:/\bhuman\b/gi,' ')
+      .replace(/\s+/g,' ').trim() || value;
   };
   const subject = asVisual(rawSubject);
   const eagleIsBird = words(subject).includes('eagle') && !nonBirdEagle.test(rawSubject+' '+setting+' '+(intent.prompt ?? ''));
@@ -76,13 +82,15 @@ function queryProfile(intent, plain) {
   const infantPortrait = isBaby && coreInfantSubject(subject);
   const additions = eagleIsBird ? ['eagle bird of prey','eagle bird'] :
     westernGorillaReference ? ['western lowland gorilla','Gorilla gorilla gorilla'] :
-      (infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
+      (livelyInfant ? ['smiling infant','laughing baby','happy baby portrait'] :
+        infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
   const queries = [...new Map([...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
   const wordVariants = [subject,...queries].map(words).filter(list => list.length > 0);
   const core = words(subject);
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
-  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, westernGorillaReference,
+  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,
+    illustrated:intent.productionMode===UNIVERSAL_STUDIO,
     explicitLight: /\bbioluminescen(?:ce|t)\b/i.test([subject, setting, intent.subject].join(' '))};
 }
 
@@ -102,7 +110,8 @@ function qualifies(candidate, profile) {
   if (profile.westernGorillaReference && !westernLowlandGorilla.test(lead+' '+(candidate.keywords ?? ''))) return [];
   if (profile.isBaby) {
     if (!babyTerms.test(lead) || !humanInfant.test(lead+' '+(candidate.keywords ?? '')) ||
-        unsuitableInfantPhotos.has(candidate.fileTitle) || unsuitableInfantScene.test(metadata) || animalInfant.test(lead)) return [];
+        unsuitableInfantPhotos.has(candidate.fileTitle) || unsuitableInfantScene.test(metadata) || animalInfant.test(lead) ||
+        (profile.livelyInfant && !smilingInfant.test(metadata))) return [];
     if (profile.infantPortrait) {
       for (const token of profile.core) {
         tokens.add(token);
@@ -140,7 +149,7 @@ function qualifies(candidate, profile) {
     : (exact && settingMatch ? 'subject-matched' : 'related-scene');
   const visualNote = profile.explicitLight && !hasEvidence ? 'Related subject imagery. The source does not document visible self-emitted light.'
     : !settingMatch ? 'The source does not identify every requested scene detail.'
-    : profile.isBaby ? 'The visual and the recorded sound were sourced separately.' : '';
+    : profile.isBaby ? (profile.illustrated?'This photograph illustrates the subject of the narration.':'The visual and the recorded sound were sourced separately.') : '';
   return [{...candidate, score, visualMatch, ...(visualNote ? {visualNote} : {})}];
 }
 
@@ -354,13 +363,47 @@ function rank(items) {
   });
 }
 
+function linkedCommonsTitles(html) {
+  const titles = new Set();
+  for (const [,rawHref] of html.matchAll(/\bhref=["']([^"']+)["']/gi)) {
+    let link;
+    let title;
+    try {
+      link = new URL(rawHref.replaceAll('&amp;','&'),duckDuckGoSearch);
+      if (link.hostname==='duckduckgo.com' && /^\/l\/?$/.test(link.pathname)) {
+        link = new URL(link.searchParams.get('uddg'));
+      }
+      if (!safeUrl(link.href,'commons.wikimedia.org') || !link.pathname.startsWith('/wiki/File:')) continue;
+      title = decodeURIComponent(link.pathname.slice(6)).replaceAll('_',' ');
+    } catch {
+      continue;
+    }
+    if (title.length<=260 && !/[|\r\n]/.test(title) && /\.(?:jpe?g|png|webp)$/i.test(title)) titles.add(title);
+    if (titles.size>=6) break;
+  }
+  return [...titles];
+}
+
+async function duckDuckGoCommons(query, profile, tools) {
+  const options={attempts:1,deadline:AbortSignal.timeout(5500)};
+  const html=await tools.getText(duckDuckGoSearch,{
+    q:'site:commons.wikimedia.org/wiki/File: '+query,kp:1,
+  },options);
+  if (/anomaly-modal|challenge-form|captcha/i.test(html)) return {assets:[],state:'unavailable'};
+  const titles=linkedCommonsTitles(html);
+  const assets=titles.length?await commons('photo',query,profile,tools,options,titles):[];
+  return {assets,state:'searched'};
+}
+
 export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   const profile = queryProfile(intent,tools.plain);
   const [primary = profile.subject] = profile.queries;
   const secondary = profile.queries.filter(query=>query !== primary).slice(0,6);
   const pexelsKey = settings.pexels ?? settings.pexelsKey ?? settings.pexelsApiKey;
   const pixabayKey = settings.pixabay ?? settings.pixabayKey ?? settings.pixabayApiKey;
-  const discoveryDeadline = AbortSignal.timeout(16000);
+  const photographsOnly=intent.productionMode===UNIVERSAL_STUDIO;
+  const formats=photographsOnly?['photo']:['photo','clip'];
+  const discoveryDeadline = AbortSignal.timeout(photographsOnly?9500:16000);
   const options = {attempts:1, deadline:discoveryDeadline};
   const groups = [];
   // Small disjunctions keep each CirrusSearch expression valid while bounding lookup calls.
@@ -372,20 +415,20 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   const commonsJob=(kind,query,referenceTitles)=>({provider:'Wikimedia Commons',kind,query,
     find:()=>commons(kind,query,profile,tools,options,referenceTitles)});
   const commonsJobs = [
-    ...(profile.infantPortrait && !profile.settingTokens.length ? [commonsJob('photo','documented newborn infant portrait',infantPhotoReferences)] : []),
+    ...(profile.infantPortrait && !profile.livelyInfant && !profile.settingTokens.length ? [commonsJob('photo','documented newborn infant portrait',infantPhotoReferences)] : []),
     ...(groups[0]?[commonsJob('photo',groups[0])]:[]),
-    ...(singleClipQuery?[commonsJob('clip',singleClipQuery)]:[]),
-    ...groups.flatMap((query,index)=>index===0?[commonsJob('clip',query)]:['photo','clip'].map(kind=>commonsJob(kind,query))),
+    ...(!photographsOnly && singleClipQuery?[commonsJob('clip',singleClipQuery)]:[]),
+    ...groups.flatMap((query,index)=>(index===0?formats.filter(kind=>kind==='clip'):formats).map(kind=>commonsJob(kind,query))),
   ];
   const jobs = [
     ...[primary,...secondary.slice(0,2)].map(query =>
       ({provider:'Openverse',kind:'photo',query,find:()=>openverse(query,profile,tools,options)})),
     {provider:'iNaturalist',kind:'photo',query:primary,find:()=>inaturalist(primary,profile,tools,options)},
-    ...['photo','clip'].map(kind=>({provider:'NASA Image and Video Library',kind,query:primary,
+    ...formats.map(kind=>({provider:'NASA Image and Video Library',kind,query:primary,
       find:()=>nasa(primary,kind,profile,tools,options)})),
-    ...(pexelsKey ? ['photo','clip'].map(kind=>({provider:'Pexels',kind,query:primary,
+    ...(pexelsKey ? formats.map(kind=>({provider:'Pexels',kind,query:primary,
       find:()=>pexels(primary,kind,pexelsKey,profile,tools,options)})) : []),
-    ...(pixabayKey ? ['photo','clip'].map(kind=>({provider:'Pixabay',kind,query:primary,
+    ...(pixabayKey ? formats.map(kind=>({provider:'Pixabay',kind,query:primary,
       find:()=>pixabay(primary,kind,pixabayKey,profile,tools,options)})) : []),
   ].filter(job=>job.query);
   const execute = async ({provider,kind,query,find})=>{
@@ -407,7 +450,18 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
   };
   const [wikimedia, independent] = await Promise.all([collectCommons(),Promise.all(jobs.map(execute))]);
   const found=[...wikimedia,...independent];
-  const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets));
+  const matches=asset=>!photographsOnly || ['subject-matched','documented-light-emission'].includes(asset.visualMatch);
+  if (photographsOnly && primary && tools.getText &&
+      !found.some(entry=>entry.kind==='photo' && entry.assets.some(matches))) {
+    let result;
+    try {
+      result = await duckDuckGoCommons(primary,profile,tools);
+    } catch {
+      result={assets:[],state:'unavailable'};
+    }
+    found.push({provider:'DuckDuckGo Commons discovery',kind:'photo',query:primary,...result});
+  }
+  const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets).filter(matches));
   const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets));
   const verifyClip=async ()=>{
     for(const candidate of clips.slice(0,3)){

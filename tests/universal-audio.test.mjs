@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {discoverUniversalAudio} from '../src/lib/universal-audio.mjs';
 
+test('universal production bypasses recorded sound searches and ambient fallbacks', async()=>{
+  const result=await discoverUniversalAudio({productionMode:'universal_studio',prompt:'funny babies laughing'}, {}, {
+    getJson:()=>assert.fail('Universal scenes use generated narration'),
+  });
+  assert.equal(result,null);
+});
+
 function discovery({responses = {}, validate = candidates => candidates.slice(0, 1)} = {}) {
   const queries = [];
   return {

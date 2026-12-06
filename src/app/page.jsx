@@ -334,7 +334,7 @@ export default function Studio() {
   const [prompt,setPrompt] = useState('');
   const [format,setFormat] = useState('auto');
   const [sourceMode,setSourceMode] = useState('auto');
-  const [useGemini,setUseGemini] = useState(false);
+  const [productionMode,setProductionMode] = useState('');
   const [previewFirst,setPreviewFirst] = useState(false);
   const [tab,setTab] = useState('queue');
   const [settingsOpen,setSettingsOpen] = useState(false);
@@ -410,7 +410,7 @@ export default function Studio() {
     setPrompt('');
     setFormat('auto');
     setSourceMode('auto');
-    setUseGemini(false);
+    setProductionMode('');
     setPreviewFirst(false);
     setRefineStatus('');
     goTo('create','prompt');
@@ -419,7 +419,8 @@ export default function Studio() {
     event.preventDefault();
     if(busy || !connected || !prompt.trim()) return;
     await perform(async()=>{
-      const item=await api('projects',{prompt,format,sourceMode,useGemini,renderAfterPrepare:!previewFirst,openOutput:false});
+      const item=await api('projects',{prompt,format,sourceMode,productionMode:productionMode||undefined,
+        renderAfterPrepare:!previewFirst,openOutput:false});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
       await refresh();
@@ -511,16 +512,18 @@ export default function Studio() {
             <details className="project-sources create-more">
               <summary>Creation options</summary>
               <div className="creation-options">
+                <label htmlFor="production-mode">Production mode</label>
+                <select id="production-mode" value={productionMode} onChange={event=>setProductionMode(event.target.value)}>
+                  <option value="">Automatic</option>
+                  <option value="universal_studio">Universal studio</option>
+                  <option value="wildlife_youtube">Wildlife and nature</option>
+                </select>
                 <label htmlFor="media-treatment">Visuals and sound</label>
                 <select id="media-treatment" value={sourceMode} onChange={event=>setSourceMode(event.target.value)}>
                   <option value="auto">Auto</option>
                   <option value="illustrated">Original animation</option>
                   <option value="recorded">Real sources only</option>
                 </select>
-                {snapshot.settings?.gemini && <label className="terms-check">
-                  <input type="checkbox" checked={useGemini} onChange={event=>setUseGemini(event.target.checked)}/>
-                  <span>Use Gemini to write animated scenes. Your Google API usage limits and billing plan apply.</span>
-                </label>}
                 <label className="terms-check">
                   <input type="checkbox" checked={previewFirst} onChange={event=>setPreviewFirst(event.target.checked)}/>
                   Preview before rendering

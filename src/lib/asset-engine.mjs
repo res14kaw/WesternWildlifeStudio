@@ -643,9 +643,9 @@ function uniqueCandidates(candidates) {
   });
 }
 
-async function readResponseBytes(response) {
+async function readResponseBytes(response, limit=maxMediaBytes) {
   const length = Number(response.headers.get('content-length') ?? 0);
-  if (length > maxMediaBytes) {
+  if (length > limit) {
     await response.body?.cancel();
     throw new Error('Source exceeds the bounded local download size');
   }
@@ -653,7 +653,7 @@ async function readResponseBytes(response) {
   let received = 0;
   for await (const chunk of response.body) {
     received += chunk.length;
-    if (received > maxMediaBytes) throw new Error('Source exceeds the bounded local download size');
+    if (received > limit) throw new Error('Source exceeds the bounded local download size');
     chunks.push(Buffer.from(chunk));
   }
   return Buffer.concat(chunks);
@@ -1024,7 +1024,10 @@ async function cachedSelection(path, context) {
 }
 
 function universalHelpers(context) {
-  return {getJson:json,openLicense,plain,
+  return {
+    getJson:json,
+    getText:async(base,params,options)=>(await readResponseBytes(await request(searchUrl(base,params),options),256*1024)).toString('utf8'),
+    openLicense,plain,
     validate:(candidates,kind,wanted)=>validateCandidates(candidates,kind,context,wanted ?? (kind==='photo'?4:1))};
 }
 

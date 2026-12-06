@@ -9,6 +9,7 @@
     "start": "next start --hostname 127.0.0.1 --port 3456",
     "verify": "node scripts/verify.mjs",
     "verify:open": "node scripts/verify-open-studio.mjs",
+    "generate:universal": "node scripts/generate-universal.mjs",
     "lint": "eslint src scripts tests *.mjs --max-warnings 0",
     "lint:fix": "npm run lint -- --fix",
     "test": "node --test tests/*.test.mjs",

@@ -87,6 +87,24 @@ function localPlan(project) {
       scene(fictional?'The closing image':'The result', fictional?'Return to the image that started it all.':'Check the result against the goal you started with.', visual('final result'), 'summary'),
     ]};
   }
+  if (!factualForm && /\b(?:babies|baby|infants?)\b/iu.test(prompt) &&
+      /\b(?:laugh(?:ing|ter|s)?|gigg(?:le|les|ling)|funny)\b/iu.test(prompt)) {
+    return {title,style:'cinematic',fictional:true,provider:'local',scenes:[
+      scene('Wait for it', 'A baby watches a toy peek over the edge of a blanket.', 'Baby looking at a toy above a blanket', 'opening'),
+      scene('Peekaboo', 'The toy drops out of sight. A second later, it pops up on the other side.', 'Toy ducks and reappears beside the baby', 'scene'),
+      scene('The giggle spreads', 'The baby giggles. Another baby joins in, and soon both are laughing.', 'Two babies giggle at a peekaboo toy', 'scene'),
+      scene('One more time', 'The room goes quiet for a beat. Then a tiny hand reaches for the toy again.', 'A baby reaches toward a colorful toy', 'summary'),
+    ]};
+  }
+  if (!factualForm && /\b(?:comedy|funny|humou?r|joke|sketch|parody)\b/iu.test(prompt)) {
+    const premise=subject.replace(/^(?:a |an )?(?:funny (?:video|short) (?:about|of) |comedy (?:sketch )?(?:about|of) )/iu,'');
+    return {title,style:'cinematic',fictional:true,provider:'local',scenes:[
+      scene('The setup','Everything seems to be going to plan for ' + text(premise,72) + '.',visual('establish the ordinary routine'),'opening'),
+      scene('A small surprise','One small thing goes wrong. Everyone pauses and looks at it.',visual('a harmless surprise interrupts the routine'),'scene'),
+      scene('The second try','They try to fix it quietly. That only makes the surprise more obvious.',visual('repeat the gag with a bigger reaction'),'scene'),
+      scene('The payoff','They stop trying to hide it and laugh together.',visual('a shared laugh brings the moment to a close'),'summary'),
+    ]};
+  }
   if (fictional || crossesBridge.test(prompt)) {
     const action = topic.match(/^(.+?)\s+((?:cross(?:es|ing)|fly(?:ing)?|flies|float(?:s|ing)|travel(?:s|ling|ing)|runs?|running|arrives?|arriving|walk(?:s|ing)|rides?|riding|rises?|rising|finds?|finding|chases?|chasing)\b.*)/iu);
     const actor = text((action?.[1] || subject).replace(/^(?:a|an|the)\s+/iu, ''), 38);

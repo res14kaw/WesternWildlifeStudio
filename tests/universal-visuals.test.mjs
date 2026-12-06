@@ -45,7 +45,7 @@ test('a sound prompt finds relevant infant pictures without requiring the record
     image('4','Sleeping newborn in a crib'),
   ],requests));
   assert.deepEqual(result.photos.map(({label})=>label),['Sleeping newborn in a crib']);
-  assert.ok(result.photos[0].visualNote.endsWith('sourced separately.'));
+  assert.equal(result.photos[0].visualNote,'This photograph illustrates the subject of the narration.');
   assert.ok(requests.some(({params})=>params.q==='baby infant'));
 });
 
@@ -93,4 +93,49 @@ test('general gorilla imagery agrees with the recorded western lowland subspecie
   ],requests));
   assert.deepEqual(result.photos.map(({label})=>label),['Western lowland gorilla']);
   assert.ok(requests.some(({params})=>params.q==='western lowland gorilla'));
+});
+
+test('laughing baby narration uses relevant photographs without searching for clips',async()=>{
+  const requests=[];
+  const intent=parseOpenIntent('funny babies laughing');
+  const result=await discoverUniversalVisuals(intent,{},visualSources([
+    image('1','Sleeping newborn in a crib',['family']),
+    image('2','Laughing baby walrus',['animal']),
+    image('3','Laughing infant in a crib',['family']),
+  ],requests));
+  assert.deepEqual(result.photos.map(({label})=>label),['Laughing infant in a crib']);
+  assert.deepEqual(result.clips,[]);
+  assert.ok(result.discovery.every(({kind})=>kind==='photo'));
+  assert.ok(requests.some(({params})=>params.q==='smiling infant'));
+});
+
+test('DuckDuckGo fallback follows only Commons file references and still checks the license',async()=>{
+  const requests=[];
+  const intent=parseOpenIntent('Explain how a sundial works');
+  const provider=visualSources([],requests);
+  const query=provider.getJson;
+  provider.getText=async (url,params)=>{
+    requests.push({url,params});
+    const target=encodeURIComponent('https://commons.wikimedia.org/wiki/File:Sundial.jpg');
+    return '<a href="//duckduckgo.com/l/?uddg='+target+'&amp;rut=ref">Sundial</a>'+
+      '<a href="https://untrusted.invalid/wiki/File:Sundial.jpg">Untrusted</a>';
+  };
+  provider.getJson=async(url,params)=>{
+    if (!params.titles) return query(url,params);
+    requests.push({url,params});
+    return {query:{pages:[{title:'File:Sundial.jpg',imageinfo:[{
+      width:2400,height:1200,mime:'image/jpeg',size:750000,
+      descriptionurl:'https://commons.wikimedia.org/wiki/File:Sundial.jpg',
+      url:'https://upload.wikimedia.org/wikipedia/commons/a/af/Sundial.jpg',
+      extmetadata:{LicenseUrl:{value:licenseUrl},Artist:{value:'Known author'},ImageDescription:{value:'Sundial photographed in a garden'}},
+    }]}]}};
+  };
+  const result=await discoverUniversalVisuals({...intent,primarySubject:'sundial',visualQueries:['sundial']},{},provider);
+  assert.deepEqual(result.photos.map(photo=>photo.source),['https://commons.wikimedia.org/wiki/File:Sundial.jpg']);
+  assert.ok(requests.some(({params})=>params.titles==='File:Sundial.jpg'));
+  assert.equal(result.discovery.at(-1).provider,'DuckDuckGo Commons discovery');
+  provider.getText=async()=>'<form id="challenge-form">Verification required</form>';
+  const challenge=await discoverUniversalVisuals({...intent,primarySubject:'sundial',visualQueries:['sundial']},{},provider);
+  assert.equal(challenge.discovery.at(-1).state,'unavailable');
+  assert.deepEqual(challenge.photos,[]);
 });

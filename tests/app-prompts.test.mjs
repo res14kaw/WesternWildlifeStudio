@@ -3,7 +3,8 @@ import test from 'node:test';
 import {requestedLocation} from '../src/lib/geography.mjs';
 import {parsePrompt,resolvePrompt,seoFor,verifiedSubject} from '../src/lib/wildlife.mjs';
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
-import {productionChoice,isMissingSource,sourceMatchError} from '../src/lib/production-mode.mjs';
+import {productionChoice,inferProductionMode,isMissingSource,requestedProductionMode,sourceMatchError} from '../src/lib/production-mode.mjs';
+import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 
 test('novel subjects can use animation without mislabeling an explicitly authentic request',()=>{
   assert.equal(productionChoice('A train crossing a glass bridge in the clouds'), 'auto');
@@ -15,6 +16,22 @@ test('novel subjects can use animation without mislabeling an explicitly authent
   const project=parsePrompt('Show how to fold a paper airplane in a 30-second Short');
   assert.equal(project.subject,'How to Fold a Paper Airplane');
   assert.equal(project.durationSeconds,30);
+});
+
+test('wildlife ambient and arbitrary narrated briefs route to their own modes',()=>{
+  for(const prompt of [
+    'Bald eagle field recording Short','bioluminescent deep sea creatures ambient short',
+    'gentle ocean waves at dusk','rain and thunder for deep sleep',
+  ]) assert.equal(parseOpenIntent(prompt).productionMode,'wildlife_youtube',prompt);
+  for(const prompt of [
+    'funny babies laughing','tell a story about an owl in a forest',
+    'explain why moon phases change','comedy sketch in a coffee shop on a rainy day',
+    'A video short with Philadelphia Eagles football','paper airplane','retirement party recap',
+  ]) assert.equal(parseOpenIntent(prompt).productionMode,'universal_studio',prompt);
+  const uncommon=parseOpenIntent('Pinyon jay sounds');
+  assert.equal(inferProductionMode({...uncommon,species:{scientific:'Gymnorhinus cyanocephalus'}}),'wildlife_youtube');
+  assert.equal(requestedProductionMode(),'auto');
+  assert.throws(()=>requestedProductionMode('publish'),/Choose Auto/);
 });
 
 test('dynamic species keep geographic and biological words intact',async(t)=>{
