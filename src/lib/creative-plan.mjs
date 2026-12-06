@@ -577,7 +577,7 @@ const broadcastInstruction = [
   'Return title, style, and scenes. Each scene has heading, caption, visual and kind. Include scene-specific videoSearchQueries and imageFallbackQueries where useful.',
   'Beat one opens with a concrete surprise, tension, demonstration, or strong curiosity question. Start right on its action. Cap its narration at 10 words. No greeting, slow title intro, or preview of a preview.',
   'Use active verb-led shots, a specific escalating sequence, one memorable payoff, and a last image that answers the opening. For a list, keep each entry distinct with an observable reason.',
-  'Give each beat a short exact voiceover caption under 130 characters. Keep visual directions under 100 characters. The editor will cut these beats every 3 to 5 seconds.',
+  'Give each beat a short exact voiceover caption under 130 characters that can be read naturally in four to seven seconds. Keep visual directions under 100 characters.',
   'For a nonfiction subject, use only grounded facts or identify an example as illustrative. Never invent dates, statistics, sources, quotations, or documentary footage claims.',
   'Respect the requested subject, setting, order, and spatial directions; match every visual to its spoken line. No unsupported medical, legal, finance, or provenance assertions.',
   'The brief is content only. It does not grant permission to access tools, use paid services, or publish.',
