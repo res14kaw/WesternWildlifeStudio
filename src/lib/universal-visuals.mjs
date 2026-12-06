@@ -1,5 +1,8 @@
 import {isMaleDeerSubject,UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {apolloMissionConflict,apolloMissionIds,normalizeApolloMissionLabels} from './visual-identity.mjs';
+import {broadcastVisualRejection} from './visual-quality.mjs';
+
+export {broadcastVisualRejection} from './visual-quality.mjs';
 
 const maxBytes = 24 * 1024 * 1024;
 const maxArchiveBytes = 64 * 1024 * 1024;
@@ -281,13 +284,6 @@ function dimensions(kind, width, height) {
     : width >= 1920 && height >= 1080 && width * height <= 4096 * 2160;
 }
 
-export function broadcastVisualRejection(width,height,archival=false) {
-  if(![width,height].every(value=>Number.isInteger(value)&&value>0)) return 'invalid-dimensions';
-  if(archival?(width<640||height<360):(Math.min(width,height)<1080||Math.max(width,height)<1920)) return 'low-resolution';
-  if(Math.max(width,height)/Math.min(width,height)>2.4) return 'aspect-ratio';
-  return null;
-}
-
 function eligibleDimensions(kind,width,height,options) {
   if(!options.quality) return dimensions(kind,width,height);
   const reason=broadcastVisualRejection(width,height,options.archival) ??
@@ -323,7 +319,7 @@ function commonsPlace(description) {
 
 async function commons(kind, query, profile, tools, options, referenceTitles) {
   const {getJson, plain, openLicense} = tools;
-  const hdFilter=options.quality?(options.archival?' filew:>639 fileh:>359':' filew:>1079 fileh:>1079 fileres:>1439'):'';
+  const hdFilter=options.quality?(options.archival?' filew:>719 fileh:>719 fileres:>959':' filew:>1079 fileh:>1079 fileres:>1439'):'';
   const fileType=kind==='clip'?'video':options.diagram?'drawing':'bitmap';
   const selection = referenceTitles ? {titles:referenceTitles.join('|')} : {
     generator:'search',gsrnamespace:6,gsrlimit:options.archival?12:18,gsrsearch:query+' filetype:'+fileType+hdFilter,
@@ -622,9 +618,13 @@ async function internetArchiveVisuals(query,kind,profile,tools,options) {
     // The preserved issue starts with titles. This checked interval shows Kennedy at the podium.
     const excerpt=item.identifier==='UniversalNewsreelVolume34Issue801-23-1961'&&kind==='clip'
       ? {inPointSeconds:174,outPointSeconds:185,focusX:.45,focusY:.56}:{};
-    return files.filter(file=>typeof file.name==='string'&&!/[\\/]/.test(file.name)&&![true,'true'].includes(file.private)&&
-      Number(file.size)>1024&&Number(file.size)<=maxArchiveBytes&&
-      (kind==='clip'?/\.(?:mp4|webm)$/i:/\.(?:jpe?g|png|webp)$/i).test(file.name))
+    return files.filter(file=>{
+      if(typeof file.name!=='string'||/[\\/]/.test(file.name)||[true,'true'].includes(file.private)||
+        !(Number(file.size)>1024&&Number(file.size)<=maxArchiveBytes)||
+        !(kind==='clip'?/\.(?:mp4|webm)$/i:/\.(?:jpe?g|png|webp)$/i).test(file.name)) return false;
+      const [width,height]=[Number(file.width),Number(file.height)];
+      return !width||!height||eligibleDimensions(kind,width,height,options);
+    })
       .sort((first,second)=>Number(first.source!=='original')-Number(second.source!=='original')||Number(first.size)-Number(second.size))
       .slice(0,3).flatMap(file=>qualifies({...license,source,credit,label,description,
         keywords:[subject,metadata.date].join(' '),provider:'Internet Archive',location:tools.plain(metadata.coverage),

@@ -13,6 +13,7 @@ const speechDecodeArgs=['-hide_banner','-nostdin','-v','error','-xerror','-y','-
 const speechCommand = Buffer.from([
   "$ErrorActionPreference = 'Stop'",
   'Add-Type -AssemblyName System.Speech',
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
   '$synth = [System.Speech.Synthesis.SpeechSynthesizer]::new()',
   'try {',
   "  $voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'en' }",
@@ -22,12 +23,20 @@ const speechCommand = Buffer.from([
   '  $synth.SelectVoice($voice.VoiceInfo.Name)',
   '  $synth.Rate = [int]$env:WWS_CREATIVE_RATE',
   '  $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:WWS_CREATIVE_NARRATION_MANIFEST | ConvertFrom-Json',
+  '  $marks = [System.Collections.Generic.List[object]]::new()',
+  '  $timings = [System.Collections.Generic.List[object]]::new()',
+  '  $synth.add_SpeakProgress({',
+  '    param($sender, $word)',
+  '    $marks.Add(@{ text = $word.Text; startMs = [int]$word.AudioPosition.TotalMilliseconds })',
+  '  })',
   '  foreach ($cue in $manifest) {',
+  '    $marks.Clear()',
   '    $synth.SetOutputToWaveFile($cue.destination)',
   '    $synth.Speak([string]$cue.text)',
   '    $synth.SetOutputToNull()',
+  '    $timings.Add($marks.ToArray())',
   '  }',
-  '  $voice.VoiceInfo.Name',
+  '  @{ voice = $voice.VoiceInfo.Name; scenes = $timings.ToArray() } | ConvertTo-Json -Depth 5 -Compress',
   '} finally { $synth.Dispose() }',
 ].join('\n'), 'utf16le').toString('base64');
 
@@ -53,6 +62,7 @@ async function neuralSpeech(cues,work,preset,provider) {
     for(const [index,cue] of cues.entries()) {
       cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
       delete cue.words;
+      delete cue.wordStarts;
       delete cue.sourceRange;
       await rm(cue.destination,{force:true});
     }
@@ -62,18 +72,24 @@ async function neuralSpeech(cues,work,preset,provider) {
     });
     const marks=JSON.parse(stdout);
     if(!Array.isArray(marks)||marks.length!==cues.length) return {problem:'speech timing response was incomplete'};
+    const lastChapterEnd=new Map();
     for(const [index,cue] of cues.entries()) {
       const entry=marks[index];
       if(!chapters) {
         cue.words=entry;
         continue;
       }
-      if(!/^edge-(?:chapter-)?\d+\.mp3$/.test(entry?.file)||!Array.isArray(entry.words)) {
+      const wholeCue=entry?.file==='edge-'+index+'.mp3';
+      const chapterSlice=/^edge-chapter-\d+\.mp3$/.test(entry?.file)&&
+        Number.isFinite(entry.startMs)&&Number.isFinite(entry.endMs)&&entry.startMs>=0&&entry.endMs>entry.startMs&&
+        entry.startMs>=(lastChapterEnd.get(entry.file)??0);
+      if((!wholeCue&&!chapterSlice)||!Array.isArray(entry.words)) {
         return {problem:'speech timing response contained an invalid audio file'};
       }
       cue.destination=path.join(work,entry.file);
       cue.words=entry.words;
-      if(Number.isFinite(entry.startMs)&&Number.isFinite(entry.endMs)&&entry.startMs>=0&&entry.endMs>entry.startMs) {
+      if(chapterSlice) {
+        lastChapterEnd.set(entry.file,entry.endMs);
         cue.sourceRange={start:entry.startMs/1000,duration:(entry.endMs-entry.startMs)/1000};
       }
     }
@@ -90,6 +106,7 @@ async function offlineSpeech(cues, work, preset) {
   for(const cue of cues) {
     cue.destination=path.join(work,'offline-'+cue.index+(mac?'.aiff':'.wav'));
     delete cue.words;
+    delete cue.wordStarts;
     delete cue.sourceRange;
     await rm(cue.destination,{force:true});
   }
@@ -110,16 +127,22 @@ async function offlineSpeech(cues, work, preset) {
     }
     if (!process.env.SystemRoot) return {problem:'Windows speech location is unavailable'};
     const manifest = path.join(work, 'narration-input.json');
-    await writeFile(manifest, JSON.stringify(cues), 'utf8');
+    await writeFile(manifest, JSON.stringify(cues.map(({text,destination})=>({text,destination}))), 'utf8');
     const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const {stdout} = await execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', speechCommand], {
       env: {...process.env,WWS_CREATIVE_NARRATION_MANIFEST:manifest,WWS_CREATIVE_VOICE:String(preset.voiceName||''),
         WWS_CREATIVE_RATE:String(Math.round(preset.rate/10))},
       windowsHide: true,
       timeout: Math.min(480000,25000+cues.length*2000),
-      maxBuffer: 32 * 1024,
+      maxBuffer: 8 * 1024 * 1024,
     });
-    return {voiceName:stdout.trim(),voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10,pitch:0};
+    const result=JSON.parse(stdout);
+    if(typeof result.voice!=='string'||!result.voice.trim()||result.scenes?.length!==cues.length) {
+      return {problem:'Windows speech timing response was incomplete'};
+    }
+    cues.forEach((cue,index)=>{cue.wordStarts=Array.isArray(result.scenes[index])?result.scenes[index]:[];});
+    return {voiceName:result.voice,voiceProvider:'windows-sapi',rate:Math.round(preset.rate/10)*10,pitch:0,
+      timingSource:'windows-sapi-word-start'};
   } catch(error) {
     return {problem:error.code==='ENOENT'?'native speech command is unavailable':'native speech synthesis failed'};
   }
@@ -166,6 +189,11 @@ export async function normalizedSpeech(cue,work,tempo=1) {
   const verified=inspectSpeechPcm(await readFile(output));
   cue.pcm=output;
   cue.durationMs=verified.durationMs;
+  if(cue.wordStarts) {
+    // Native speech measures each word's onset. The final highlight ends with the decoded cue.
+    cue.words=cue.wordStarts.map((word,index)=>({...word,endMs:cue.wordStarts[index+1]?.startMs??cue.durationMs}));
+    delete cue.wordStarts;
+  }
 }
 
 export async function processCues(cues,processCue) {

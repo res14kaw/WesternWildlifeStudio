@@ -1,5 +1,6 @@
 import {apolloMissionConflict,apolloMissionIds} from '../lib/visual-identity.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
+import {broadcastVisualRejection} from '../lib/visual-quality.mjs';
 
 const localOrigin='http://127.0.0.1:3456';
 
@@ -17,9 +18,9 @@ export function localVisualPath(url) {
   return match?.[1]??null;
 }
 
-function verifiedLocal(asset) {
+export function isVerifiedLocalVisual(asset) {
   return localVisualPath(asset?.url) &&
-    /^[0-9a-f]{64}$/i.test(asset.sha256??'') && asset.width>=640 && asset.height>0 && asset.bytes>0;
+    /^[0-9a-f]{64}$/i.test(asset.sha256??'') && !broadcastVisualRejection(asset.width,asset.height,true) && asset.bytes>0;
 }
 
 function groundedSubject(asset) {
@@ -65,8 +66,14 @@ function artwork(scene,plan) {
 export function broadcastVisualShots(project,assets,{requireFiles=false}={}) {
   const scenes=assets?.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('This video requires a prepared scene plan with verified subject visuals.');
-  const clips=(assets.clips??[]).filter(verifiedLocal);
-  const photos=(assets.photos??[]).filter(verifiedLocal).map(asset=>({asset,clip:false,
+  if(requireFiles) {
+    const ids=scenes.map(({sceneId})=>sceneId);
+    if(ids.some(id=>typeof id!=='string'||!id||id.trim()!==id)||new Set(ids).size!==ids.length) {
+      throw new Error('The broadcast scene plan needs unique scene IDs. Reprepare the project.');
+    }
+  }
+  const clips=(assets.clips??[]).filter(isVerifiedLocalVisual);
+  const photos=(assets.photos??[]).filter(isVerifiedLocalVisual).map(asset=>({asset,clip:false,
     kind:generatedArt(asset)?'illustration':'photo',selectionKey:'photo:'+asset.sha256}));
   const strict=project.requiresSubjectVisuals===true;
   if(strict&&![...clips,...photos.map(({asset})=>asset)].some(groundedSubject)) {

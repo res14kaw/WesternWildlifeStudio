@@ -7,7 +7,7 @@ import {binaries} from './media.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 
 const execute=promisify(execFile);
-export const MEDIA_AUDIT_POLICY=4;
+export const MEDIA_AUDIT_POLICY=5;
 
 export function automaticUploadRequest(input,productionMode) {
   if(input==null) return null;
@@ -51,7 +51,7 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
     if(audit.passed&&proof.narrationVerification===1&&audit.narrationVerification!==1) {
       return {passed:false,checks:[{name:'Narration policy',passed:false,detail:'The export receipt lost its narration verification marker.'}]};
     }
-    if(audit.passed&&proof.visualReviewVersion===1&&audit.visualReviewVersion!==1) {
+    if(audit.passed&&proof.visualReviewVersion!==undefined&&audit.visualReviewVersion!==proof.visualReviewVersion) {
       return {passed:false,checks:[{name:'Visual policy',passed:false,detail:'The export receipt lost its cut verification marker.'}]};
     }
     return audit;

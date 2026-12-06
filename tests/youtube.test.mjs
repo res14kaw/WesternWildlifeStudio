@@ -27,6 +27,7 @@ function mockGoogle(){
   let denyThumbnail=false;
   let channelId=YOUTUBE_CHANNEL_ID;
   let uploadUri=session;
+  let visibilityDisclosureEcho;
   let resource;
   const store={
     read:async key=>structuredClone(records.get(key)??null),
@@ -85,7 +86,8 @@ function mockGoogle(){
       const data=JSON.parse(request.body);
       assert.equal(data.id,videoId);
       resource.status={...resource.status,...data.status};
-      return Response.json(resource);
+      return Response.json(visibilityDisclosureEcho===undefined?resource:
+        {...resource,status:{...resource.status,containsSyntheticMedia:visibilityDisclosureEcho}});
     }
     if(target==='/youtube/v3/videos')return Response.json({items:[resource]});
     if(target==='/upload/youtube/v3/thumbnails/set'){
@@ -100,6 +102,7 @@ function mockGoogle(){
   };
   return {store,api,inserts:()=>inserts,putCalls:()=>putCalls,mediaSends:()=>mediaSends,thumbnails:()=>thumbnails,
     visibilityWrites:()=>visibilityWrites,setRemoteStatus:status=>{resource.status={...resource.status,...status};},
+    setVisibilityDisclosureEcho:value=>{visibilityDisclosureEcho=value;},
     setChannel:id=>{channelId=id;},setUploadUri:uri=>{uploadUri=uri;},
     setPause:on=>{pauseTransfer=on;},setInspectPartial:on=>{inspectPartial=on;},setDenyThumbnail:on=>{denyThumbnail=on;}};
 }
@@ -200,6 +203,23 @@ test('refreshing a saved receipt reads changes made in Studio without another tr
     assert.equal(google.inserts(),1);
     assert.equal(google.thumbnails(),1);
     assert.equal(google.visibilityWrites(),0);
+  });
+});
+
+test('a conflicting disclosure in the write response leaves the release unconfirmed',async()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  await permission();
+  await fixture(async input=>{
+    const saved=await connector.uploadYoutube(input);
+    const approved={...input,visibility:'public',approvedForRelease:true,existingVideoId:saved.videoId};
+    google.setVisibilityDisclosureEcho(true);
+    const held=await connector.uploadYoutube(approved);
+    assert.equal(held.videoId,saved.videoId);
+    assert.equal(held.visibilityConfirmed,false);
+    assert.match(held.releaseIssue,/different synthetic media setting/);
+    assert.equal(google.inserts(),1);
+    assert.equal(google.visibilityWrites(),1);
   });
 });
 

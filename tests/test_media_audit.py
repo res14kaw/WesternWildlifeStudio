@@ -68,6 +68,35 @@ def test_visual_cuts_distinguish_nonrepeating_offsets_and_reject_a_slow_hold():
         verify_visual_cuts({"visualCuts": [{**clips[0], "endFrameExclusive": 300}]}, 300, 30)
 
 
+def test_visual_receipt_v2_requires_verified_files_and_unique_scene_ids():
+    first = {
+        "sceneId": "scene-1",
+        "startFrame": 0,
+        "endFrameExclusive": 150,
+        "kind": "illustration",
+        "signature": "illustration:" + "a" * 64,
+    }
+    second = {
+        "sceneId": "scene-2",
+        "startFrame": 150,
+        "endFrameExclusive": 300,
+        "kind": "diagram",
+        "signature": "diagram:" + "b" * 64,
+        "assetSha256": "b" * 64,
+    }
+    assert verify_visual_cuts(
+        {"visualReviewVersion": 1, "visualCuts": [first, second]}, 300, 30
+    ) == (2, 5)
+    current = {"visualReviewVersion": 2, "visualCuts": [first, second]}
+    with pytest.raises(ValueError, match="verified local media file"):
+        verify_visual_cuts(current, 300, 30)
+    first["assetSha256"] = "a" * 64
+    assert verify_visual_cuts(current, 300, 30) == (2, 5)
+    second["sceneId"] = " scene-1 "
+    with pytest.raises(ValueError, match="unique scene ID"):
+        verify_visual_cuts(current, 300, 30)
+
+
 @pytest.fixture(scope="module")
 def codec_tools():
     ffmpeg = tool_path("ffmpeg", ROOT)
@@ -221,3 +250,13 @@ def test_conflicting_composition_identity_is_rejected(tmp_path, codec_tools):
     outcome = audit_media(file, receipt, ROOT)
     assert failure_names(outcome) == ["Remotion receipt"]
     assert "sha256" not in outcome
+
+
+def test_unknown_visual_receipt_version_fails_closed(tmp_path, codec_tools):
+    file, receipt = render_fixture(tmp_path, codec_tools[0])
+    body = json.loads(receipt.read_text(encoding="utf-8"))
+    body["visualReviewVersion"] = True
+    receipt.write_text(json.dumps(body), encoding="utf-8")
+    outcome = audit_media(file, receipt, ROOT)
+    assert failure_names(outcome) == ["Visual cut pacing"]
+    assert "Unknown visual receipt version" in outcome["checks"][-1]["detail"]

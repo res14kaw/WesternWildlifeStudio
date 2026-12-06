@@ -64,7 +64,7 @@ function AudioScrubber({player, peaks, durationInFrames, fps, onFrameChange, aud
       </div>
       <div className="wildlife-waveform__label" style={{
         display: 'flex', justifyContent: 'space-between', fontSize: 10, letterSpacing: '.08em', fontVariantNumeric: 'tabular-nums',
-      }}><span>{audioLabel}</span><span>{clock(frame)} / {clock(durationInFrames)}</span></div>
+      }}><span>{audioLabel}</span><span>{clock(frame, fps)} / {clock(durationInFrames, fps)}</span></div>
     </div>
   );
 }

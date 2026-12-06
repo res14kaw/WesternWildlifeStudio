@@ -129,6 +129,12 @@ test('broadcast source dimensions accept native full-HD in either orientation an
   assert.equal(broadcastVisualRejection(1920,800),'low-resolution');
   assert.equal(broadcastVisualRejection(3500,1080),'aspect-ratio');
   assert.equal(broadcastVisualRejection(1920,Number.NaN),'invalid-dimensions');
+  for(const [width,height] of [[1280,720],[720,1280],[1024,1024]]) {
+    assert.equal(broadcastVisualRejection(width,height,true),null);
+  }
+  for(const [width,height] of [[640,360],[1024,576],[768,768],[1920,480]]) {
+    assert.equal(broadcastVisualRejection(width,height,true),'low-resolution');
+  }
 });
 
 test('Male Deer uses independent buck and stag searches and verifies Wikipedia leads through Commons',async()=>{
@@ -249,7 +255,8 @@ test('archival preferred footage needs verified public-domain metadata from a kn
       const item=url.split('/').at(-1);
       return {metadata:{title:'John F Kennedy inauguration, 1961',description:'National Archives footage of the oath of office.',
         creator:'National Archives',collection:['universal_newsreels'],date:'1961',rights:item==='unverified'?'':item==='restricted'?'All rights reserved':'Public domain'},
-        files:[{name:item+'.mp4',source:'original',size:1_280_000,width:640,height:360}]};
+        files:[{name:item+'-small.mp4',source:'original',size:380_000,width:640,height:360},
+          {name:item+'.mp4',source:'original',size:1_280_000,width:1280,height:720}]};
     }
     return original(url,params);
   };
@@ -264,8 +271,7 @@ test('archival preferred footage needs verified public-domain metadata from a kn
   assert.equal(out.clips[0].provider,'Internet Archive');
   assert.equal(out.clips[0].license,'Public domain');
   assert.deepEqual(out.clips[0].sceneIds,['oath']);
-  assert.equal(broadcastVisualRejection(640,360,true),null);
-  assert.equal(broadcastVisualRejection(639,480,true),'low-resolution');
+  assert.equal(out.discovery.find(({provider})=>provider==='Internet Archive').lowResolutionRejected,1);
 });
 
 test('Kennedy biography context excludes later archival launches unless the beat asks for the launch',async()=>{

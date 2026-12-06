@@ -377,14 +377,6 @@ def audit_once(
         "fingerprint": audited,
         "source_repaired": before != audited,
     }
-    timestamps = [
-        datetime.fromisoformat(item["checked_at"]) for item in providers if item.get("checked_at")
-    ]
-    state["network_cached_age_seconds"] = (
-        round(max(0.0, (datetime.now(timezone.utc) - min(timestamps)).total_seconds()))
-        if timestamps
-        else 0
-    )
     report(root, state)
     atomic_json(root / ".vscode/.audit-state.json", state)
     return state

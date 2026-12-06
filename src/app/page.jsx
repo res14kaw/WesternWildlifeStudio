@@ -604,7 +604,7 @@ export default function Studio() {
           <section className="panel workflow-section publish-screen" aria-labelledby="publish-heading">
             <div className="screen-heading"><div><h1 id="publish-heading">Publish video</h1>{project && <p>{project.seo?.title || projectSubject(project)}</p>}</div></div>
             {finished || receipt ? <>
-              <UploadPanel key={project.id} api={api} project={project} connection={youtube} onConnect={()=>setSettingsOpen(true)} onQueued={refresh}/>
+              <UploadPanel key={project.id+':'+(project.export?.sha256??'')} api={api} project={project} connection={youtube} onConnect={()=>setSettingsOpen(true)} onQueued={refresh}/>
               {finished && <details className="project-sources export-files"><summary>Export files</summary>
                 <DownloadPackage project={project}/>
                 <button type="button" className="subbutton" disabled={busy} onClick={()=>action('open-output')}><FolderOpen size={16} aria-hidden="true"/>Open output folder</button>

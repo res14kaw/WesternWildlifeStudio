@@ -20,7 +20,7 @@ import {
 import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
-import {broadcastVisualShots} from '../video/subject-media.mjs';
+import {broadcastVisualShots,isVerifiedLocalVisual} from '../video/subject-media.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
@@ -61,7 +61,7 @@ const memory = globalThis.westernWildlifeStudio ??= (() => {
       project.message = 'Interrupted by shutdown. Use Retry to resume from the saved files.';
     }
   }
-  return {projects,jobs:[],running:false,paused:false};
+  return {projects,jobs:[],running:false};
 })();
 
 function save() {saveJson(stateFile,memory.projects);}
@@ -74,7 +74,7 @@ function projectById(id) {
 function savedSettings() {return readJson(settingsFile,{});}
 function settings() {return mergeProviderSettings(savedSettings(),{root});}
 
-export function settingsStatus() {
+function settingsStatus() {
   const status=providerSettingsStatus(savedSettings(),{root});
   return {...status.configured,...status};
 }
@@ -84,18 +84,16 @@ export function vaultSnapshot() {
 }
 
 export async function checkProviderVault() {
-  if(!healthCheck) healthCheck=testProviderHealth(settings()).then(report=>{healthCache=report;}).finally(()=>{healthCheck=null;});
+  if(!healthCheck) {
+    const current=testProviderHealth(settings()).then(report=>{
+      if(healthCheck===current) healthCache=report;
+    }).finally(()=>{
+      if(healthCheck===current) healthCheck=null;
+    });
+    healthCheck=current;
+  }
   await healthCheck;
   return vaultSnapshot();
-}
-
-export async function scanVault() {
-  if(healthCheck) return healthCheck;
-  healthCheck=testProviderHealth(settings()).then(result=>{
-    healthCache=result;
-    return vaultSnapshot();
-  }).finally(()=>{healthCheck=null;});
-  return healthCheck;
 }
 
 export function updateSettings(input) {
@@ -108,8 +106,9 @@ export function updateSettings(input) {
     else delete next[key];
   }
   for(const flag of providerPermissionFlags) if(Object.hasOwn(input,flag)) next[flag]=input[flag]===true;
-  healthCache=null;
   saveJson(settingsFile,next);
+  healthCache=null;
+  healthCheck=null;
   return settingsStatus();
 }
 
@@ -483,10 +482,9 @@ async function prepareProduction(project, work, job, emit, evidence) {
   const strictDeer=project.requiresSubjectVisuals&&isMaleDeerSubject(project.prompt);
   const requiredCount=strictDeer?3:1;
   const sceneIds=new Set(generatedPlan.scenes.map(scene=>scene.sceneId));
-  const verified=asset=>asset.bytes>0&&asset.width>=(asset.illustrative?1024:640)&&/^[a-f0-9]{64}$/i.test(asset.sha256??'');
-  const grounded=asset=>verified(asset)&&(!project.requiresSubjectVisuals
+  const grounded=asset=>isVerifiedLocalVisual(asset)&&(!project.requiresSubjectVisuals
     || (['subject-matched','documented-light-emission'].includes(asset.visualMatch)&&(!strictDeer||asset.bytes>20000)));
-  const acceptable=asset=>grounded(asset)||(!strictDeer&&verified(asset)&&(
+  const acceptable=asset=>grounded(asset)||(!strictDeer&&isVerifiedLocalVisual(asset)&&(
     (asset.visualMatch==='related-scene'&&asset.contextSceneIds?.some(id=>sceneIds.has(id)))||
     (asset.illustrative===true&&asset.width>=1024&&asset.sceneIds?.some(id=>sceneIds.has(id)))));
   const visualCount=()=>new Set([...visuals.photos,...visuals.clips]
@@ -551,7 +549,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
 }
 
 async function processJobs() {
-  if (memory.running || memory.paused) return;
+  if (memory.running) return;
   memory.running = true;
   try {
     let job;

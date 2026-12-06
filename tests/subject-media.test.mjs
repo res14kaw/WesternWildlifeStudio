@@ -65,6 +65,18 @@ test('a generated scene must have a verified local file before export',()=>{
   assert.deepEqual(shots.map(shotLabel),['AI illustration','Diagram']);
 });
 
+test('exports reject duplicate scene IDs and saved visuals below the native floor',()=>{
+  const project={durationSeconds:10};
+  const userPhoto=stag('a',{width:1024,height:576});
+  const verifiedPhoto=stag('b',{width:1280,height:720});
+  assert.throws(()=>broadcastVisualShots(project,{generatedPlan:{scenes:[scene('open'),scene('open')]},photos:[verifiedPhoto]},{requireFiles:true}),
+    /unique scene IDs/);
+  const assets={generatedPlan:{scenes:[scene('open')]},photos:[userPhoto]};
+  assert.throws(()=>broadcastVisualShots(project,assets,{requireFiles:true}),/No verified local subject/);
+  assets.photos.push(verifiedPhoto);
+  assert.equal(broadcastVisualShots(project,assets,{requireFiles:true})[0].asset,verifiedPhoto);
+});
+
 test('automatic fallback uses the illustration scoped to a beat ahead of a broad stock image',()=>{
   const photo=stag('a');
   const scoped=stag('b',{visualMatch:'generated-illustration',sceneIds:['explain']});

@@ -126,19 +126,24 @@ export async function measure(filename) {
 }
 
 export async function balanceProgram(input, cacheDir) {
+  const target=-14;
+  const peakCeiling=-1.4;
   const inputMeter = await measure(input);
   const integrated = Number(inputMeter.input_i);
-  if (!Number.isFinite(integrated)) throw new Error('The audio has no usable loudness measurement.');
-  if (Math.abs(integrated + 14) <= 0.32 && Number(inputMeter.input_tp) <= -1.4) return input;
+  const originalPeak = Number(inputMeter.input_tp);
+  if (!Number.isFinite(integrated)||!Number.isFinite(originalPeak)) throw new Error('The audio has no usable loudness or true-peak measurement.');
+  if (Math.abs(target-integrated) <= 0.32 && originalPeak <= peakCeiling) return input;
   const calibrated = path.join(cacheDir,'calibrated.flac');
-  let gain = Math.max(-16,Math.min(18,(-14 - integrated) * 1.5));
+  let gain = Math.max(-16,Math.min(18,(target-integrated)*1.5));
   for (let pass = 0; pass < 5; pass++) {
     const filter = 'aresample=192000,volume=' + gain.toFixed(3)
       + 'dB,alimiter=limit=0.79:attack=4:release=100:level=0:latency=1,aresample=48000';
     await run(binaries().ffmpeg,[...ffargs,'-v','error','-i',input,'-af',filter,'-ar','48000','-ac','2','-c:a','flac',calibrated]);
     const meter = await measure(calibrated);
-    const difference = -14 - Number(meter.input_i);
-    if (Math.abs(difference) <= 0.32 || pass === 4 && Math.abs(difference) <= 0.85) return calibrated;
+    const difference = target - Number(meter.input_i);
+    const peak = Number(meter.input_tp);
+    if (!Number.isFinite(difference)||!Number.isFinite(peak)) throw new Error('The calibrated audio has no usable loudness or true-peak measurement.');
+    if (peak <= peakCeiling && Math.abs(difference) <= (pass === 4 ? 0.85 : 0.32)) return calibrated;
     gain = Math.max(-16,Math.min(18,gain + difference * 1.7));
   }
   throw new Error('This source mix could not reach −14 LUFS without exceeding the peak ceiling.');

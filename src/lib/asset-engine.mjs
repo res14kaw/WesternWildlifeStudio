@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals,requiresMaleDeerMedia} from './universal-visuals.mjs';
+import {clipPresentation,discoverUniversalVisuals,requiresMaleDeerMedia} from './universal-visuals.mjs';
+import {broadcastVisualRejection} from './visual-quality.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,productionChoice,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {illustrationArtwork} from './local-illustration.mjs';
@@ -784,7 +785,9 @@ async function buildAsset(source, kind, context, id) {
     const path = join(context.directory, saved.file);
     if (!new RegExp('^' + id + '\\.(?:jpg|png|webp|mp3|ogg|flac|wav|m4a|mp4|webm|ogv)$').test(saved.file)) throw new Error('Invalid cache name');
     const info = await stat(path);
-    if (info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes && sha256(await readFile(path)) === saved.sha256) {
+    const geometryIsCurrent=!context.broadcast||!broadcastVisualRejection(saved.width,saved.height,context.archivalVisual);
+    if (geometryIsCurrent && info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes &&
+        sha256(await readFile(path)) === saved.sha256) {
       return {...saved,...source,...(context.broadcast?{
         width:saved.width,height:saved.height,duration:saved.duration,bytes:saved.bytes,
       }:{}),path,url:'/cache/'+saved.file};

@@ -29,7 +29,8 @@ UNIVERSAL_PROFILES = {
     "universal-broadcast-v1": BROADCAST_FRAME_RATE,
     "universal-cinematic-v1": FRAME_RATE,
 }
-POLICY_VERSION = 4
+POLICY_VERSION = 5
+VISUAL_REVIEW_VERSIONS = {1, 2}
 BLACK_HOLD_SECONDS = 0.5
 MAX_VISUAL_CUT_SECONDS = 8
 SILENCE_LEVEL_DB = -55
@@ -149,10 +150,6 @@ def render_identity(proof: dict[str, Any]) -> tuple[str, str, int, int, int, flo
     return declared_hash.lower(), identity, width, height, frames, length, fps
 
 
-def load_identity(receipt: Path) -> tuple[str, str, int, int, int, float, int]:
-    return render_identity(load_receipt(receipt))
-
-
 def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[int, float]:
     cuts = proof["visualCuts"]
     if not isinstance(cuts, list) or not 1 <= len(cuts) <= frames:
@@ -160,11 +157,14 @@ def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[in
     end = 0
     longest = 0
     previous = None
+    requires_files = proof.get("visualReviewVersion") == 2
+    seen_scenes: set[str] = set()
     for cut in cuts:
         if not isinstance(cut, dict):
             raise ValueError("Invalid visual cut.")
         start, stop = cut.get("startFrame"), cut.get("endFrameExclusive")
         kind, identity = cut.get("kind"), cut.get("signature")
+        scene = cut.get("sceneId")
         asset, offset = cut.get("assetSha256"), cut.get("sourceStartSeconds")
         source_frame, source_end = cut.get("sourceStartFrame"), cut.get("sourceEndSeconds")
         if (
@@ -173,14 +173,20 @@ def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[in
             or start != end
             or not start < stop <= frames
             or stop - start > MAX_VISUAL_CUT_SECONDS * fps
-            or not isinstance(cut.get("sceneId"), str)
-            or not cut["sceneId"].strip()
+            or not isinstance(scene, str)
+            or not scene.strip()
             or not isinstance(identity, str)
             or len(identity) > 120
         ):
             raise ValueError(
                 "Cuts must cover the timeline without holding a visual over eight seconds."
             )
+        if requires_files:
+            if scene.strip() in seen_scenes:
+                raise ValueError("Each cut must have a unique scene ID.")
+            seen_scenes.add(scene.strip())
+            if asset is None:
+                raise ValueError("Each cut must identify its verified local media file.")
         if asset is not None and (
             not isinstance(asset, str) or not re.fullmatch(r"[a-f0-9]{64}", asset)
         ):
@@ -525,9 +531,16 @@ def audit_media(
         return result
     check("Remotion receipt", True, "Known composition and matching MP4 SHA-256.")
 
-    strict_visuals = identity.startswith("Universal") and proof.get("visualReviewVersion") == 1
+    universal = identity.startswith("Universal")
+    visual_version = proof.get("visualReviewVersion")
+    strict_visuals = (
+        universal and type(visual_version) is int and visual_version in VISUAL_REVIEW_VERSIONS
+    )
+    if universal and "visualReviewVersion" in proof and not strict_visuals:
+        check("Visual cut pacing", False, "Unknown visual receipt version.")
+        return result
     if strict_visuals:
-        result["visualReviewVersion"] = 1
+        result["visualReviewVersion"] = visual_version
         try:
             visual_cuts, longest_cut = verify_visual_cuts(proof, frames, fps)
         except (KeyError, OverflowError, TypeError, ValueError) as error:
@@ -620,9 +633,24 @@ def audit_media(
             if longest_black <= BLACK_HOLD_SECONDS
             else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
         )
-    if identity.startswith("Universal") and proof.get("narrationVerification") == 1:
+    narration_version = proof.get("narrationVerification")
+    if (
+        universal
+        and visual_version == 2
+        and (type(narration_version) is not int or narration_version != 1)
+    ):
+        check(
+            "Encoded narration",
+            False,
+            "The current receipt requires the narration or soundtrack check.",
+        )
+    elif universal and type(narration_version) is int and narration_version == 1:
         result["narrationVerification"] = 1
-        if proof.get("generatedMedia", {}).get("plan", {}).get("narration") is not False:
+        generated = proof.get("generatedMedia")
+        plan = generated.get("plan") if isinstance(generated, dict) else None
+        if not isinstance(plan, dict):
+            check("Encoded narration", False, "The receipt has no readable narration plan.")
+        elif plan.get("narration") is not False:
             try:
                 speech_cues, correlation = verify_encoded_narration(
                     ffmpeg, video, receipt, proof, duration

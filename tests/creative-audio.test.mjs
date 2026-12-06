@@ -133,7 +133,10 @@ test('creative soundtrack stays within the render limits after AAC encoding', {t
       assert.ok([0,2,4].every(index=>audio.sceneTimings[index].voiceDurationMs>0&&audio.sceneTimings[index].words.length));
       assert.equal(audio.sceneTimings[1].voiceStartMs,null);
       assert.equal(audio.sceneTimings[1].timingSource,'none');
-      assert.ok(['estimated','whisper-word-alignment'].includes(audio.sceneTimings[0].timingSource));
+      assert.equal(audio.sceneTimings[0].timingSource,'windows-sapi-word-start');
+      assert.deepEqual(audio.sceneTimings[0].words.map(word=>word.text),['Fold','the','sheet','lengthwise']);
+      assert.ok(audio.sceneTimings[0].words[1].startMs>audio.sceneTimings[0].words[0].startMs);
+      assert.ok(audio.sceneTimings[0].words[3].endMs<=audio.sceneTimings[0].voiceDurationMs);
     }
   } finally {
     if(previousOffline===undefined) delete process.env.WWS_OFFLINE_TTS;

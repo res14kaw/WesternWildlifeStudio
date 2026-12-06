@@ -308,13 +308,12 @@ async function renderBroadcast(project,work,emit) {
   });
   const plan=props.assets.generatedPlan;
   const spans=broadcastSceneSpans(plan.scenes,props.assets.generatedAudio?.sceneTimings,frameCount);
-  const visualCuts=spans.map(({start,end,scene},index)=>{
+  const visualCuts=spans.map(({start,end,scene})=>{
     const shot=scene.subjectVisual;
-    const assetSha256=shot.asset?.sha256??null;
-    const material=assetSha256??createHash('sha256').update(shot.graphicsKey).digest('hex');
+    const assetSha256=shot.asset.sha256;
     const sourceFrame=shot.clip?Math.round(shot.sourceStartSeconds*fps):null;
-    return {sceneId:scene.sceneId??'scene-'+(index+1),startFrame:start,endFrameExclusive:end,kind:shot.kind,
-      signature:shot.kind+':'+material+(shot.clip?'@'+sourceFrame:''),assetSha256,
+    return {sceneId:scene.sceneId,startFrame:start,endFrameExclusive:end,kind:shot.kind,
+      signature:shot.kind+':'+assetSha256+(shot.clip?'@'+sourceFrame:''),assetSha256,
       sourceStartFrame:sourceFrame,sourceStartSeconds:shot.sourceStartSeconds??null,sourceEndSeconds:shot.sourceEndSeconds??null,
       label:shotLabel(shot),calloutBadge:scene.calloutBadge??null};
   });
@@ -436,7 +435,7 @@ export async function exportProject(project,work,emit) {
   await mkdir(target,{recursive:true});
   const verification={
     ...verified,compositionId:compositionId(project),
-    ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,visualReviewVersion:1,
+    ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,visualReviewVersion:2,
       visualCuts:broadcast.visualCuts,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
     ...(broadcast?.chunks.length?{renderChunks:broadcast.chunks.map(({start,end,chapter,title})=>({startFrame:start,endFrameExclusive:end,chapter,title}))}:{}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),

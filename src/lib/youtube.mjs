@@ -627,6 +627,11 @@ export function createYoutubeConnector({
       method:'PUT',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({id:video.id,status}),
     });
     if(response.id!==video.id) throw fail('YouTube did not confirm the visibility write for this video.','visibility_unconfirmed');
+    const echoedDisclosure=response.status?.containsSyntheticMedia;
+    if(typeof echoedDisclosure==='boolean'&&echoedDisclosure!==status.containsSyntheticMedia){
+      throw fail('YouTube returned a different synthetic media setting after the visibility write. Check both settings in Studio.',
+        'disclosure_unconfirmed');
+    }
     return videoRecord(video.id,token);
   }
 

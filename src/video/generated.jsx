@@ -342,12 +342,11 @@ function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, timing
   );
 }
 
-function BroadcastCaptions({scene,timing,elapsedMs,palette,useEstimatedWords}) {
+function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
   const words=timing?.words;
-  const exact=['edge-word-boundary','kokoro-token-alignment','whisper-word-alignment',
-    'edge-word-boundary-retimed','kokoro-token-alignment-retimed'].includes(timing?.timingSource);
-  const estimated=useEstimatedWords&&timing?.timingSource==='estimated';
-  if ((!exact&&!estimated)||!words?.length) return scene.narrationText || scene.caption;
+  const timed=['edge-word-boundary','kokoro-token-alignment','whisper-word-alignment','windows-sapi-word-start',
+    'edge-word-boundary-retimed','kokoro-token-alignment-retimed','windows-sapi-word-start-retimed','estimated'].includes(timing?.timingSource);
+  if (!timed||!words?.length) return scene.narrationText || scene.caption;
   const time=elapsedMs-timing.voiceStartMs;
   const active=words.findIndex(({startMs,endMs})=>time>=startMs&&time<endMs);
   const preceding=words.findLastIndex(({startMs})=>time>=startMs);
@@ -487,7 +486,7 @@ function BroadcastVideo({project,assets,thumbnail}) {
       maxWidth:height>width?810:1340,width:'fit-content',boxSizing:'border-box',padding:'16px 22px',borderRadius:15,
       background:'#0b1018e8',color:palette.text,fontFamily:palette.body,fontWeight:770,
       fontSize:height>width?50:52,lineHeight:1.15,textWrap:'pretty',
-    }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} useEstimatedWords /></div>}
+    }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} /></div>}
   </AbsoluteFill>;
 }
 

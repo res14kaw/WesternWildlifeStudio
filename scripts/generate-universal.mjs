@@ -124,7 +124,10 @@ async function main() {
           !Object.hasOwn(profileFps,renderProfile)||frameRate!==profileFps[renderProfile]||width!==dimensions[0]||height!==dimensions[1]) {
         throw new Error('The export did not pass the 1080p Universal Remotion gate.');
       }
-      if(job.mediaQa&&!job.mediaQa.passed) throw new Error('Media QA blocked the export: '+job.mediaQa.checks.filter(check=>!check.passed).map(check=>check.name).join(', '));
+      if(job.mediaQa?.passed!==true||job.mediaQa.sha256!==sha256) {
+        const failed=job.mediaQa?.checks?.filter(check=>!check.passed).map(check=>check.name).join(', ');
+        throw new Error('Media QA blocked the export: '+(failed||'no passing audit for this file')+'.');
+      }
       const upload=job.automaticUpload;
       if(automaticUpload&&['blocked','interrupted'].includes(upload?.state)) throw new Error(upload.message);
       if(automaticUpload&&!['dry-run','uploaded','review'].includes(upload?.state)){await pause(3000);continue;}
