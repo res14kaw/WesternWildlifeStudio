@@ -7,6 +7,7 @@ import {broadcastVisualRejection,clipPresentation,discoverUniversalVisuals,requi
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {illustrationArtwork} from './local-illustration.mjs';
+import {configuredLocalComfyUI} from './local-comfyui.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -1103,28 +1104,29 @@ function pixabaySearch(root,base,{key,...params},options) {
   return pixabayQueriesInFlight.get(target);
 }
 
-async function localStudioIllustration(project,scene,context) {
-  const {svg,width,height,title,source}=illustrationArtwork(project,scene);
-  const {default:sharp}=await import('sharp');
-  const png=await sharp(Buffer.from(svg)).png().toBuffer();
-  if(fileExtension(png,'photo')!=='.png'||width<1024)throw new Error('Local illustration did not meet the native PNG format.');
+async function storeStudioIllustration(png,art,scene,context,comfy=false) {
+  if(fileExtension(png,'photo')!=='.png')throw new Error('Local illustration did not meet the native PNG format.');
   const hash=sha256(png);
   const file='photo-illustration-v1-'+hash.slice(0,24)+'.png';
   const path=join(context.directory,file);
   const temporary=join(context.directory,'.'+file+'.'+process.pid+'-'+Date.now()+'.png');
   try {
     await writeFile(temporary,png,{flag:'wx'});
-    const geometry=await probeAsset(temporary,'photo',{...context,broadcast:true});
-    if(geometry.width!==width||geometry.height!==height)throw new Error('Local illustration dimensions did not match the planned canvas.');
+    const geometry=await probeAsset(temporary,'photo',{...context,broadcast:true,archivalVisual:comfy});
+    if(geometry.width<1024||!comfy&&(geometry.width!==art.width||geometry.height!==art.height)) {
+      throw new Error('Local illustration dimensions did not meet the visual quality profile.');
+    }
     try {await rename(temporary,path);}
     catch(error) {
       if(error.code!=='EEXIST'&&error.code!=='EPERM')throw error;
       if(sha256(await readFile(path))!==hash)throw error;
     }
-    return {kind:'photo',path,url:'/cache/'+file,width,height,bytes:png.length,sha256:hash,
-      label:title,credit:'Western Wildlife Studio · original local illustration',source,license:'Original illustration',
-      provider:'Local illustration',visualMatch:'generated-illustration',generated:true,illustrative:true,
-      visualNote:'Original explanatory illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
+    return {kind:'photo',path,url:'/cache/'+file,width:geometry.width,height:geometry.height,bytes:png.length,sha256:hash,
+      label:art.title,credit:comfy?'Western Wildlife Studio · local ComfyUI illustration':'Western Wildlife Studio · original local illustration',
+      source:art.source,license:comfy?'Locally generated illustration':'Original illustration',provider:comfy?'Local ComfyUI':'Local illustration',
+      visualMatch:'generated-illustration',generated:true,illustrative:true,
+      ...(comfy?{generatedProvider:'comfyui'}:{}),
+      visualNote:'Original illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
   } finally {
     await rm(temporary,{force:true});
   }
@@ -1156,13 +1158,33 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
     (illustrated||scene.visualMode==='ai_illustration'||(scene.visualMode==='diagram'&&!exactPhotoIds.has(scene.sceneId))));
   const artifacts=[];
   if(illustrationScenes.length)emit?.('Preparing original local illustrations');
-  for(const scene of illustrationScenes)artifacts.push(await localStudioIllustration(project,scene,context));
+  let comfy=illustrated&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
+  for(const scene of illustrationScenes) {
+    const art=illustrationArtwork(project,scene);
+    if(comfy&&scene.visualMode!=='diagram') {
+      try {
+        const response=await comfy(project,scene);
+        if(response) {
+          artifacts.push(await storeStudioIllustration(await readResponseBytes(response),art,scene,context,true));
+          continue;
+        }
+      } catch { /* unverified local model output falls back to deterministic artwork */ }
+      comfy=null;
+      emit?.('Local ComfyUI was unavailable or did not supply a verified PNG. Using original vector artwork.');
+    }
+    const {default:sharp}=await import('sharp');
+    const png=await sharp(Buffer.from(art.svg)).png().toBuffer();
+    artifacts.push(await storeStudioIllustration(png,art,scene,context));
+  }
   if(result.clips.length||result.photos.length) {
     emit?.('Verified source credits and media for '+result.clips.length+' clips and '+result.photos.length+' photographs or diagrams');
   }
-  const discovery=artifacts.length?[...result.discovery,{provider:'Local illustration',kind:'photo',query:'Scoped original diagrams and illustrations',
-    state:'searched',possibleMatches:illustrationScenes.length,verifiedMatches:artifacts.length,
-    requestedSceneIds:illustrationScenes.map(scene=>scene.sceneId)}]:result.discovery;
+  const assetProviders=[...new Set(artifacts.map(({provider})=>provider))];
+  const discovery=[...result.discovery,...assetProviders.map(provider=>{
+    const prepared=artifacts.filter(asset=>asset.provider===provider);
+    return {provider,kind:'photo',query:'Scoped local original illustrations',state:'searched',possibleMatches:prepared.length,
+      verifiedMatches:prepared.length,requestedSceneIds:prepared.flatMap(asset=>asset.sceneIds)};
+  })];
   return {...result,photos:[...result.photos,...artifacts],discovery,alternates:[]};
 }
 

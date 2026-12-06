@@ -41,6 +41,10 @@ The command starts the local server when needed and prints the export paths, dim
 
 Run `npm.cmd run check:setup` to verify Chrome, FFmpeg, FFprobe, and Python. Install the pinned Edge narration tools with `python -m pip install -r requirements.txt` in the Studio virtual environment. The optional `local-neural-voice` and `alignment` groups add Kokoro and faster-whisper. Set `WWS_WHISPER_MODEL` to a local model directory for word alignment or `WWS_OFFLINE_TTS=1` before starting Studio for offline speech.
 
+Local illustrations work without a provider. To use an existing ComfyUI installation for illustrated scenes, start it on `127.0.0.1:8188`, set `WWS_COMFYUI_WORKFLOW` to an API-format local workflow JSON, and set `WWS_COMFYUI_CLIP_NODE` to the positive prompt node ID. Use local model and output nodes. Studio checks the returned image and uses its own illustration if generation fails. Factual diagrams use the local illustration renderer.
+
+Optional OpenRouter prompts use zero-priced routes. Enable automatic Groq or Gemini storyboard requests only for confirmed free projects using `WWS_GROQ_FREE_TIER=1` or `WWS_GEMINI_FREE_TIER=1` and your locally configured key.
+
 The example uses `--publish --dry-run` to exercise private upload offline. For a real Private upload, use `--publish` with your audience and realistic synthetic media choices. For example, a general-audience illustrated explainer may use `--not-made-for-kids --no-synthetic`. In Studio, select **Universal Studio** and **Upload privately after media QA**. Open the resulting Private video in Review for any later release decision.
 
 The learner saves recent generation and QA records under `data/studio-memory.json`. It uses verified search, style, and voice results from similar projects. For new Universal exports, the audit checks visual cuts, encoded speech, black frames, and the Remotion receipt and MP4 hash before transfer.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,7 @@ import {binaries} from '../src/lib/media.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 import {broadcastVisualRejection,describeVisualSearchFailure,discoverUniversalVisuals} from '../src/lib/universal-visuals.mjs';
 import {apolloMissionConflict,apolloMissionIds} from '../src/lib/visual-identity.mjs';
+import {configuredLocalComfyUI} from '../src/lib/local-comfyui.mjs';
 import {seoFor} from '../src/lib/wildlife.mjs';
 
 const licenseUrl='https://creativecommons.org/licenses/by/4.0/';
@@ -359,6 +360,121 @@ test('original illustrated beats produce decoded native PNGs entirely offline',a
     assert.deepEqual(asset.sceneIds,[intent.generatedPlan.scenes[index].sceneId]);
     assert.equal((await readFile(asset.path)).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   }
+});
+
+const localComfyGraph={
+  1:{class_type:'CLIPTextEncode',inputs:{text:'Unmodified workflow prompt'}},
+  2:{class_type:'KSampler',inputs:{seed:42}},
+  3:{class_type:'SaveImage',inputs:{filename_prefix:'Old prefix'}},
+};
+const mockComfyId='c7d50ab7-efc3-4197-93c3-726e6742f280';
+
+test('configured ComfyUI submits a seeded graph and retrieves only its scoped local PNG',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-comfy-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const workflowFile=join(root,'workflow.json');
+  await writeFile(workflowFile,JSON.stringify(localComfyGraph));
+  const env={WWS_COMFYUI_WORKFLOW:workflowFile,WWS_COMFYUI_CLIP_NODE:'1'};
+  let queued;
+  let historyPolls=0;
+  const paths=[];
+  const fetchImpl=async (url,options)=>{
+    assert.equal(url.origin,'http://127.0.0.1:8188');
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.redirect,'error');
+    paths.push(url.pathname);
+    if(url.pathname==='/prompt'){
+      assert.equal(options.method,'POST');
+      queued=JSON.parse(options.body);
+      assert.match(queued.prompt[1].inputs.text,/Moon over a lake/);
+      assert.equal(queued.prompt[2].inputs.seed,1863024659);
+      assert.match(queued.prompt[3].inputs.filename_prefix,/^WesternWildlifeStudio\/studio-/);
+      return Response.json({prompt_id:mockComfyId});
+    }
+    const filename=queued.prompt[3].inputs.filename_prefix.split('/').at(-1)+'_00001_.png';
+    if(url.pathname==='/history/'+mockComfyId){
+      if(historyPolls++===0)return Response.json({});
+      return Response.json({[mockComfyId]:{status:{completed:true},outputs:{3:{images:[
+        {type:'input',filename,subfolder:'WesternWildlifeStudio'},
+        {type:'output',filename:'../'+filename,subfolder:'WesternWildlifeStudio'},
+        {type:'output',filename,subfolder:'../WesternWildlifeStudio'},
+        {type:'output',filename,subfolder:'WesternWildlifeStudio'},
+      ]}}}});
+    }
+    assert.equal(url.pathname,'/view');
+    assert.deepEqual(Object.fromEntries(url.searchParams),{filename,subfolder:'WesternWildlifeStudio',type:'output'});
+    return new Response('PNG response body',{headers:{'content-type':'image/png'}});
+  };
+  const generate=await configuredLocalComfyUI({env,fetchImpl,pollMs:1});
+  const project={subject:'Moon forest',prompt:'Make a Moon story'};
+  const scene={sceneId:'scene-01',exactVisualQuery:'Moon over a lake',visualMode:'ai_illustration'};
+  assert.equal(await generate(project,{...scene,visualMode:'diagram'}),null);
+  assert.equal(paths.length,0);
+  assert.equal(await (await generate(project,scene)).text(),'PNG response body');
+  assert.deepEqual(paths,['/prompt','/history/'+mockComfyId,'/history/'+mockComfyId,'/view']);
+  assert.deepEqual(JSON.parse(await readFile(workflowFile,'utf8')),localComfyGraph);
+});
+
+test('configured ComfyUI rejects workflows containing billing nodes and falls back after a local service failure',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-comfy-guard-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const workflowFile=join(root,'workflow.json');
+  const env={WWS_COMFYUI_WORKFLOW:workflowFile,WWS_COMFYUI_CLIP_NODE:'1'};
+  let calls=0;
+  const fetchImpl=async()=>{calls++;throw new TypeError('fetch failed');};
+  await writeFile(workflowFile,JSON.stringify({...localComfyGraph,4:{class_type:'OpenAIDalle3',inputs:{}}}));
+  assert.equal(await configuredLocalComfyUI({env,fetchImpl}),null);
+  assert.equal(calls,0);
+  await writeFile(workflowFile,JSON.stringify(localComfyGraph));
+  const generate=await configuredLocalComfyUI({env,fetchImpl});
+  const scene={sceneId:'test',visualMode:'ai_illustration'};
+  assert.equal(await generate({prompt:'An illustrated story'},scene),null);
+  assert.equal(await generate({prompt:'An illustrated story'},scene),null);
+  assert.equal(calls,1);
+});
+
+test('studio checks ComfyUI PNGs with the media decoder and replaces invalid files with original local art',async(t)=>{
+  const root=await mkdtemp(join(tmpdir(),'wws-comfy-png-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const workflowFile=join(root,'workflow.json');
+  await writeFile(workflowFile,JSON.stringify(localComfyGraph));
+  const env={WWS_COMFYUI_WORKFLOW:workflowFile,WWS_COMFYUI_CLIP_NODE:'1'};
+  const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+  Object.assign(process.env,env);
+  t.after(()=>{
+    for(const [key,value] of Object.entries(previous)) {
+      if(value===undefined)delete process.env[key];
+      else process.env[key]=value;
+    }
+  });
+  const {default:sharp}=await import('sharp');
+  const genuine=await sharp({create:{width:1024,height:1024,channels:3,background:'#3dc7c8'}}).png().toBuffer();
+  let localPostCount=0;
+  let prefix;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(url.origin,'http://127.0.0.1:8188');
+    if(url.pathname==='/prompt'){
+      localPostCount++;
+      prefix=JSON.parse(options.body).prompt[3].inputs.filename_prefix.split('/').at(-1);
+      return Response.json({prompt_id:mockComfyId});
+    }
+    if(url.pathname==='/history/'+mockComfyId)return Response.json({[mockComfyId]:{status:{completed:true},outputs:{
+      3:{images:[{type:'output',filename:prefix+'_00001_.png',subfolder:'WesternWildlifeStudio'}]},
+    }}});
+    assert.equal(url.pathname,'/view');
+    return new Response(localPostCount===1?genuine:Buffer.from('this is HTML, not a PNG'),{headers:{'content-type':'image/png'}});
+  });
+  const project={productionMode:'universal_studio',sourceMode:'illustrated',format:'long',prompt:'A fictional ocean story',
+    generatedPlan:{fictional:true,scenes:[
+      {sceneId:'art-01',heading:'Life underwater',exactVisualQuery:'jellyfish swimming',visualMode:'ai_illustration'},
+      {sceneId:'diagram-01',heading:'Ocean layers',exactVisualQuery:'midnight zone depth chart',visualMode:'diagram'},
+      {sceneId:'art-02',heading:'A place to explore',exactVisualQuery:'deep ocean canyon',visualMode:'ai_illustration'},
+    ]}};
+  const {photos}=await prepareAssets(project,{}, {...binaries(),root});
+  assert.equal(localPostCount,2);
+  assert.deepEqual(photos.map(({width,height,generatedProvider,sceneIds})=>[width,height,generatedProvider,sceneIds[0]]),[
+    [1024,1024,'comfyui','art-01'],[1920,1080,undefined,'diagram-01'],[1920,1080,undefined,'art-02'],
+  ]);
 });
 
 test('broadcast discovery prefers vetted video, records failed variants, and preserves scene association and credits',async()=>{
