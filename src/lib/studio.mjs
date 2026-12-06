@@ -476,12 +476,16 @@ async function prepareProduction(project, work, job, emit, evidence) {
   evidence.search.subjectAssets=[];
   const strictDeer=project.requiresSubjectVisuals&&isMaleDeerSubject(project.prompt);
   const requiredCount=strictDeer?3:Math.min(2,generatedPlan.scenes.length);
-  const acceptable=asset=>strictDeer
+  const grounded=asset=>strictDeer
     ?asset.visualMatch==='subject-matched'&&asset.bytes>20000
     :!project.requiresSubjectVisuals||(['subject-matched','documented-light-emission'].includes(asset.visualMatch)&&asset.bytes>0
       &&asset.width>=640&&typeof asset.sha256==='string');
+  const sceneIds=new Set(generatedPlan.scenes.map(scene=>scene.sceneId));
+  const acceptable=asset=>grounded(asset)||(!strictDeer&&asset.visualMatch==='related-scene'&&
+    asset.bytes>0&&asset.width>=640&&typeof asset.sha256==='string'&&
+    asset.contextSceneIds?.some(id=>sceneIds.has(id)));
   const visualCount=()=>new Set([...visuals.photos,...visuals.clips]
-    .filter(acceptable)
+    .filter(grounded)
     .map(asset=>asset.sha256||asset.url).filter(Boolean)).size;
   if (project.requiresSubjectVisuals || (project.sourceMode!=='illustrated' && !generatedPlan.fictional)) {
     try {
