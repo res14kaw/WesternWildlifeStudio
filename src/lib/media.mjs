@@ -8,6 +8,7 @@ import ffprobeStatic from 'ffprobe-static';
 import {framesPerSecond} from './scene-timing.mjs';
 import {audioMixInputs} from './project-mix.mjs';
 import {fieldShortCue,fieldShortProof,planFieldShort} from './field-short.mjs';
+import {planSynchronizedField} from './synchronized-field.mjs';
 
 export function binaries() {
   return {
@@ -161,6 +162,8 @@ export async function createMix(project, assets, cacheDir, options={}) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The audio mix requires a positive duration.');
   await mkdir(cacheDir, {recursive:true});
   const mixer=audioMixInputs(options);
+  if(assets.call?.captureSha256) return createSynchronizedFieldMix(project,assets,cacheDir,mixer);
+  if(project.requiresSynchronizedWildlife) throw new Error('Rebuild this project with verified picture and sound from the same recording.');
   const cue=fieldShortCue(project,assets.call);
   if(cue&&!mixer.music&&!mixer.ambience) return createFieldShortMix(assets.call,cue,duration,cacheDir,mixer.voiceDb);
   const musicBed=assets.ambience.audioRole==='music';
@@ -208,6 +211,39 @@ export async function createMix(project, assets, cacheDir, options={}) {
   const raw=path.join(cacheDir,'unnormalized.flac');
   await run(binaries().ffmpeg,[...ffargs,'-xerror','-abort_on','empty_output',...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
   return {...await finishWildlifeMix(raw,duration,cacheDir),callOffset:start};
+}
+
+async function createSynchronizedFieldMix(project,assets,directory,mixer) {
+  const clip=assets.clips?.[0];
+  const call=assets.call;
+  if(!clip||call.captureSha256!==clip.sha256||call.source!==clip.source||!call.path) {
+    throw new Error('The synchronized field track does not match the verified footage. Prepare the project again.');
+  }
+  if(mixer.music||mixer.ambience) throw new Error('Remove additional audio tracks to keep the original synchronized field sound.');
+  const hash=createHash('sha256');
+  for await(const bytes of createReadStream(call.path)) hash.update(bytes);
+  if(hash.digest('hex')!==call.sha256) throw new Error('The verified audio for this footage changed. Prepare the project again.');
+  const synchronizedField=planSynchronizedField(project,clip);
+  const {startFrame,segmentFrames}=synchronizedField;
+  const fps=framesPerSecond(project);
+  const part=segmentFrames/fps;
+  const duration=project.durationSeconds;
+  const segment=path.join(directory,'synchronized-segment.flac');
+  const raw=path.join(directory,'synchronized-program.flac');
+  const samples=segmentFrames*48000/fps;
+  const filter='aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,atrim=end_sample='+samples+
+    ',highpass=f=95,volume='+mixer.voiceDb+'dB,afade=t=in:d=0.02,afade=t=out:st='+seconds(part-.045)+':d=0.045';
+  await run(binaries().ffmpeg,[...ffargs,'-xerror','-ss',seconds(startFrame/fps),'-i',call.path,
+    '-af',filter,'-c:a','flac',segment]);
+  const segmentInfo=await probe(segment);
+  if(Math.abs(Number(segmentInfo.format?.duration)-part)>.005) throw new Error('The original soundtrack does not cover the entire synchronized source window.');
+  await run(binaries().ffmpeg,[...ffargs,'-xerror','-stream_loop',String(Math.ceil(duration/part)-1),'-i',segment,
+    '-af','atrim=end_sample='+Math.round(duration*48000)+',afade=t=out:st='+seconds(duration-.06)+':d=0.06',
+    '-c:a','flac',raw]);
+  const mix=await finishWildlifeMix(raw,duration,directory);
+  const mixedHash=createHash('sha256');
+  for await(const bytes of createReadStream(mix.mixed)) mixedHash.update(bytes);
+  return {...mix,synchronizedField:{...synchronizedField,mixSha256:mixedHash.digest('hex')}};
 }
 
 async function createFieldShortMix(call,cue,duration,cacheDir,voiceDb) {

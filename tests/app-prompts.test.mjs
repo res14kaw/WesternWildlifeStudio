@@ -3,8 +3,8 @@ import test from 'node:test';
 import {requestedLocation} from '../src/lib/geography.mjs';
 import {parsePrompt,resolvePrompt,seoFor,verifiedSubject} from '../src/lib/wildlife.mjs';
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
-import {explicitlyRequestsAnimalRecording,inferProductionMode,isMissingSource,productionChoice,requestedProductionMode,requiresWildlifeSubjectAudio,sourceMatchError} from '../src/lib/production-mode.mjs';
-import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
+import {explicitlyRequestsAnimalRecording,inferProductionMode,isMissingSource,productionChoice,requestedProductionMode,requiresSynchronizedWildlife,requiresWildlifeSubjectAudio,sourceMatchError} from '../src/lib/production-mode.mjs';
+import {needsWildlifeReprepare,parseOpenIntent} from '../src/lib/universal-intent.mjs';
 
 test('novel subjects can use animation without mislabeling an explicitly authentic request',()=>{
   assert.equal(productionChoice('A train crossing a glass bridge in the clouds'), 'auto');
@@ -71,6 +71,45 @@ test('animal field videos resolve their species and require verified animal audi
   assert.equal(explicitlyRequestsAnimalRecording(narrated,'coyote'),true);
   assert.equal(parseOpenIntent('A 12-minute coyote documentary with real howls').productionMode,'wildlife_youtube');
   assert.equal(parseOpenIntent('Coyote yips','auto','universal_studio').productionMode,'universal_studio');
+});
+
+test('same-take wildlife instructions retain the animal, scope and requested runtime',()=>{
+  for(const prompt of [
+    'A coyote video with synchronized animal sounds in California',
+    'Create a 42-second Coyote Short in California with synchronized animal calls.',
+    'A 42-second Coyote Short in California with the matching actual call',
+    'A coyote video in California with the audio captured with the footage',
+  ]) {
+    const open=parseOpenIntent(prompt);
+    assert.equal(open.primarySubject.toLowerCase(),'coyote',prompt);
+    assert.equal(open.productionMode,'wildlife_youtube',prompt);
+    assert.equal(open.location.label,'California',prompt);
+    const wildlife=parsePrompt(prompt);
+    assert.equal(wildlife.species.scientific,'Canis latrans',prompt);
+    assert.equal(wildlife.durationSeconds,42,prompt);
+    assert.equal(productionChoice(prompt),'recorded',prompt);
+    assert.equal(requiresSynchronizedWildlife(prompt,open.primarySubject),true,prompt);
+  }
+  for(const prompt of ['Show a coyote','Coyote with field calls','Coyote clip without animal sounds',
+    'Paper airplane with synchronized audio','A cartoon coyote with synchronized animal sounds']) {
+    assert.equal(requiresSynchronizedWildlife(prompt),false,prompt);
+  }
+  assert.equal(productionChoice('A cartoon coyote with synchronized animal sounds'),'illustrated');
+  assert.equal(parseOpenIntent('A raccoon video with synchronized animal sounds').primarySubject,'raccoon');
+});
+
+test('only unexported wildlife drafts with obsolete preparation require rebuilding',()=>{
+  const original={prompt:'Create a 42-second Coyote Short in California.',formatChoice:'auto',modeChoice:'auto',
+    sourceMode:'auto',productionMode:'universal_studio',assets:{generatedPlan:{scenes:[{}]}}};
+  assert.equal(needsWildlifeReprepare(original),true);
+  assert.equal(needsWildlifeReprepare({...original,assets:null}),false);
+  assert.equal(needsWildlifeReprepare({...original,sourceMode:'illustrated'}),false);
+  assert.equal(needsWildlifeReprepare({...original,modeChoice:'universal_studio'}),false);
+  assert.equal(needsWildlifeReprepare({...original,export:{sha256:'saved'}}),false);
+  assert.equal(needsWildlifeReprepare({...original,youtubeUpload:{receipt:{videoId:'published'}}}),false);
+  const wildlife={...original,prompt:'A coyote video with synchronized animal sounds',productionMode:'wildlife_youtube'};
+  assert.equal(needsWildlifeReprepare(wildlife),true);
+  assert.equal(needsWildlifeReprepare({...wildlife,requiresSynchronizedWildlife:true}),false);
 });
 
 test('resolution and frame rate are output descriptors rather than parts of the subject',()=>{

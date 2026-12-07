@@ -1,7 +1,7 @@
 'use client';
 
 import {useRef,useState} from 'react';
-import {Check,ListChecks,Smartphone} from 'lucide-react';
+import {Check,ListChecks,Smartphone,Volume2} from 'lucide-react';
 import {finalReviewStops,hasCompleteFinalReview,reviewChecks,reviewForExport} from '../lib/final-review.mjs';
 import './final-review.css';
 
@@ -101,6 +101,13 @@ export default function FinalReview({project,busy,onSave}) {
     <div className="final-review-player">
       <div className="final-review-toolbar">
         <strong>Final MP4</strong>
+        <button type="button" className="subbutton" disabled={playbackState==='error'} onClick={()=>{
+          const video=reviewPlayer.current;
+          if(!video) return;
+          video.muted=false;
+          if(video.volume===0) video.volume=1;
+          play(video);
+        }}><Volume2 size={16} aria-hidden="true"/>Play with sound</button>
         <button type="button" className="subbutton" aria-pressed={phone} onClick={()=>setPhone(!phone)}>
           <Smartphone size={16} aria-hidden="true"/>Phone preview
         </button>

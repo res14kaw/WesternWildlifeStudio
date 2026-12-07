@@ -21,9 +21,9 @@ import {createFinalReview,hasCompleteFinalReview} from './final-review.mjs';
 import {updatePostingCalendar} from './posting-calendar.mjs';
 import {
   explicitlyRequestsAnimalRecording,isMaleDeerSubject,isScriptedPrompt,productionChoice,requestedProductionMode,
-  requiresWildlifeSubjectAudio,sourceMatchError,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,
+  requiresSynchronizedWildlife,requiresWildlifeSubjectAudio,sourceMatchError,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,
 } from './production-mode.mjs';
-import {parseOpenIntent} from './universal-intent.mjs';
+import {needsWildlifeReprepare,parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
 import {broadcastVisualShots,isVerifiedLocalVisual,replaceBroadcastVisual} from '../video/subject-media.mjs';
@@ -159,7 +159,7 @@ function publicAssets(assets) {
     discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
     generatedPlan:assets.generatedPlan,generatedAudio:assets.generatedAudio,sourceGap:assets.sourceGap,
     visualOverrides:assets.visualOverrides,
-    kidsTimeline:assets.kidsTimeline, fieldShort:assets.fieldShort,
+    kidsTimeline:assets.kidsTimeline, fieldShort:assets.fieldShort, synchronizedField:assets.synchronizedField,
   };
 }
 
@@ -171,7 +171,7 @@ function publicProject(project) {
     storyboard=storyboardModels.get(project.assets);
   }
   return {...item,queuePosition:queuedJob?.position,canUndoEdit:Boolean(project.editHistory?.length),
-    storyboard,assets:publicAssets(project.assets)};
+    needsWildlifeReprepare:needsWildlifeReprepare(project),storyboard,assets:publicAssets(project.assets)};
 }
 
 export function studioSnapshot() {
@@ -228,6 +228,13 @@ function enqueue(project, action, input={}) {
   save();
   setTimeout(processJobs,0);
   return publicProject(project);
+}
+
+function enqueueWildlifeReprepare(project,{localOnly,openOutput}={}) {
+  if(localOnly) throw new Error('Reconnect to prepare the matching wildlife media.');
+  project.renderAfterPrepare=true;
+  project.openAfterRender=openOutput===true;
+  return enqueue(project,'prepare',{reparse:true});
 }
 
 function replacePreparedVisual(project, input) {
@@ -375,8 +382,7 @@ export async function projectAction(id, action, input={}) {
     if([...intro].length>1000||/[<>]/.test(intro)) throw new Error('Use up to 1,000 characters and omit angle brackets in the description opener.');
     const metadataEdits={title,intro};
     const seo=seoFor({...project,metadataEdits},project.assets);
-    const shortTag=project.format==='short'&&!/(?:^|\s)#shorts\b/i.test(seo.description)?'\n\n#Shorts':'';
-    if(Buffer.byteLength(seo.description+shortTag,'utf8')>5000){
+    if(Buffer.byteLength(seo.description,'utf8')>5000){
       throw new Error('Shorten the description opener to leave room for the generated description and source credits.');
     }
     Object.assign(project,{metadataEdits,seo});
@@ -390,6 +396,9 @@ export async function projectAction(id, action, input={}) {
   if (action === 'retry') {
     const lastAction=project.lastAction || 'prepare';
     if(!['failed','interrupted'].includes(project.status)) throw new Error('Only a failed or interrupted job can be retried.');
+    if(lastAction==='render'&&needsWildlifeReprepare(project)) {
+      return enqueueWildlifeReprepare(project,{localOnly:input.localOnly,openOutput:input.reviewFirst!==true&&project.openAfterRender});
+    }
     if(lastAction==='prepare'&&input.localOnly&&!project.offline) throw new Error('Reconnect before repeating a source search.');
     if(input.reviewFirst===true && lastAction==='prepare' && !active.has(project.status)) project.renderAfterPrepare=false;
     return enqueue(project,lastAction,{
@@ -401,6 +410,7 @@ export async function projectAction(id, action, input={}) {
     if(!['ready','finished'].includes(project.status)||!project.assets||!project.mixPath||!existsSync(project.mixPath)) {
       throw new Error('Prepare a project before making a draft.');
     }
+    if(needsWildlifeReprepare(project)) throw new Error('Rebuild the preview to find and verify the wildlife media before making a draft.');
     return enqueue(project,action);
   }
   if(action==='variant') {
@@ -417,6 +427,7 @@ export async function projectAction(id, action, input={}) {
       !project.mixPath||!existsSync(project.mixPath)) {
       throw new Error('There is no interrupted render with prepared local media to resume.');
     }
+    if(needsWildlifeReprepare(project)) return enqueueWildlifeReprepare(project,{localOnly:input.localOnly,openOutput:project.openAfterRender});
     return enqueue(project,'render',{openOutput:project.openAfterRender});
   }
   if (action === 'reprepare') {
@@ -429,6 +440,9 @@ export async function projectAction(id, action, input={}) {
   }
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if(action==='render'&&project.status!=='ready') throw new Error('Choose a prepared project before starting a new render.');
+  if(action==='render'&&needsWildlifeReprepare(project)) {
+    return enqueueWildlifeReprepare(project,input);
+  }
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
   if (action === 'swap') {
     if(project.productionMode===KIDS_STORY) throw new Error('Kids Story uses its animated cast and sets. Rebuild the preview to prepare the story again.');
@@ -626,17 +640,18 @@ async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto
   if(modeChoice===KIDS_STORY) return planKidsStory(prompt);
   const intent=parseOpenIntent(prompt,format,modeChoice);
   const treatment=productionChoice(intent.prompt,sourceMode);
+  const synchronized=requiresSynchronizedWildlife(prompt,intent.primarySubject);
   if (modeChoice!==WILDLIFE_YOUTUBE&&(intent.productionMode===UNIVERSAL_STUDIO||treatment==='illustrated')) {
     const universal=intent.productionMode===UNIVERSAL_STUDIO?intent:parseOpenIntent(prompt,format,UNIVERSAL_STUDIO);
     const explicitIllustration=sourceMode==='illustrated'||/\b(?:animated|animation|cartoon|fiction(?:al)?|imaginary|illustrated)\b/i.test(prompt);
     const requiresSubjectVisuals=treatment==='recorded'||(!explicitIllustration&&isMaleDeerSubject(prompt));
-    const requiresSubjectAudio=explicitlyRequestsAnimalRecording(prompt,universal.primarySubject)||
+    const requiresSubjectAudio=synchronized||explicitlyRequestsAnimalRecording(prompt,universal.primarySubject)||
       (!explicitIllustration&&!isScriptedPrompt(prompt,universal.primarySubject)&&wantsAnimalRecording(prompt,universal.primarySubject));
-    return {...universal,requiresSubjectVisuals,requiresSubjectAudio,title:universal.subject,chapters:[]};
+    return {...universal,requiresSubjectVisuals,requiresSubjectAudio,requiresSynchronizedWildlife:synchronized,title:universal.subject,chapters:[]};
   }
   const plan=await resolvePrompt(prompt,format);
-  return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:treatment==='recorded',
-    requiresSubjectAudio:requiresWildlifeSubjectAudio(plan,modeChoice)};
+  return {...plan,productionMode:WILDLIFE_YOUTUBE,requiresSubjectVisuals:synchronized||treatment==='recorded',
+    requiresSynchronizedWildlife:synchronized,requiresSubjectAudio:synchronized||requiresWildlifeSubjectAudio(plan,modeChoice)};
 }
 
 function mergeVisuals(first,second) {
@@ -695,7 +710,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
     const assets=await search();
     emit(52,'Mixing and checking the source audio');
     const mix=await createMix(project,assets,work);
-    return {assets:{...assets,fieldShort:mix.fieldShort},mix};
+    return {assets:{...assets,fieldShort:mix.fieldShort,synchronizedField:mix.synchronizedField},mix};
   }
   if(project.requiresSubjectAudio) {
     throw sourceMatchError('This brief requires a verified animal recording. Choose Wildlife YouTube to make a field-recording video with matching visuals. Universal Studio does not currently combine narration with a required animal recording.');
@@ -854,6 +869,7 @@ async function prepareEditedProject(project,work,emit,signal) {
     } else {
       mix=await createMix(candidate,assets,editWork,options);
       assets.fieldShort=mix.fieldShort;
+      assets.synchronizedField=mix.synchronizedField;
     }
     signal.throwIfAborted();
     const preview='preview-'+revision+'.m4a';

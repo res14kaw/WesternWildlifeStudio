@@ -3,17 +3,31 @@ import {KIDS_STORY} from '../lib/kids-story-mode.mjs';
 import {broadcastVisualShots,clipWindow} from './subject-media.mjs';
 
 const cachePath=/^\/cache\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:jpe?g|png|webp|avif|mp4|webm|ogv|m4a|wav|flac|mp3|ogg|opus)$/i;
+const previewExportPath=/^\/cache\/([\da-f-]{36})\/(draft|variant)-[\da-f-]{36}\.mp4$/i;
 
 export function cachedPreviewPath(value) {
   const normalized=normalizeCacheUrl(value);
   return typeof normalized==='string'&&cachePath.test(normalized)?normalized:null;
 }
 
-export function previewPlaybackUrl(value,protocol=globalThis.location?.protocol) {
-  const cached=cachedPreviewPath(value);
-  if(!cached) return null;
+function cachePlaybackUrl(cached,protocol) {
   // Next's media endpoint can serve new cache entries without rebuilding public files.
   return protocol==='http:'||protocol==='https:'?cached.replace('/cache/','/api/media/'):cached;
+}
+
+export function previewPlaybackUrl(value,protocol=globalThis.location?.protocol) {
+  const cached=cachedPreviewPath(value);
+  return cached?cachePlaybackUrl(cached,protocol):null;
+}
+
+export function previewExportUrls(media,projectId,kind,protocol=globalThis.location?.protocol) {
+  const source=cachedPreviewPath(media?.url);
+  const match=source&&previewExportPath.exec(source);
+  if(!match||match[1]!==projectId||match[2]!==kind) return null;
+  const subtitlesPath=source.replace(/\.mp4$/,'.srt');
+  const subtitles=kind==='variant'&&normalizeCacheUrl(media.subtitlesUrl)===subtitlesPath?
+    cachePlaybackUrl(subtitlesPath,protocol):null;
+  return {source,video:cachePlaybackUrl(source,protocol),subtitles};
 }
 
 export function previewMediaChecks(project,assets) {
@@ -48,7 +62,7 @@ export async function inspectPreviewMedia(checks,{signal,fetcher=fetch,protocol}
     try {
       const response=await fetcher(previewPlaybackUrl(path,protocol),{method:'HEAD',cache:'no-store',signal});
       const type=response.headers.get('Content-Type')||'';
-      const validType=kind==='soundtrack'?type.startsWith('audio/'): /^(image|video)\//.test(type);
+      const validType=kind==='soundtrack'?type.startsWith('audio/'):kind==='mp4'?/^video\/mp4(?:;|$)/i.test(type):/^(image|video)\//.test(type);
       const playable=response.ok&&validType&&Number(response.headers.get('Content-Length'))>0;
       return playable?null:{kind,status:response.status,typeValid:validType};
     } catch(error) {

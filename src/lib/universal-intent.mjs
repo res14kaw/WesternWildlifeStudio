@@ -1,5 +1,5 @@
 import {requestedLocationMatch} from './geography.mjs';
-import {inferProductionMode,maleDeerSubjectName,requestedProductionMode,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,withoutFieldAudioSuffix} from './production-mode.mjs';
+import {inferProductionMode,isAnimalSubject,maleDeerSubjectName,productionChoice,requestedProductionMode,requiresSynchronizedWildlife,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,withoutFieldAudioSuffix} from './production-mode.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -28,6 +28,7 @@ const timeOfDay=/\b(?:golden hour|blue hour|late night|nighttime|night|sunset|du
 const seasonWords=/\b(?:winter|spring|summer|fall|autumn|snowy?)\b/iu;
 const locationContext=/^(?:(?:the|a|an)\s+)?(?:(?:deep|still|dim|bright|complete|total|direct|soft|warm|cold|heavy|dense|low|dark|high|thick|gentle|early|late|clear|rough|open)\s+)*(?:ocean|sea|water|silence|rain|snow|thunder|darkness|light|moonlight|fog|mist|clouds?|shadows?|front|frame|motion|distance|background|foreground|wind|forests?|woods|marsh(?:es)?|sky|space|night|daylight|spring|summer|fall|autumn|winter|style|the style)(?:\s+.*)?$/iu;
 const minorWords=new Set(['a','an','and','as','at','by','for','in','of','on','or','over','the','to','with']);
+const genericSubjectDescriptor=/^(?:animal|wildlife|nature|cinematic|professional|educational|narrated|animated|cartoon|short|long)$/iu;
 
 function tidy(value) {
   return value.replace(/^[\s,!?;:–—-]+|[\s.,!?;:–—-]+$/gu,'').replace(/\s+/gu,' ').trim();
@@ -88,11 +89,15 @@ function runtime(timing,raw,mode,deerFocus) {
 }
 
 function simplifyBrief(value) {
+  const sameTake=requiresSynchronizedWildlife(value);
   const noCommand=value.replace(/^(?:\s*(?:please|kindly|hey|would you|could you|can you|I (?:need|want|would like)|(?:make|create|produce|render|generate|build|show) (?:me\s+)?|do\s+me)\s*[,;:]?\s*)+/iu,'')
-    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:[\p{L}-]+\s+)?(?:video|clip|film|short|documentary|brief|guide|overview|explainer)\s+(?:about|of|showing|on|featuring|with|using)\s+/iu,'')
+    .replace(/^\s*(?:(?:a|an|the)\s+)?(?:([\p{L}-]+)\s+)?(?:video|clip|film|short|documentary|brief|guide|overview|explainer)\s+(about|of|showing|on|featuring|with|using)\s+/iu,
+      (_,descriptor,joiner)=>descriptor&&joiner.toLowerCase()==='with'&&
+        (isAnimalSubject(descriptor)||(sameTake&&!genericSubjectDescriptor.test(descriptor)))?descriptor+' with ':'')
     .replace(/^\s*(?:with\s+)?(?:a|an|the)\s+/iu,'')
     .replace(/^\s*(?:of|about|featuring|showing|with|using)\s+/iu,'');
-  return tidy(noCommand.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080\s*[x×]\s*1920|720p|1920\s*[x×]\s*1080|4k|(?:30|60)\s*fps)\b/giu,' ')
+  const subjectBrief=sameTake?withoutFieldAudioSuffix(tidy(noCommand)):noCommand;
+  return tidy(subjectBrief.replace(productionNouns,' ').replace(/\b(?:e\.?g\.?|mp4|uhd|1080p|1080\s*[x×]\s*1920|720p|1920\s*[x×]\s*1080|4k|(?:30|60)\s*fps)\b/giu,' ')
     .replace(/(?:[;,]\s*|\s+)(?:set to|in the style of|format as)\s*$/iu,'')
     .replace(/\b(?:for|lasting|at(?: about)?|and)\s*$/iu,''));
 }
@@ -186,7 +191,9 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const mode=requestedProductionMode(requestedMode);
   const raw=prompt.trim();
   const timing=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
-  const {scene,location}=getLocation(simplifyBrief(timing.text));
+  const recordedWildlife=requiresSynchronizedWildlife(raw)?getLocation(timing.text):null;
+  const {scene,location:sceneLocation}=getLocation(simplifyBrief(recordedWildlife?.scene??timing.text));
+  const location=recordedWildlife?.location??sceneLocation;
   if(!/\p{L}/u.test(scene) || /^(?:and|or|with|around|from|please|a|an|the)$/iu.test(scene)) {
     throw new Error('Add a subject, scene, or concept to the brief.');
   }
@@ -215,7 +222,7 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,
   };
   const productionMode=mode==='auto'?inferProductionMode(intent):mode;
-  if(productionMode===WILDLIFE_YOUTUBE&&wantsAnimalRecording(raw,primarySubject)) {
+  if(productionMode===WILDLIFE_YOUTUBE&&(wantsAnimalRecording(raw,primarySubject)||requiresSynchronizedWildlife(raw,primarySubject))) {
     intent.primarySubject=withoutFieldAudioSuffix(primarySubject)||primarySubject;
   }
   const queryPlan=selectQueries({full:scene,subject:intent.primarySubject,setting,location,audioKind,audioContext,style});
@@ -223,4 +230,21 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const sixtyFrames=/\b(?:60\s*(?:fps|frames? per second)|1080p\s*60)\b/i.test(raw);
   const frameRate=productionMode===UNIVERSAL_STUDIO&&(display.format==='short'||sixtyFrames)?60:30;
   return {...intent,...queryPlan,...display,frameRate,productionMode};
+}
+
+export function needsWildlifeReprepare(project) {
+  if(!project?.assets||project.export||project.youtubeUpload?.receipt?.videoId||project.offline) return false;
+  const modeChoice=project.modeChoice??'auto';
+  if(modeChoice===WILDLIFE_YOUTUBE||modeChoice==='auto') {
+    const synchronized=requiresSynchronizedWildlife(project.prompt,project.subject);
+    if(project.productionMode===WILDLIFE_YOUTUBE) return synchronized&&!project.requiresSynchronizedWildlife;
+    if(project.productionMode!==UNIVERSAL_STUDIO||modeChoice!=='auto') return false;
+    try {
+      const intent=parseOpenIntent(project.prompt,project.formatChoice??'auto');
+      return intent.productionMode===WILDLIFE_YOUTUBE&&productionChoice(project.prompt,project.sourceMode)!=='illustrated';
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }

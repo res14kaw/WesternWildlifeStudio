@@ -15,6 +15,7 @@ import SourcePreview from './source-preview.jsx';
 import PhoneAccess from './phone-access.jsx';
 import StoryboardEditor from './storyboard-editor.jsx';
 import {OwnedAssets,ProjectMix} from './owned-assets.jsx';
+import {inspectPreviewMedia,previewExportUrls,previewPlaybackUrl} from '../video/preview-media.mjs';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -335,13 +336,50 @@ function ProjectProgress({project,busy,onRetry,onAction}) {
   </div>;
 }
 
+function PreviewExport({media,projectId,kind,label}) {
+  const urls=previewExportUrls(media,projectId,kind);
+  const source=urls?.source;
+  const [attempt,setAttempt]=useState(0);
+  const [status,setStatus]=useState('checking');
+
+  useEffect(()=>{
+    if(!source) return;
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]);
+    const complete=problem=>{
+      if(controller.signal.aborted) return;
+      if(problem) console.error('[Studio export preview] Local MP4 could not be opened.',{projectId,kind,status:problem.status});
+      setStatus(problem?'error':'loading');
+    };
+    void inspectPreviewMedia([{path:source,kind:'mp4'}],{signal}).then(complete,()=>complete({status:'timed out'}));
+    return ()=>controller.abort();
+  },[source,projectId,kind,attempt]);
+
+  if(!urls) return <p className="job-error" role="alert">This preview is unavailable. Render a new {kind==='draft'?'draft':'alternate format'}.</p>;
+  return <>
+    {!['checking','error'].includes(status)&&<video controls playsInline preload="metadata" src={urls.video} aria-label={label}
+      onLoadedMetadata={()=>setStatus('ready')} onCanPlay={()=>setStatus('ready')} onWaiting={()=>setStatus('buffering')}
+      onError={event=>{
+        console.error('[Studio export preview] Browser could not decode MP4.',{projectId,kind,mediaCode:event.currentTarget.error?.code});
+        setStatus('error');
+      }}/>}
+    {['checking','loading','buffering'].includes(status)&&<p className="muted" role="status">{status==='buffering'?'Buffering picture and sound…':'Opening picture and sound…'}</p>}
+    {status==='error'&&<div className="job-error" role="alert">
+      <p>The {label.toLowerCase()} MP4 could not play. Retry the player or render a new copy.</p>
+      <button type="button" className="subbutton" onClick={()=>{setStatus('checking');setAttempt(value=>value+1);}}>Retry playback</button>
+    </div>}
+    <a className="subbutton" href={urls.video} download={kind+'.mp4'}>Save MP4</a>
+    {urls.subtitles&&<a className="subbutton" href={urls.subtitles} download="subtitles.srt">Save subtitles</a>}
+  </>;
+}
+
 function ReviewExports({project,busy,canRender,finished,onAction}) {
   const [startSeconds,setStartSeconds]=useState('0');
   return <section className="project-sources preview-exports" aria-label={canRender?'Rough cut':'Alternate formats'}>
     {canRender&&<>
       <h2>Rough cut</h2>
       <p className="muted">Play the opening with sound. Check that the first shot draws you in and the picture matches what you hear.</p>
-      {!project.draft&&<button className="subbutton" type="button" disabled={busy} onClick={()=>onAction('draft')}>Render 540p draft</button>}
+      <button className="subbutton" type="button" disabled={busy} onClick={()=>onAction('draft')}>{project.draft?'Render a new 540p draft':'Render 540p draft'}</button>
     </>}
     {finished&&<form className="creation-options" onSubmit={event=>{event.preventDefault();onAction('variant',{startSeconds:Number(startSeconds)});}}>
       {project.format==='long'&&<label>Portrait excerpt starts at (seconds)
@@ -352,11 +390,9 @@ function ReviewExports({project,busy,canRender,finished,onAction}) {
     {(finished?[['draft','Draft'],['variant','Alternate format']]:[['draft','Draft']]).map(([key,label])=>{
       const media=project[key];
       if(!media) return null;
-      return <details key={media.sha256} open={canRender||undefined}>
+      return <details key={media.sha256+':'+media.url} open={canRender||undefined}>
         <summary>{label} · {formatClock(media.seconds)} · {media.width}×{media.height}</summary>
-        <video controls playsInline preload="metadata" src={media.url} aria-label={label}/>
-        <a className="subbutton" href={media.url} download={key+'.mp4'}>Save MP4</a>
-        {media.subtitlesUrl&&<a className="subbutton" href={media.subtitlesUrl} download="subtitles.srt">Save subtitles</a>}
+        <PreviewExport media={media} projectId={project.id} kind={key} label={label}/>
       </details>;
     })}
   </section>;
@@ -388,31 +424,45 @@ function SceneNarration({project,library,busy,onSave}) {
   </details>;
 }
 
-function Packaging({project,busy,onSave,onCopy}) {
+function MetadataField({label,text,onCopy}) {
+  return <div className="metadata-field">
+    <div className="metadata-field-heading"><h3>{label}</h3>
+      <button type="button" className="subbutton" disabled={!text} onClick={()=>onCopy(text)} aria-label={'Copy '+label.toLowerCase()}>
+        <Copy size={15} aria-hidden="true"/>Copy
+      </button>
+    </div>
+    <pre className="copy-text" tabIndex={text?0:undefined}>{text||'Available after preparation.'}</pre>
+  </div>;
+}
+
+function Packaging({project,busy,onSave,onCopy,standalone=false}) {
   const {seo}=project;
   const [title,setTitle]=useState(seo?.title ?? '');
   const [intro,setIntro]=useState(project.metadataEdits?.intro ?? '');
-  const [tab,setTab]=useState('description');
   const editable=project.status==='ready' && !project.youtubeUpload?.receipt?.videoId;
-  const copyText=tab==='description' ? seo?.description : tab==='tags' ? seo?.tags?.join(', ') : seo?.chapters;
   const changed=title.trim()!==seo?.title || intro.trim()!==(project.metadataEdits?.intro ?? '');
-  return <section className="panel workflow-section packaging" aria-labelledby="package-heading">
+  const cover=standalone&&project.export?.files?.thumbnail&&project.export.sha256?
+    '/api/projects/'+project.id+'/download/thumbnail?sha='+encodeURIComponent(project.export.sha256):
+    !project.export?.sha256?previewPlaybackUrl(project.thumbnailUrl):null;
+  return <section className={standalone?'panel workflow-section packaging':'packaging metadata-in-review'} aria-labelledby="package-heading">
     <h2 id="package-heading">YouTube details</h2>
-    <div className="packaging-grid">
-      {project.thumbnailUrl && <figure className="packaging-cover"><div className="thumbnail-box"><img src={project.thumbnailUrl} alt={'Cover featuring ' + projectSubject(project)}/></div><figcaption>Cover preview</figcaption></figure>}
-      <div className="packaging-copy">
-        {editable ? <form className="packaging-form" onSubmit={event=>{event.preventDefault();onSave({title, intro});}}>
-          <label>Title<input required maxLength={100} value={title} onChange={event=>setTitle(event.target.value)}/></label>
-          <label>Description opener <span className="muted">Optional</span><textarea rows={3} maxLength={1000} value={intro} onChange={event=>setIntro(event.target.value)} placeholder="Add a short introduction"/></label>
-          <p className="muted">Your opener appears above the generated description and source credits.</p>
-          <button className="subbutton" type="submit" disabled={busy || !title.trim() || !changed}>Save YouTube details</button>
-        </form> : <div className="packaging-title"><span>Video title</span><strong>{seo?.title || projectSubject(project)}</strong></div>}
-        <details className="project-sources package-text">
-          <summary>Description, tags and chapters</summary>
-          <div className="meta-tabs" aria-label="YouTube metadata">{['description','tags','chapters'].map(item=><button type="button" className={tab===item?'selected':''} aria-pressed={tab===item} key={item} onClick={()=>setTab(item)}>{item}</button>)}
-          <button type="button" className="icon-button copy-meta" disabled={!copyText} onClick={()=>onCopy(copyText)} aria-label={'Copy ' + tab}><Copy size={16} aria-hidden="true"/></button></div>
-          <pre className="copy-text">{copyText || (tab==='chapters' ? 'No chapters for this video.' : 'Available after preparation.')}</pre>
-        </details>
+    <div className={cover?'packaging-grid':undefined}>
+      {cover&&<figure className="packaging-cover"><div className="thumbnail-box"><img src={cover} alt={'Cover featuring '+projectSubject(project)}/></div><figcaption>Cover preview</figcaption></figure>}
+      <div className="metadata-fields">
+        <MetadataField label="Title" text={seo?.title} onCopy={onCopy}/>
+        <MetadataField label="Description" text={seo?.description} onCopy={onCopy}/>
+        <MetadataField label="Search tags" text={seo?.tags?.join(', ')} onCopy={onCopy}/>
+        {seo?.chapters&&<details className="project-sources"><summary>Chapters</summary>
+          <MetadataField label="Chapter timestamps" text={seo.chapters} onCopy={onCopy}/>
+        </details>}
+        {editable&&<details className="project-sources"><summary>Edit title and opening description</summary>
+          <form className="packaging-form" onSubmit={event=>{event.preventDefault();onSave({title, intro});}}>
+            <label>Title<input required maxLength={100} value={title} onChange={event=>setTitle(event.target.value)}/></label>
+            <label>Description opener <span className="muted">Optional</span><textarea rows={3} maxLength={1000} value={intro} onChange={event=>setIntro(event.target.value)} placeholder="Add a short introduction"/></label>
+            <p className="muted">Your opener appears above the generated description and source credits.</p>
+            <button className="subbutton" type="submit" disabled={busy || !title.trim() || !changed}>Save YouTube details</button>
+          </form>
+        </details>}
       </div>
     </div>
   </section>;
@@ -431,7 +481,6 @@ export default function Studio() {
   const [autoPrivate,setAutoPrivate] = useState(false);
   const [autoAudience,setAutoAudience] = useState('');
   const [autoDisclosure,setAutoDisclosure] = useState('');
-  const [previewFirst,setPreviewFirst] = useState(true);
   const [tab,setTab] = useState('queue');
   const [settingsOpen,setSettingsOpen] = useState(false);
   const [busy,setBusy] = useState(false);
@@ -454,7 +503,7 @@ export default function Studio() {
   const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
-  const hasPreview=Boolean(assets&&project?.status!=='preparing'&&
+  const hasPreview=Boolean(assets&&!project?.needsWildlifeReprepare&&project?.status!=='preparing'&&
     !(project?.status==='queued'&&project.lastAction==='prepare')&&
     !(project?.status==='failed'&&project.lastAction==='prepare'));
   const receipt=project?.youtubeUpload?.receipt;
@@ -527,22 +576,22 @@ export default function Studio() {
     setAutoPrivate(false);
     setAutoAudience('');
     setAutoDisclosure('');
-    setPreviewFirst(true);
     setRefineStatus('');
     goTo('create','prompt');
   }
   async function prepare(event) {
     event.preventDefault();
     if(busy || !connected || !prompt.trim()) return;
+    const previewOnly=event.nativeEvent.submitter?.value==='preview';
     await perform(async()=>{
-      const automaticUpload=productionMode==='universal_studio'&&!localRender&&autoPrivate?{
+      const automaticUpload=!previewOnly&&productionMode==='universal_studio'&&!localRender&&autoPrivate?{
         mode:'private',selfDeclaredMadeForKids:autoAudience==='yes',containsSyntheticMedia:autoDisclosure==='yes',
       }:undefined;
       const item=await api('projects',{prompt,format:creatingKidsStory?'long':format,
         sourceMode:creatingKidsStory||localRender?'illustrated':sourceMode,
         productionMode:creatingKidsStory?KIDS_STORY:localRender?'universal_studio':productionMode||undefined,
         ...(localRender?{offline:true}:{}),
-        renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload,brandPresetId});
+        renderAfterPrepare:!previewOnly,openOutput:false,automaticUpload,brandPresetId});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
       await refresh();
@@ -668,13 +717,9 @@ export default function Studio() {
                   <input type="checkbox" checked={offline} onChange={event=>{setOffline(event.target.checked);if(event.target.checked)setAutoPrivate(false);}}/>
                   Use offline illustrations and on-device narration
                 </label>}
-                <label className="terms-check">
-                  <input type="checkbox" checked={previewFirst} disabled={productionMode==='universal_studio'&&autoPrivate} onChange={event=>setPreviewFirst(event.target.checked)}/>
-                  Preview before rendering
-                </label>
                 {productionMode==='universal_studio'&&!localRender && <>
                   <label className="terms-check">
-                    <input type="checkbox" checked={autoPrivate} onChange={event=>{setAutoPrivate(event.target.checked);setPreviewFirst(!event.target.checked);}}/>
+                     <input type="checkbox" checked={autoPrivate} onChange={event=>setAutoPrivate(event.target.checked)}/>
                     Upload privately after media QA
                   </label>
                   {autoPrivate&&<>
@@ -690,7 +735,10 @@ export default function Studio() {
                 </>}
               </div>
             </details>
-            <button className="button-primary workflow-primary" disabled={busy || !prompt.trim() || !connected}>{busy?'Preparing project…':previewFirst?'Build preview':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
+            <div className="workflow-actions create-actions">
+              <button className="button-primary workflow-primary" type="submit" value="render" disabled={busy || !prompt.trim() || !connected}>{busy?'Starting project…':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
+              <button className="subbutton" type="submit" value="preview" disabled={busy || !prompt.trim() || !connected || productionMode==='universal_studio'&&autoPrivate}>Build preview</button>
+            </div>
           </form>
           {!creatingKidsStory&&<details className="project-sources create-more"><summary>Prompt tools</summary>
             <div className="enhance-row">
@@ -706,7 +754,8 @@ export default function Studio() {
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
             <ProjectProgress project={project} busy={busy} onAction={action} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
-            {canRender&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
+            {project?.needsWildlifeReprepare&&!activeStatuses.has(project.status)&&<p className="job-error" role="alert">This older preview used illustrations and narration. Render the project to rebuild it with matching wildlife visuals and the recorded call.</p>}
+            {canRender&&!project?.needsWildlifeReprepare&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
             {canRender && <div className="workflow-actions">
               <button type="button" className="button-primary workflow-primary" data-testid="render-final" disabled={busy}
                 onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final MP4</button>
@@ -726,9 +775,11 @@ export default function Studio() {
                   <Preview key={project.id} project={project} assets={assets}/>
                 </Suspense></div> :
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
-                    ['failed','interrupted'].includes(project.status)?'Preview paused':'Preparing your preview' : 'Choose a project'}</h3></div>}
+                    ['failed','interrupted'].includes(project.status)||project.needsWildlifeReprepare&&!activeStatuses.has(project.status)?'Preview unavailable':'Preparing your preview' : 'Choose a project'}</h3></div>}
               </div>}
             {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':hasPreview?'Remotion preview':activeStatuses.has(project.status)?'Preparing media':'Preview unavailable'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
+            {project?.seo && !project.needsWildlifeReprepare && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
+              project={project} busy={busy} onSave={data=>action('metadata',data)} onCopy={copy}/>}
             {(!project || finished) && <div className="workflow-actions">
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
                 <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button>}
@@ -745,8 +796,6 @@ export default function Studio() {
               onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
           </section>
-          {project?.seo && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
-            project={project} busy={busy} onSave={data=>action('metadata',data)} onCopy={copy}/>}
         </>}
         {screen==='publish' && <>
           <PostingCalendar calendar={snapshot.calendar} projects={snapshot.projects}
@@ -764,6 +813,7 @@ export default function Studio() {
               <button type="button" className="button-primary workflow-primary" onClick={()=>project?goTo('review'):newProject()}>{project?'Go to Review':'Create a project'}<ChevronRight size={17} aria-hidden="true"/></button>
             </div>}
           </section>
+          {project?.seo && (finished||receipt) && <Packaging key={project.id} project={project} busy={busy} onCopy={copy} standalone/>}
           {deliveredProjects.length>0 && <section className="panel workflow-section publish-queue" aria-labelledby="publish-queue-heading">
             <h2 id="publish-queue-heading">Publishing queue</h2>
             {deliveredProjects.map(item=><ProjectRow key={item.id} project={item} selected={item.id===project?.id} onSelect={itemId=>select(itemId,'publish')}/>)}

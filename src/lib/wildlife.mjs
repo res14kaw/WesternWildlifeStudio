@@ -3,6 +3,9 @@ import {matchScore,normalizedName,resolveTaxon} from './taxon.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {UNIVERSAL_STUDIO,withoutFieldAudioSuffix} from './production-mode.mjs';
 import {KIDS_STORY} from './kids-story-mode.mjs';
+import {youtubeMetadata} from './youtube-metadata.mjs';
+import {STUDIO_FPS} from './scene-timing.mjs';
+import {broadcastVisualShots,isVerifiedLocalVisual} from '../video/subject-media.mjs';
 
 export const roster = [
   ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle|eagle|eagles','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
@@ -57,7 +60,8 @@ function readBrief(prompt, requestedFormat) {
   const stripped=locationMatch?raw.slice(0,locationMatch.start)+' '+raw.slice(locationMatch.end):raw;
   const untimed=stripped.replace(min?.[0]??'',' ').replace(sec?.[0]??'',' ').replace(spokenMin?.[0]??'',' ')
     .replace(clock?.[0]??'',' ');
-  const cleanPrompt=untimed.replace(filler,' ');
+  const subjectBrief=withoutFieldAudioSuffix(untimed.replace(/[.!?]+\s*$/u,''));
+  const cleanPrompt=subjectBrief.replace(filler,' ');
   const seasonPhrase=cleanPrompt.match(/\b(?:in\s+|during\s+)(winter|spring|summer|fall|autumn|snowy?)(?=\s|$)/i);
   const sceneSuffix=cleanPrompt.trim().match(/^(.*\S)\s+(winter|spring|summer|fall|autumn|snow|snowy)$/i);
   const setting=(seasonPhrase?.[1]??sceneSuffix?.[2])?.toLowerCase();
@@ -67,7 +71,7 @@ function readBrief(prompt, requestedFormat) {
   const alternative=sceneSuffix?normalizedName(sceneSuffix[1].replace(/\b(based|filmed|recorded|set|in|near|from)\b/gi,' ')):core;
   // Keep biological words in a first lookup candidate. "Singing cisticola"
   // must not become "cisticola" just because singing can also describe audio.
-  const literal=withoutFieldAudioSuffix(normalizedName(untimed.replace(commandWords,' ').replace(seasonPhrase?.[0]??'',' ')
+  const literal=withoutFieldAudioSuffix(normalizedName(subjectBrief.replace(commandWords,' ').replace(seasonPhrase?.[0]??'',' ')
     .replace(/\b(based|filmed|recorded|set|in|near|from)\b/gi,' ')
     .replace(/(?:\s+(?:relaxing|relaxation|calming|soothing|ambient|asmr|footage))+\s*$/i,'')));
   return {raw,location,format,durationSeconds,vibe,season,core,alternative,literal};
@@ -180,10 +184,22 @@ function titleFor(project,assets) {
 }
 
 export function seoFor(project,assets) {
-  const seo=baseSeoFor(project,assets);
+  const scenes=assets.generatedPlan?.scenes;
+  const candidates=[...(assets.clips??[]),...(assets.photos??[])];
+  const prepared=project.productionMode===UNIVERSAL_STUDIO&&scenes?.length&&
+    scenes.every(scene=>scene.sceneId)&&candidates.some(isVerifiedLocalVisual);
+  const used=prepared?new Set(broadcastVisualShots(project,assets,{requireFiles:true}).map(shot=>shot.asset)):null;
+  const publishedAssets=used?{...assets,photos:assets.photos?.filter(asset=>used.has(asset)),clips:assets.clips?.filter(asset=>used.has(asset))}:assets;
+  const seo=baseSeoFor(project,publishedAssets);
   const audio=[...(assets.ownedAudioSources??[]),...(assets.generatedAudio?.ownedNarrationSources??[])];
-  if(audio.length) seo.description+='\n\nImported audio credits\n'+[...new Set(audio.map(asset=>sourceLine(asset)))].join('\n');
-  return seo;
+  if(audio.length) {
+    const credit='Imported audio credits\n'+[...new Set(audio.map(asset=>sourceLine(asset)))].join('\n');
+    if(seo.descriptionParts) seo.descriptionParts.push({text:credit});
+    else seo.description+='\n\n'+credit;
+  }
+  const topic=project.productionMode===KIDS_STORY?project.title:project.species?.common??
+    (assets.generatedPlan?project.primarySubject??project.subject??assets.generatedPlan.title:verifiedSubject(project,publishedAssets));
+  return youtubeMetadata(project,publishedAssets,seo,topic);
 }
 
 function baseSeoFor(project,assets) {
@@ -197,7 +213,7 @@ function baseSeoFor(project,assets) {
       'An original animated story with Pip and Luma and locally generated character voices.'+
         (project.mixSettings?.musicAssetId?' Music supplied by the uploader.':' Music composed in Studio.'),
     ].filter(Boolean).join('\n\n');
-    return {title:project.metadataEdits?.title||title,description,tags:['Pip and Luma','animated story','preschool story'],chapters:''};
+    return {title,description,chapters:''};
   }
   if (assets.generatedPlan) {
     const plan=assets.generatedPlan;
@@ -207,7 +223,7 @@ function baseSeoFor(project,assets) {
       const visuals=assets.photos??[];
       const photos=visuals.filter(asset=>!asset.generated);
       const illustrations=visuals.filter(asset=>asset.generated);
-      const illustratedLabel=plan.fictional?'Animated Story':'Illustrated Video';
+      const illustratedLabel=plan.fictional?'Illustrated Story':'Illustrated Video';
       const sourced=footage.length||photos.length;
       const mediaType=sourced?(assets.generatedAudio?.narration?'Narrated Video':'Original Video'):illustratedLabel;
       const realMedia=[footage.length?'footage':null,photos.length?'photographs':null].filter(Boolean).join(' and ');
@@ -225,12 +241,12 @@ function baseSeoFor(project,assets) {
       const soundtrack=[voices,project.mixSettings?.musicAssetId?'Music supplied by the uploader.':'Music composed in Studio.'].filter(Boolean).join(' ');
       const references=plan.references?.length?'Research\n'+plan.references.map(({title,url,licenseUrl})=>
         title+' — '+url+(licenseUrl?' · '+licenseUrl:'')).join('\n'):'';
-      const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike,references].filter(Boolean).join('\n\n');
-      return {title:project.metadataEdits?.title||(name+' | '+mediaType).slice(0,100),
-        description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
-        tags:[name,mediaType.toLowerCase(),'Quiet Interval'],chapters};
+      const descriptionParts=[{text:project.metadataEdits?.intro},{text:name+' '+treatment+'.'},
+        {text:outline,optional:true},...[soundtrack,...sources,shareAlike,references].map(text=>({text}))];
+      return {title:name+' | '+mediaType,
+        descriptionParts,chapters};
     }
-    const mode=plan.fictional?'Original fictional animation':'Original illustrated video';
+    const mode=plan.fictional?'Original illustrated fiction':'Original illustrated video';
     const audio=assets.generatedAudio?.narration?'Computer-generated narration and an original synthesized score.':'Original synthesized score.';
     const name=plan.title.replace(/[<>]/g,'');
     const outline=plan.scenes.map(scene=>scene.heading).join(' · ');
@@ -239,23 +255,30 @@ function baseSeoFor(project,assets) {
         +(assets.photos.some(photo=>photo.shareAlike)?'\n\nAdaptations of CC BY-SA material keep the source’s stated share-alike license.':'') : '';
     const description=mode+' about '+name+'.\n\n'+outline+'\n\n'+audio
       +(assets.sourceGap?' The soundtrack was generated for this illustration.':'')
-      +credits+'\n\nProduced in Western Wildlife Studio. #IllustratedVideo';
-    return {title:project.metadataEdits?.title || (name+' | '+(plan.fictional?'Animated Story':'Illustrated Video')).slice(0,100),
+      +credits+'\n\nProduced in Western Wildlife Studio.';
+    return {title:name+' | '+(plan.fictional?'Illustrated Story':'Illustrated Video'),
       description:project.metadataEdits?.intro?project.metadataEdits.intro+'\n\n'+description:description,
-      tags:[name,plan.fictional?'animated story':'illustrated video','Quiet Interval'],chapters:''};
+      chapters:''};
   }
   const name=projectSubject(project), location=project.location;
   const call=assets.call;
   const field=assets.fieldShort;
+  const capture=assets.clips?.[0];
+  const sync=assets.synchronizedField;
+  const together=/^[a-f0-9]{64}$/.test(sync?.sourceSha256??'')&&capture?.sha256===sync.sourceSha256&&
+    call?.captureSha256===sync.sourceSha256&&capture.source===call.source;
   const isSpeciesRecording=project.species && call;
   const featured=call || (assets.ambience?.audioRole==='featured' ? assets.ambience : null);
-  const intro=field?`Hear ${name} in a field recording${call.location?' from '+call.location:''}. ${field.clue}`:isSpeciesRecording
+  const usesMusic=assets.ambience?.audioRole==='music';
+  const intro=together?`Hear ${name} in the original sound captured with this footage${capture.location?' in '+capture.location:''}.`+
+    (sync.callLabel?' '+sync.callLabel.replace(/[.!?]+$/u,'')+'.':''):
+    field?`Hear ${name} in a field recording${call.location?' from '+call.location:''}. ${field.clue}`:isSpeciesRecording
     ? (project.format==='short'?'Hear a real '+name.toLowerCase()+' recording and learn one field clue.':
       'A '+formatClock(project.durationSeconds)+' listening session with real '+name.toLowerCase()+' field audio, layered natural ambience and repeating field notes.')
     : featured ? name+' with separately sourced recorded sound. Listen for '+featured.label.toLowerCase()+'.'
     : name+' with '+(assets.ambience?.label || 'separately sourced ambience')+'.'+
-      (project.species ? ' This soundtrack uses environmental sound.' : '');
-  const assetGroups=[
+      (project.species ? (usesMusic?' Music accompanies the wildlife imagery.':' This soundtrack uses environmental sound.') : '');
+  const assetGroups=together?[['Footage and original sound',[capture]]]:[
     [project.species&&call?'Species recording':'Featured sound',[featured].filter(Boolean)],
     [assets.ambience?.audioRole==='music'?'Music':'Ambience',field?.mode==='source-only'?[]:[assets.ambience,assets.background].filter(asset=>asset && asset!==featured)],
     ['Photographs and footage',[...assets.photos,...(assets.clips??[])]],
@@ -263,8 +286,8 @@ function baseSeoFor(project,assets) {
   const all=assetGroups.flatMap(([,records])=>records);
   const credits=assetGroups.filter(([,records])=>records.length).map(([heading,records])=>heading+'\n'+
     [...new Map(records.map(record=>[record.source,record])).values()].map(sourceLine).join('\n')).join('\n\n');
-  const chapters=field?'':project.chapters.map(({seconds,label})=>formatClock(seconds)+' '+label).join('\n');
-  const locationText=location?.requested?'\n\n'+(project.species?'Habitat focus: ':'Requested setting: ')+location.label+
+  const chapters=field||together?'':(project.chapters??[]).map(({seconds,label})=>formatClock(seconds)+' '+label).join('\n');
+  const locationText=!together&&location?.requested?'\n\n'+(project.species?'Habitat focus: ':'Requested setting: ')+location.label+
     (call?'. Recording location: '+(call.location || 'unspecified by the source')+'.':'.'):'';
   const shareAlike=all.some(asset=>asset.shareAlike)?'\n\nAdaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
   const government=all.some(asset=>/public domain/i.test(asset.license) && /(?:National Park Service|NASA|NOAA|U\.S\. Fish and Wildlife)/i.test(asset.provider || asset.credit))
@@ -275,16 +298,17 @@ function baseSeoFor(project,assets) {
       +(scenes.some(asset=>asset.visualMatch==='related-scene') && !scenes.some(asset=>asset.visualMatch==='documented-light-emission') && /^bioluminescen/i.test(name)
         ? ' The sources do not document visible light emission.' : '')
     : '';
-  const topicTag=name.replace(/[^\p{L}\p{N}]/gu,'').slice(0,55);
-  const description=intro+(isSpeciesRecording && project.species.note?'\n\n'+project.species.note:'')+locationText+visualLine
-    +'\n\nPicture and sound were sourced separately. Media was cropped, animated, excerpted or mixed as applicable.'
+  const captureNote=together&&typeof capture.notes==='string'?capture.notes.replace(/^Both picture and sound come from this recording\.\s*/i,''):'';
+  const sourceEdit=together?'The source was excerpted and reframed, and the original audio was level-adjusted.'+
+    (Math.round(project.durationSeconds*STUDIO_FPS)>sync.segmentFrames?' The synchronized excerpt repeats.':'')+
+    (captureNote?' '+captureNote:''):
+    'Picture and sound were sourced separately. Media was cropped, animated, excerpted or mixed as applicable.';
+  const description=intro+(!together&&isSpeciesRecording && project.species.note?'\n\n'+project.species.note:'')+locationText+visualLine
+    +'\n\n'+sourceEdit
     +(field?'\n\nListening clue: '+field.clueSource:'')
-    +(chapters?'\n\n'+chapters:'')+'\n\nSource credits\n'+credits+shareAlike+government+
-    (topicTag?'\n\n#'+topicTag:'\n\n')+' #'+(project.species?'WildlifeSounds':'Soundscape')+' #QuietInterval';
-  const tags=[...new Set([name,name+' sound',project.species?.scientific,project.species?'wildlife sounds':project.primarySubject,
-    !project.species?project.audioContext:null,location?.label,'Quiet Interval'].filter(Boolean))].slice(0,8);
+    +(chapters?'\n\n'+chapters:'')+'\n\nSource credits\n'+credits+shareAlike+government;
   const custom=project.metadataEdits;
-  return {title:custom?.title || titleFor(project,assets),description:custom?.intro ? custom.intro+'\n\n'+description : description,tags,chapters};
+  return {title:titleFor(project,assets),description:custom?.intro ? custom.intro+'\n\n'+description : description,chapters};
 }
 
 export function enhancementPrompt(prompt) {

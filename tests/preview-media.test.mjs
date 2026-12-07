@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {cachedPreviewPath,inspectPreviewMedia,previewMediaChecks,previewPlaybackUrl} from '../src/video/preview-media.mjs';
+import {cachedPreviewPath,inspectPreviewMedia,previewExportUrls,previewMediaChecks,previewPlaybackUrl} from '../src/video/preview-media.mjs';
 
 test('preview paths migrate both old Studio origins and preserve the desktop versus web media routes',()=>{
   const photo='/cache/project/coyote.jpg';
@@ -11,6 +11,26 @@ test('preview paths migrate both old Studio origins and preserve the desktop ver
   assert.equal(cachedPreviewPath('https://media.example'+photo),null);
   assert.equal(cachedPreviewPath('/cache/project/../coyote.jpg'),null);
   assert.equal(cachedPreviewPath('/cache/project/not-a-photo.html'),null);
+});
+
+test('draft and alternate exports bind only to the matching project and use playable web or desktop URLs',()=>{
+  const id='f77e98e4-376e-48d8-a61a-68bcb10784a1';
+  const variant=`/cache/${id}/variant-0da14c15-467c-4f43-b411-e17828836ae0`;
+  const media={url:variant+'.mp4',subtitlesUrl:variant+'.srt'};
+  assert.deepEqual(previewExportUrls(media,id,'variant','studio:'),{source:media.url,video:media.url,subtitles:media.subtitlesUrl});
+  assert.deepEqual(previewExportUrls(media,id,'variant','http:'),{
+    source:media.url,video:media.url.replace('/cache/','/api/media/'),subtitles:media.subtitlesUrl.replace('/cache/','/api/media/'),
+  });
+  assert.equal(previewExportUrls(media,id,'draft','studio:'),null);
+  assert.equal(previewExportUrls(media,'another-project','variant','studio:'),null);
+  assert.equal(previewExportUrls({...media,subtitlesUrl:'/cache/other.srt'},id,'variant','studio:').subtitles,null);
+});
+
+test('a rendered preview rejects a non-MP4 response that would fail in the browser',async()=>{
+  const checks=[{path:'/cache/project/preview.mp4',kind:'mp4'}];
+  const fetcher=type=>async()=>new Response(null,{headers:{'Content-Type':type,'Content-Length':'1200'}});
+  assert.equal(await inspectPreviewMedia(checks,{fetcher:fetcher('video/mp4'),protocol:'http:'}),null);
+  assert.deepEqual(await inspectPreviewMedia(checks,{fetcher:fetcher('text/html'),protocol:'http:'}),{kind:'mp4',status:200,typeValid:false});
 });
 
 test('the wildlife preview requires both a visual and the prepared soundtrack',()=>{

@@ -55,7 +55,7 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       }
       if(project&&segments.length===3) {
         if(offline&&segments[2]==='retry-upload') return unavailable();
-        const request=offline&&['retry','reprepare'].includes(segments[2])?{...input,localOnly:true}:input;
+        const request=offline&&['retry','reprepare','render','resume-render'].includes(segments[2])?{...input,localOnly:true}:input;
         return projectAction(project,segments[2],request);
       }
     }

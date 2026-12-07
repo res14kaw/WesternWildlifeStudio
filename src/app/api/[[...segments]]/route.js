@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const dispatch=createStudioRequests();
 const origins = new Set(['http://localhost:3456','http://127.0.0.1:3456','http://[::1]:3456']);
 const hosts = new Set(['localhost:3456','127.0.0.1:3456','[::1]:3456']);
-const types = {jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', avif:'image/avif', m4a:'audio/mp4', wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', ogv:'video/ogg', mp4:'video/mp4', webm:'video/webm'};
+const types = {jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', avif:'image/avif', m4a:'audio/mp4', wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', ogv:'video/ogg', mp4:'video/mp4', webm:'video/webm', srt:'application/x-subrip; charset=utf-8'};
 const json = (object, status = 200) => Response.json(object,{status,headers:{'Cache-Control':'no-store'}});
 
 async function mediaResponse(request,file,options) {
@@ -39,8 +39,10 @@ async function mediaResponse(request,file,options) {
 
 async function assetResponse(request, segments) {
   const filename = segments.at(-1) || '';
-  const type = types[filename.split('.').at(-1).toLowerCase()];
-  if (!type || !segments.every(part => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part))) return new Response(null,{status:404});
+  const extension = filename.split('.').at(-1).toLowerCase();
+  const type = types[extension];
+  if (!type || !segments.every(part => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part)) ||
+      (extension==='srt'&&!/^variant-[a-f0-9-]{36}\.srt$/i.test(filename))) return new Response(null,{status:404});
   const file = path.join(process.cwd(),'public/cache',...segments);
   return mediaResponse(request,file,{'Content-Type':type,'Access-Control-Allow-Origin':'*','Cache-Control':'public,max-age=86400'});
 }

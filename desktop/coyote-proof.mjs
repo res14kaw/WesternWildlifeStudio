@@ -4,9 +4,10 @@ import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 
-const prompt='Create a 42-second Coyote Short in California.';
+const legacyPrompt='Create a 42-second Coyote Short in California.';
+const prompt='Create a 42-second Coyote Short in California with synchronized animal calls.';
 
-async function interact(phase,{prompt,id,sha256}={}) {
+async function interact(phase,{prompt,id,sha256,previewOnly,expectedMetadata}={}) {
   const waitFor=async (description,check)=>{
     for(let attempt=0;attempt<150;attempt++) {
       const previewError=document.querySelector('[data-testid="remotion-preview-error"]');
@@ -28,7 +29,8 @@ async function interact(phase,{prompt,id,sha256}={}) {
     const field=await waitFor('the Create prompt',()=>document.querySelector('#prompt'));
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,prompt);
     field.dispatchEvent(new Event('input',{bubbles:true}));
-    (await waitFor('an enabled preview button',()=>button('Build preview'))).click();
+    const label=previewOnly?'Build preview':'Create video';
+    (await waitFor('an enabled '+label+' button',()=>button(label))).click();
     return;
   }
 
@@ -57,14 +59,20 @@ async function interact(phase,{prompt,id,sha256}={}) {
     return playback;
   }
 
-  if(phase==='render') {
-    (await waitFor('an enabled final render button',()=>document.querySelector('[data-testid="render-final"]:enabled'))).click();
-    return;
-  }
-
   const player=await waitFor('the exact Final Review player',()=>document.querySelector('[data-testid="final-review-player"]'));
   await waitFor('downloaded MP4 metadata',()=>player.readyState>=1);
   if(new URL(player.src).searchParams.get('sha')!==sha256) throw new Error('Final Review opened a different export revision.');
+  const copies=[];
+  if(expectedMetadata) {
+    const section=await waitFor('the YouTube details next to the player',()=>document.querySelector('section[aria-labelledby="package-heading"]'));
+    for(const [label,text] of Object.entries(expectedMetadata)) {
+      const copy=await waitFor('the Copy '+label+' control',()=>section.querySelector('button[aria-label="Copy '+label+'"]:enabled'));
+      if(copy.closest('.metadata-field')?.querySelector('pre')?.textContent!==text) {
+        throw new Error('The visible '+label+' is different from the final export metadata.');
+      }
+      copies.push(label);
+    }
+  }
   const jump=async seconds=>{
     player.currentTime=seconds;
     await waitFor('an exact seek to '+seconds+' seconds',()=>!player.seeking&&player.readyState>=2&&Math.abs(player.currentTime-seconds)<.3);
@@ -87,63 +95,106 @@ async function interact(phase,{prompt,id,sha256}={}) {
     if(colors.size<12||nonBlackFraction<.15) throw new Error('The exact MP4 contains a blank or nearly black sampled frame.');
     return {time:player.currentTime,colors:colors.size,nonBlackFraction,png:canvas.toDataURL('image/png').split(',')[1]};
   };
-  await jump(.75);
-  const opening=capture();
-  await jump(player.duration/2);
-  const midpoint=capture();
-  const from=player.currentTime;
-  await player.play();
-  await waitFor('actual MP4 playback after seeking',()=>clock(player)>from+.5);
-  const report={width:player.videoWidth,height:player.videoHeight,duration:player.duration,
-    advancedSeconds:player.currentTime-from,decodedVideoFrames:player.getVideoPlaybackQuality().totalVideoFrames,
-    decodedAudioBytes:player.webkitAudioDecodedByteCount??null,opening,midpoint};
-  player.pause();
-  return report;
+  const review=document.querySelector('[data-testid="final-review"]');
+  const playWithSound=expectedMetadata?await waitFor('Play with sound',()=>button('Play with sound',review)):button('Play with sound',review);
+  const sample=async seconds=>{
+    await jump(seconds);
+    const picture=capture();
+    const from=player.currentTime;
+    if(playWithSound) {
+      player.muted=true;
+      player.volume=0;
+      playWithSound.click();
+    } else await player.play();
+    await waitFor('unmuted MP4 playback after seeking',()=>!player.muted&&player.volume>0&&clock(player)>from+.5);
+    const advancedSeconds=player.currentTime-from;
+    player.pause();
+    return {...picture,advancedSeconds};
+  };
+  const opening=await sample(.75);
+  const midpoint=await sample(player.duration/2);
+  return {width:player.videoWidth,height:player.videoHeight,duration:player.duration,
+    advancedSeconds:midpoint.advancedSeconds,decodedVideoFrames:player.getVideoPlaybackQuality().totalVideoFrames,
+    decodedAudioBytes:player.webkitAudioDecodedByteCount??null,unmuted:!player.muted&&player.volume>0,
+    usedPlayWithSound:Boolean(playWithSound),copies,opening,midpoint};
 }
 
-async function waitForProject(call,match,status,minutes) {
+async function waitForProject(call,match,stage,minutes,ready=project=>project?.status===stage) {
   const end=Date.now()+minutes*60_000;
   let project;
   while(Date.now()<end) {
     project=(await call('studio')).projects.find(match);
-    if(project?.status===status) return project;
     if(['failed','interrupted'].includes(project?.status)) {
       throw new Error(project.error||project.message||'Coyote production stopped.');
     }
+    if(ready(project)) return project;
     await wait(1500);
   }
-  throw new Error('The Coyote project did not reach '+status+' in '+minutes+' minutes. '+(project?.message??''));
+  throw new Error('The Coyote project did not reach '+stage+' in '+minutes+' minutes. '+(project?.message??''));
+}
+
+function verifySynchronizedSource({assets,requiresSynchronizedWildlife}) {
+  const field=assets.synchronizedField;
+  const clip=assets.clips.find(candidate=>candidate.sha256===field?.sourceSha256);
+  const call=assets.call;
+  if(!requiresSynchronizedWildlife||field?.version!==1||!clip?.url||clip.source!==field.source||call.source!==field.source||
+    clip.license!==call.license||clip.location!==call.location||!/California/i.test(field.location??'')||
+    !/^[a-f0-9]{64}$/.test(clip.sha256)||!/^[a-f0-9]{64}$/.test(call.sha256)||clip.sha256===call.sha256||
+    !/^[a-f0-9]{64}$/.test(field.mixSha256??'')||!Number.isInteger(field.segmentFrames)||field.segmentFrames<=0||
+    !(field.callOnsetSeconds>=0&&field.callOnsetSeconds<1)) {
+    throw new Error('The Coyote visual and retained call do not identify the same verified California capture.');
+  }
+  return {field,clipSha256:clip.sha256,callSha256:call.sha256};
+}
+
+function verifyMetadata(seo) {
+  const {title,description,hashtags,tags}=seo??{};
+  const tagsLength=tags?.map(tag=>tag.includes(' ')?'"'+tag+'"':tag).join(',').length;
+  const hashtagLine=description?.trimEnd().split('\n').at(-1);
+  if(!title||[...title].length>=60||!Array.isArray(hashtags)||hashtags.length<4||hashtags.length>5||
+    hashtagLine!==hashtags.join(' ')||!hashtags.every(tag=>/^#[\p{L}\d]+$/u.test(tag))||
+    !Array.isArray(tags)||tags.length<12||tags.length>15||tagsLength>500||
+    !hashtags.some(tag=>/^#coyote/i.test(tag))||!tags.some(tag=>/coyote/i.test(tag))) {
+    throw new Error('The Coyote output is missing its generated YouTube title, hashtags or search tags.');
+  }
+  return {title,description,hashtags,tags};
 }
 
 export async function verifyCoyoteWorkspace({evaluate,call,projects,mode,proofFile}) {
   const reviewOnly=mode==='coyote-review';
-  if(reviewOnly?(projects.length!==1||projects[0].prompt!==prompt||projects[0].status!=='finished'):projects.length>0) {
+  const previewOnly=mode==='coyote-preview';
+  if(reviewOnly?(projects.length!==1||![legacyPrompt,prompt].includes(projects[0].prompt)||projects[0].status!=='finished'):projects.length>0) {
     throw new Error(reviewOnly?'The Coyote review proof needs the completed isolated Coyote proof project.':
       'The Coyote proof requires a fresh separate Studio library with no projects.');
   }
   const inApp=(phase,props)=>evaluate('('+interact.toString()+')('+JSON.stringify(phase)+','+JSON.stringify(props??{})+')');
-  if(!reviewOnly) await inApp('create',{prompt});
-  const prepared=reviewOnly?projects[0]:await waitForProject(call,item=>item.prompt===prompt,'ready',12);
+  if(!reviewOnly) await inApp('create',{prompt,previewOnly});
+  const prepared=reviewOnly?projects[0]:await waitForProject(call,item=>item.prompt===prompt,previewOnly?'ready':'prepared',12,
+    project=>previewOnly?project?.status==='ready':Boolean(project?.assets?.synchronizedField));
   const {assets,species}=prepared;
   if(prepared.productionMode!=='wildlife_youtube'||species?.scientific!=='Canis latrans'||prepared.durationSeconds!==42||
     !assets?.call?.url||!assets.call.license||!assets.call.source||!assets.mixUrl||
     !assets.photos.length&&!assets.clips.length||assets.photos.some(photo=>photo.generated)||assets.generatedPlan) {
     throw new Error('The automatic Coyote prompt did not resolve to the authentic call and local wildlife visuals.');
   }
-  const result={projectId:prepared.id,productionMode:prepared.productionMode,subject:species.scientific,
+  const strict=prepared.prompt===prompt;
+  const synchronized=strict?verifySynchronizedSource(prepared):null;
+  const seo=strict?verifyMetadata(prepared.seo):null;
+  const result={projectId:prepared.id,prompt:prepared.prompt,productionMode:prepared.productionMode,subject:species.scientific,
     photos:assets.photos.length,clips:assets.clips.length,call:{source:assets.call.source,license:assets.call.license}};
+  if(synchronized) Object.assign(result,{synchronized,metadata:seo});
   if(reviewOnly) {
     await inApp('open',{id:prepared.id});
-  } else {
+  } else if(previewOnly) {
     const preview=await inApp('preview');
     if(!preview.mediaUrl.startsWith('studio://app/cache/')||!preview.audioUrl.startsWith('studio://app/cache/')||
       preview.audioDuration<41||preview.decodedAudioBytes===0) {
       throw new Error('The desktop Remotion preview did not decode the verified local picture and sound.');
     }
     result.preview=preview;
-    if(mode==='coyote-preview') return result;
-    await writeFile(proofFile+'.preview.json',JSON.stringify(result,null,2)+'\n');
-    await inApp('render');
+    return result;
+  } else {
+    await writeFile(proofFile+'.prepared.json',JSON.stringify(result,null,2)+'\n');
   }
   const finished=reviewOnly?prepared:await waitForProject(call,item=>item.id===prepared.id,'finished',25);
   const final=finished.export;
@@ -151,12 +202,22 @@ export async function verifyCoyoteWorkspace({evaluate,call,projects,mode,proofFi
     !final.fullDecode||!finished.mediaQa?.passed||finished.mediaQa.sha256!==final.sha256||finished.youtubeUpload?.receipt?.videoId) {
     throw new Error('The Coyote export failed the exact Remotion and media QA checks.');
   }
+  if(strict&&(!final.synchronizedField||final.synchronizedField.sourceSha256!==synchronized.clipSha256||
+    final.synchronizedField.mixSha256!==synchronized.field.mixSha256||
+    !final.sources?.some(source=>source.kind==='clip'&&source.sha256===synchronized.clipSha256)||
+    !final.sources?.some(source=>source.kind==='call'&&source.sha256===synchronized.callSha256))) {
+    throw new Error('The exact Remotion receipt lost the verified synchronized visual or audio source.');
+  }
   const hash=createHash('sha256');
   for await(const chunk of createReadStream(final.files.video)) hash.update(chunk);
   if(hash.digest('hex')!==final.sha256) throw new Error('The exported file does not match its saved SHA-256.');
-  const playback=await inApp('final',{sha256:final.sha256});
+  if(strict&&final.title!==seo.title) throw new Error('The saved YouTube title disagrees with the reviewed project.');
+  const playback=await inApp('final',{sha256:final.sha256,expectedMetadata:strict?{
+    title:seo.title,description:seo.description,'search tags':seo.tags.join(', '),
+  }:null});
   if(playback.width!==1080||playback.height!==1920||Math.abs(playback.duration-42)>.1||
-    !playback.decodedVideoFrames||playback.decodedAudioBytes===0) {
+    !playback.decodedVideoFrames||playback.decodedAudioBytes===0||!playback.unmuted||
+    strict&&(!playback.usedPlayWithSound||playback.copies.length!==3)) {
     throw new Error('The installed Final Review player did not decode the exact audiovisual export.');
   }
   for(const sample of ['opening','midpoint']) {

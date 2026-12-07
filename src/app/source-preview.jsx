@@ -34,7 +34,7 @@ function SourceVisual({item}) {
   return <div className="source-preview-visual">
     {failed?<p className="source-preview-notice" role="alert" data-testid="source-preview-error">The cached visual could not be opened.</p>:
       item.visual==='video'?<video data-source-preview-asset="video" src={safeUrl+seekFragment(item.sourceStart,item.sourceEnd)}
-        preload="metadata" controls muted playsInline aria-label={item.asset.label||item.type} onError={reportFailure}/>:
+        preload="metadata" controls playsInline aria-label={item.asset.label||item.type} onError={reportFailure}/>:
         <img data-source-preview-asset="image" src={safeUrl} alt={item.asset.label||item.type} loading="lazy" onError={reportFailure}/>}
     <div>
       <strong>{item.type}</strong>

@@ -144,6 +144,7 @@
 .portrait .rendered-player { width: min(100%, 32dvh, 292px); aspect-ratio: 9/16; }
 .wide .rendered-player { aspect-ratio: 16/9; }
 .workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px 13px; }
+.create-actions { padding-block: 0; }
 .review-screen .plan-tag dt, .review-screen .plan-source { font-size: 12px; }
 .review-screen .plan-tag dd { font-size: 13px; }
 .preview-exports { display: grid; gap: 12px; }
@@ -153,12 +154,17 @@
 .packaging-grid { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); gap: 16px; margin-top: 13px; }
 .packaging-cover { margin: 0; }
 .packaging-cover figcaption { margin-top: 5px; color: var(--muted); font-size: 13px; }
-.packaging-copy { min-width: 0; }
-.packaging-form { display: grid; gap: 10px; }
-.packaging-form label, .packaging-title { display: grid; gap: 5px; }
-.packaging-form label span, .packaging-form p, .packaging-title span { color: var(--muted); font-size: 13px; }
+.packaging-form, .metadata-fields { display: grid; gap: 10px; }
+.metadata-fields { min-width: 0; }
+.metadata-in-review { border-top: 1px solid var(--line); margin-block: 14px; padding-top: 16px; }
+.metadata-fields > .metadata-field { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.metadata-field-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.metadata-field-heading > h3 { margin: 0; }
+.metadata-field-heading > .subbutton { gap: 5px; }
+.metadata-field .copy-text { height: auto; max-height: 210px; margin-block: 6px 0; padding: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.packaging-form label { display: grid; gap: 5px; }
+.packaging-form label span, .packaging-form p { color: var(--muted); font-size: 13px; }
 .packaging-form .subbutton { justify-self: start; }
-.package-text .copy-text { height: auto; max-height: 210px; font-size: 13px; }
 .publish-screen > .upload-panel { border-top: 0; padding-block: 0; margin-top: 0; }
 .workflow-studio .youtube-receipt { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #202d24; }
 .workflow-studio .youtube-receipt .text-button { min-height: 36px; padding-inline: 5px; font-size: 13px; }

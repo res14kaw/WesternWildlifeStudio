@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -10,6 +10,7 @@ import {isMissingSource,productionChoice,sourceMatchError,UNIVERSAL_STUDIO} from
 import {illustrationArtwork} from './local-illustration.mjs';
 import {configuredLocalComfyUI} from './local-comfyui.mjs';
 import {clipWindow} from '../video/subject-media.mjs';
+import {synchronizedFieldSource} from './synchronized-field.mjs';
 
 const exec = promisify(execFile);
 const userAgent = 'WesternWildlifeStudio/1.0 (local wildlife media editor; commercial reuse and attribution)';
@@ -769,8 +770,10 @@ async function maybeSeed(source) {
   // Reuse the creator's existing verified source when the original working archive is available.
   const archivePath = process.env.WWS_VERIFIED_MEDIA_DIR;
   if (!archivePath) return null;
-  if (source.expectedHash !== eaglePhoto.expectedHash) return null;
-  const bytes = await readFile(join(archivePath, 'bald-eagle-original.jpg')).catch(() => null);
+  const filename=source.expectedHash===eaglePhoto.expectedHash?'bald-eagle-original.jpg':
+    source.expectedHash===synchronizedFieldSource({scientific:'Canis latrans'}).expectedHash?'coyote-yelping-commons-original.webm':null;
+  if(!filename) return null;
+  const bytes = await readFile(join(archivePath,filename)).catch(() => null);
   return bytes && sha256(bytes) === source.expectedHash ? bytes : null;
 }
 
@@ -783,7 +786,7 @@ async function buildAsset(source, kind, context, id) {
     const info = await stat(path);
     const geometryIsCurrent=!context.broadcast||!broadcastVisualRejection(saved.width,saved.height,context.archivalVisual);
     if (!isNoncommercialBaldEagleTrack(saved) && geometryIsCurrent && info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes &&
-        sha256(await readFile(path)) === saved.sha256) {
+        (!source.expectedHash || saved.sha256 === source.expectedHash) && sha256(await readFile(path)) === saved.sha256) {
       return {...saved,...source,...(context.broadcast?{
         width:saved.width,height:saved.height,duration:saved.duration,bytes:saved.bytes,
       }:{}),path,url:'/cache/'+saved.file};
@@ -1265,11 +1268,63 @@ async function prepareOpenAssets(project, settings, options, context) {
   return result;
 }
 
+async function sameCaptureAudio(clip,context) {
+  const temporary=join(context.directory,'.extract-'+randomUUID()+'.flac');
+  try {
+    await exec(context.ffmpeg,['-nostdin','-v','error','-xerror','-i',clip.path,'-vn','-map','0:a:0',
+      '-af','aresample=48000:first_pts=0','-c:a','flac',temporary],{windowsHide:true,timeout:25000});
+    const bytes=await readFile(temporary);
+    if(bytes.length<10000) throw new Error('The original clip has no usable soundtrack.');
+    const digest=sha256(bytes);
+    const file='sync-audio-'+digest.slice(0,24)+'.flac';
+    const path=join(context.directory,file);
+    await writeFile(path,bytes,{flag:'wx'}).catch(async error=>{
+      if(error.code!=='EEXIST'||sha256(await readFile(path))!==digest) throw error;
+    });
+    return {...clip,kind:'call',path,file,url:'/cache/'+file,sha256:digest,bytes:bytes.length,captureSha256:clip.sha256};
+  } finally {
+    await rm(temporary,{force:true});
+  }
+}
+
+function matchesCaptureArea(source,scope) {
+  if(!scope.requested) return true;
+  const score=placeScore(source,scope);
+  if(scopeCategories.test(scope.label)&&!scope.state) {
+    if(/^Western /i.test(scope.label)) return westernStates.test(source.location);
+    return /^(?:North America|Worldwide|Global)$/i.test(scope.label);
+  }
+  const precise=scope.label&&folded(scope.label)!==folded(scope.state)&&folded(scope.label)!==folded(scope.country)&&
+    !(/^United States|^US(?:A)?$/i.test(scope.label));
+  return score>=(precise?130:scope.state?100:25);
+}
+
 export async function prepareAssets(project, settings = {}, options = {}) {
   const root=options.root ?? process.cwd();
   const context={directory:join(root,'public','cache'),ffmpeg:options.ffmpeg ?? 'ffmpeg',ffprobe:options.ffprobe ?? 'ffprobe'};
   await mkdir(context.directory,{recursive:true});
   if(project.productionMode===UNIVERSAL_STUDIO) return prepareBroadcastVisuals(project,settings,context,options);
+  const capture=synchronizedFieldSource(project.species);
+  const mayUseCapture=capture&&(project.requiresSynchronizedWildlife||project.format==='short'&&project.requiresSubjectAudio);
+  if(project.requiresSynchronizedWildlife||mayUseCapture) {
+    const scoped=project.species?scopeFor(project):null;
+    if(capture&&scoped&&matchesCaptureArea(capture,scoped)) {
+      options.emit?.('Checking licensed footage with its original recorded sound');
+      try {
+        const clip=describeProvenance(await cacheAsset(capture,'clip',context),scoped);
+        const call=await sameCaptureAudio(clip,context);
+        return {photos:[],clips:[clip],call,ambience:null,alternates:[]};
+      } catch(error) {
+        if(project.requiresSynchronizedWildlife) throw sourceMatchError('The verified synchronized source could not be opened: '+
+          String(error.code??error.message).split('\n')[0].slice(0,180));
+        options.emit?.('The same-recording footage is temporarily unavailable. Checking independent licensed sources');
+      }
+    } else if(project.requiresSynchronizedWildlife) {
+      throw sourceMatchError('No verified same-recording footage and call matched '+
+        (project.species?.common??project.primarySubject??project.subject)+(scoped?.requested?' in '+scoped.label:'')+
+        '. Choose a different species or remove the same-recording requirement to use separately credited sources.');
+    }
+  }
   if(!project.species) return prepareOpenAssets(project,settings,options,context);
   const parsedSpecies = project.species;
   const species = parsedSpecies?.common === 'Grizzly Bear' && parsedSpecies.scientific === 'Ursus arctos'

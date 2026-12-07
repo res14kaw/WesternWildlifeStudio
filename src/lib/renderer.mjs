@@ -93,7 +93,8 @@ function renderingProps(project) {
   return {brandStyle:project.brandStyle,project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
     watermark,coverTitle,coverSide,...(productionMode==='universal_studio'&&frameRate?{frameRate}:{}),
     ...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
-    assets:{photos,clips,call,ambience,waveform:project.assets.waveform,fieldShort:project.assets.fieldShort,...generated}};
+    assets:{photos,clips,call,ambience,waveform:project.assets.waveform,fieldShort:project.assets.fieldShort,
+      synchronizedField:project.assets.synchronizedField,...generated}};
 }
 
 async function verifiedRenderProps(project) {
@@ -103,6 +104,17 @@ async function verifiedRenderProps(project) {
     const file=path.join(root,'public',url.slice(1));
     if(!url.startsWith('/cache/'+project.id+'/')||!/^[a-f0-9]{64}\.(?:jpg|png)$/.test(path.basename(file))||
        await fileDigest(file)!==project.brandStyle.logoSha256) throw new Error('The imported logo has changed. Re-select the original preset.');
+  }
+  const field=props.assets?.synchronizedField;
+  if(field) {
+    const clip=props.assets.clips.find(item=>item.sha256===field.sourceSha256);
+    const relative=clip&&localVisualPath(clip.url);
+    if(!relative||await fileDigest(path.join(root,'public/cache',relative))!==field.sourceSha256||
+       !project.mixPath||await fileDigest(project.mixPath)!==field.mixSha256) {
+      throw new Error('The verified footage or its synchronized soundtrack has changed. Prepare the project again.');
+    }
+  } else if(project.requiresSynchronizedWildlife&&project.productionMode==='wildlife_youtube') {
+    throw new Error('Prepare verified footage with its original audio before rendering this request.');
   }
   if(project.productionMode!=='universal_studio') return props;
   const scenes=props.assets.generatedPlan?.scenes;
@@ -144,7 +156,10 @@ function mediaScope(render) {
 
 function localMediaUrl(register,value) {
   const url=new URL(normalizeCacheUrl(value),origin);
-  if(!register) return url.href;
+  if(!register) {
+    if(url.origin===origin&&url.pathname.startsWith('/cache/')) url.pathname='/api/media/'+url.pathname.slice('/cache/'.length);
+    return url.href;
+  }
   if(url.origin!==origin||url.search||url.hash||!url.pathname.startsWith('/cache/')) {
     throw new Error('This render needs verified media from the local project cache.');
   }
@@ -152,7 +167,6 @@ function localMediaUrl(register,value) {
 }
 
 function bindDesktopMedia(props,register) {
-  if(!register) return props;
   const brandStyle=props.brandStyle?.logoUrl?{...props.brandStyle,logoUrl:localMediaUrl(register,props.brandStyle.logoUrl)}:props.brandStyle;
   if(!props.assets) return {...props,brandStyle};
   const {photos,clips,call,ambience,generatedPlan}=props.assets;
@@ -626,7 +640,7 @@ export async function exportProject(project,work,emit,signal) {
   emit(90,'Checking every frame and measuring the encoded audio');
   const verified=await mediaReceipt(temp,project);
   signal?.throwIfAborted();
-  const sourceOnly=project.assets.fieldShort?.mode==='source-only';
+  const sourceOnly=project.assets.fieldShort?.mode==='source-only'||Boolean(project.assets.synchronizedField);
   const universalExports=process.env.WWS_EXPORTS_DIR
     ?path.resolve(/*turbopackIgnore: true*/ process.env.WWS_EXPORTS_DIR)
     :path.join(root,'exports');
@@ -647,6 +661,7 @@ export async function exportProject(project,work,emit,signal) {
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
     ...(project.assets.fieldShort?{fieldShort:project.assets.fieldShort}:{}),
+    ...(project.assets.synchronizedField?{synchronizedField:project.assets.synchronizedField}:{}),
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast?broadcast.plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),

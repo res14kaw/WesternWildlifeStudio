@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {YOUTUBE_CALLBACK_URL,YOUTUBE_CHANNEL_ID,createYoutubeConnector} from '../src/lib/youtube.mjs';
+import {parsePrompt,seoFor} from '../src/lib/wildlife.mjs';
 
 const syntheticClient = {installed:{
   client_id:'synthetic.apps.googleusercontent.com',client_secret:'SYNTHETIC_TEST_ONLY',
@@ -101,6 +102,7 @@ function mockGoogle(){
     throw Error('Unexpected connector request '+target);
   };
   return {store,api,inserts:()=>inserts,putCalls:()=>putCalls,mediaSends:()=>mediaSends,thumbnails:()=>thumbnails,
+    snippet:()=>structuredClone(resource?.snippet),
     visibilityWrites:()=>visibilityWrites,setRemoteStatus:status=>{resource.status={...resource.status,...status};},
     setPublishedAt:value=>{resource.snippet.publishedAt=value;},
     setVisibilityDisclosureEcho:value=>{visibilityDisclosureEcho=value;},
@@ -150,6 +152,34 @@ test('OAuth requires the right state and the exact Wild Calls of North America c
   assert.equal(state.state,'consent-required');
   assert.equal(state.connected,false);
   assert.equal(google.inserts(),0);
+});
+
+test('the actual upload request preserves all fields from the generated Short package',async()=>{
+  const google=mockGoogle();
+  const {connector,permission}=await connect(google);
+  await permission();
+  const seo=seoFor(parsePrompt('Coyote','short'),{photos:[],call:{label:'Coyote yelping',
+    location:'San Jose, California',credit:'Recordist',license:'CC BY 2.0',source:'https://example.org/field#license'}});
+  await fixture(async input=>{
+    const receipt=await connector.uploadYoutube({...input,title:seo.title,description:seo.description,tags:seo.tags});
+    assert.equal(receipt.visibility,'private');
+    const {title,description,tags}=google.snippet();
+    assert.equal(title,seo.title);
+    assert.equal(description,seo.description);
+    assert.deepEqual(tags,seo.tags);
+    assert.equal((description.match(/#Shorts\b/g)??[]).length,1);
+    assert.equal(google.inserts(),1);
+  });
+});
+
+test('overlong required description credits block an upload before network writes',async()=>{
+  const google=mockGoogle();
+  const connector=createYoutubeConnector({fetch:google.api,store:google.store});
+  await fixture(async input=>{
+    await assert.rejects(connector.uploadYoutube({...input,description:'Owner notes. https://example.org/source?credit='+ '名'.repeat(1800)}),
+      /5,000-byte limit.*without removing any required credit.*local export is available/);
+    assert.equal(google.inserts(),0);
+  });
 });
 
 test('authorizes, resumes a partial upload, attaches a thumbnail, then schedules the existing ID once',async ()=>{

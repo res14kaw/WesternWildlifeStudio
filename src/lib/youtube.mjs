@@ -5,6 +5,7 @@ import {copyFile, mkdir, open, readFile, rename, rm, stat, writeFile} from 'node
 import path from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {runPythonYoutubeUpload} from './youtube-python.mjs';
+import {YOUTUBE_DESCRIPTION_LIMIT,YOUTUBE_TAG_LIMIT,youtubeTagBytes} from './youtube-metadata.mjs';
 
 export const YOUTUBE_CHANNEL_ID = 'UC0ylLr49b5EY8PB3Zy5uybg';
 export const YOUTUBE_CALLBACK_URL = 'http://127.0.0.1:3456/api/youtube/callback';
@@ -189,14 +190,14 @@ function metadataFor(input) {
   let description=typeof input.description==='string'?input.description.replace(/\r\n?/g,'\n').trim():'';
   if(!title||[...title].length>100||/[<>\r\n]/.test(title)) throw fail('The YouTube title must be 1–100 characters on one line.');
   if(input.format==='short'&&!/(?:^|\s)#shorts\b/i.test(description)) description+=(description?'\n\n':'')+'#Shorts';
-  if(Buffer.byteLength(description,'utf8')>5000||/[<>]/.test(description)){
-    throw fail('The description exceeds YouTube’s 5,000-byte limit or contains unsupported angle brackets.');
-  }
+  if(Buffer.byteLength(description,'utf8')>YOUTUBE_DESCRIPTION_LIMIT)
+    throw fail('This description exceeds YouTube’s 5,000-byte limit. Shorten your opener or use fewer sources without removing any required credit. The local export is available.');
+  if(/[<>]/.test(description)) throw fail('The YouTube description cannot contain angle brackets.');
   if(input.tags!==undefined&&!Array.isArray(input.tags)) throw fail('YouTube tags must be an array.');
   const selected=(input.tags ?? []).filter(tag=>typeof tag==='string').map(tag=>tag.trim()).filter(Boolean);
   if(input.format==='short'&&!selected.some(tag=>tag.toLowerCase()==='shorts')) selected.push('Shorts');
   const tags=[...new Map(selected.map(tag=>[tag.toLowerCase(),tag])).values()];
-  if(tags.join(',').length+tags.filter(tag=>/\s/.test(tag)).length*2>500||tags.some(tag=>/[<>\r\n]/.test(tag))){
+  if(youtubeTagBytes(tags)>YOUTUBE_TAG_LIMIT||tags.some(tag=>/[<>\r\n]/.test(tag))){
     throw fail('YouTube tags exceed the 500-character limit or contain unsupported characters.');
   }
   const categoryId=String(input.categoryId ?? '15');

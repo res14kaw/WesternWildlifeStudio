@@ -212,6 +212,7 @@ function ShortCopy({project, assets, visual, frame, durationInFrames, fps}) {
 }
 
 export function WildlifeShort({project, assets, playAudio = true}) {
+  if (assets?.synchronizedField) return <SynchronizedField project={project} assets={assets} playAudio={playAudio}/>;
   if (assets?.fieldShort?.version===1) return <SoundFirstShort project={project} assets={assets} playAudio={playAudio}/>;
   if (!hasGeneratedScenes(assets)) return <FieldShort project={project} assets={assets} playAudio={playAudio} />;
   return (
@@ -220,6 +221,31 @@ export function WildlifeShort({project, assets, playAudio = true}) {
       {playAudio && assets?.mixUrl && <Html5Audio src={publicUrl(assets.mixUrl)} />}
     </>
   );
+}
+
+function SynchronizedField({project,assets,playAudio}) {
+  const frame=useCurrentFrame();
+  const {width,height}=useVideoConfig();
+  const portrait=height>width;
+  const {startFrame,segmentFrames,sourceSha256,callLabel,location}=assets.synchronizedField;
+  const footage=assets.clips?.find(clip=>clip.sha256===sourceSha256);
+  if(!footage||!Number.isInteger(segmentFrames)||segmentFrames<1) throw new Error('The verified synchronized recording is unavailable.');
+  const take=Math.floor(frame/segmentFrames);
+  const title=project.species?.common??project.subject;
+  const channel=project.watermark||'Wild Calls of North America';
+  return <AbsoluteFill style={{backgroundColor:colors.deep,overflow:'hidden'}}>
+    <CinematicMedia key={take} asset={footage} isClip startFrame={take*segmentFrames} trimBefore={startFrame}
+      portrait={portrait} scale={take%2===0?1.02:1.12}/>
+    <FilmGrade frame={frame} portrait={portrait}/>
+    <div style={{position:'absolute',left:portrait?76:94,top:portrait?106:72}}><BrandMark size={42} name={channel} initial={channel[0]}/></div>
+    <div style={{position:'absolute',left:portrait?76:94,right:portrait?160:710,bottom:portrait?233:106,color:colors.cream}}>
+      <Eyebrow fontSize={portrait?23:20}>{take?'Replay · original sound':'Original field audio'}</Eyebrow>
+      <div style={{fontFamily:serif,fontSize:portrait?92:81,fontWeight:700,lineHeight:1.05,marginTop:10}}>{title}</div>
+      <div style={{fontFamily:sans,fontSize:portrait?38:28,marginTop:10,fontWeight:650}}>{callLabel}</div>
+      <div style={{fontFamily:sans,fontSize:portrait?29:22,color:colors.soft,marginTop:12}}>{location}</div>
+    </div>
+    {playAudio&&assets.mixUrl&&<Html5Audio src={publicUrl(assets.mixUrl)}/>}
+  </AbsoluteFill>;
 }
 
 function SoundFirstShort({project,assets,playAudio}) {
@@ -377,6 +403,7 @@ function FieldNote({project, assets, phase, visual}) {
 }
 
 export function WildlifeLoop({project, assets}) {
+  if(assets?.synchronizedField) return <SynchronizedField project={project} assets={assets} playAudio={false}/>;
   return hasGeneratedScenes(assets)
     ? <GeneratedVideo project={project} assets={assets} landscape />
     : <FieldLoop project={project} assets={assets} />;
