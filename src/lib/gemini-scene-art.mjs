@@ -6,7 +6,7 @@ const schema={type:'object',required:['frames'],properties:{
 }};
 const singleSchema={type:'object',required:['art'],properties:{art:string}};
 const canvasSize=1000;
-const batchSize=3;
+const batchSize=2;
 const minimumLayers=10;
 const maximumLayers=72;
 const hexColor=/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu;
@@ -27,7 +27,7 @@ function shapeMarkup(command,palette) {
   if(kind==='r'&&[4,5].includes(coordinates.length)&&a>0&&b>0) {
     return '<rect x="'+x+'" y="'+y+'" width="'+a+'" height="'+b+'" rx="'+Math.min(c??0,a/2,b/2)+'" fill="'+color+'"/>';
   }
-  if(kind==='e'&&[3,4].includes(coordinates.length)&&a>0&&(b??a)>0) {
+  if(kind==='e'&&([3,4].includes(coordinates.length)||coordinates.length===5&&c===0)&&a>0&&(b??a)>0) {
     return '<ellipse cx="'+x+'" cy="'+y+'" rx="'+a+'" ry="'+(b??a)+'" fill="'+color+'"/>';
   }
   const stroke=kind==='l'?coordinates[0]:null;
@@ -47,9 +47,12 @@ function shapeMarkup(command,palette) {
 
 function drawingLayers(frame,width,height) {
   if(typeof frame?.art!=='string'||frame.art.length>14000) throw new Error('The scene artwork format was invalid.');
-  const source=frame.art.includes('\n')?frame.art:frame.art.replace(/\\r\\n|\\n/gu,'\n');
-  const [colors,...draw]=source.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
-  const palette=(colors??'').replace(/^palette[ \t]*:[ \t]*/iu,'').split(/[,\s]+/u);
+  const source=frame.art.replace(/\\r\\n|\\n/gu,'\n').trim().replace(/^palette[ \t]*:[ \t]*/iu,'');
+  if(!/^[#a-z0-9,\s]+$/iu.test(source)) throw new Error('An illustration contained unsupported drawing instructions.');
+  const tokens=source.split(/[,\s]+/u);
+  const firstCommand=tokens.findIndex(token=>!hexColor.test(token));
+  const palette=tokens.slice(0,firstCommand);
+  const draw=firstCommand<0?[]:tokens.slice(firstCommand).join(' ').split(/ (?=[a-z]+(?: |$))/iu);
   if(palette.length<4||palette.length>20||!palette.every(color=>hexColor.test(color))||
     draw.length<minimumLayers||draw.length>maximumLayers) {
     throw new Error('Each illustration needs a valid palette and '+minimumLayers+' to '+maximumLayers+' drawing layers.');
@@ -57,8 +60,10 @@ function drawingLayers(frame,width,height) {
   const layers=[];
   let invalid=0;
   for(const command of draw) {
-    if(!drawingCommand.test(command)) throw new Error('An illustration contained unsupported drawing instructions.');
-    try {layers.push(shapeMarkup(command,palette));}
+    try {
+      if(!drawingCommand.test(command)) throw new Error('Invalid drawing layer.');
+      layers.push(shapeMarkup(command,palette));
+    }
     catch {invalid++;}
   }
   if(invalid>Math.min(4,Math.floor(draw.length/5))||new Set(layers).size<minimumLayers) {
@@ -98,6 +103,7 @@ const instruction=[
   'Each JSON frame contains id and art. On the first line of art, list at least 4 hex colors #rrggbb separated by spaces without a label.',
   'Color 0 is the background. With N palette colors, only paint indexes 0 through N minus 1 are valid.',
   'After the palette, write one drawing command per line of art, using space-separated integers and no punctuation or negative numbers.',
+  'Use only the command letters listed below. Do not invent commands. Draw at least 20 layers even for a simple picture.',
   'Commands: r color x y width height radius; e color centerX centerY radiusX radiusY;',
   'p color x1 y1 x2 y2 x3 y3 ... for a closed filled polygon; l color strokeWidth x1 y1 x2 y2 ... for a round line;',
   'q color x y controlX controlY endX endY for a closed quadratic shape;',
@@ -138,7 +144,7 @@ async function requestDrawings(project,batch,settings,canvas,fetchImpl) {
   const requestInstruction=single?instruction+' There is exactly one drawing. Return one object with only the art string.':instruction;
   try {
     const raw=await generateGeminiText(settings.gemini,input,{instruction:requestInstruction,schema:single?singleSchema:schema,
-      maxTokens:single?2200:batch.length*1050+512,fetchImpl});
+      maxTokens:single?2300:batch.length*1250+512,artwork:true,fetchImpl});
     if(raw.length>120000) throw new Error('Oversized response.');
     const parsed=JSON.parse(raw);
     if(single&&typeof parsed?.art==='string') return [{id:batch[0].id,art:parsed.art}];

@@ -2,6 +2,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 
 export const geminiModel='gemini-3.5-flash-lite';
 export const geminiModelEndpoint='https://generativelanguage.googleapis.com/v1beta/models/'+geminiModel;
+const geminiArtworkFallback=geminiModelEndpoint.replace(geminiModel,'gemini-3.1-flash-lite');
 
 const transientStatuses=new Set([408,500,502,503,504]);
 const shortRetryLimit=4000;
@@ -53,7 +54,7 @@ function compactGeminiSchema(schema) {
   };
 }
 
-export async function generateGeminiText(key,input,{instruction,schema,maxTokens=260,fetchImpl=globalThis.fetch}={}) {
+export async function generateGeminiText(key,input,{instruction,schema,maxTokens=260,artwork=false,fetchImpl=globalThis.fetch}={}) {
   const signal=AbortSignal.timeout(schema?60000:25000);
   const body=JSON.stringify({
     ...(instruction?{systemInstruction:{parts:[{text:instruction}]}}:{}),
@@ -62,8 +63,9 @@ export async function generateGeminiText(key,input,{instruction,schema,maxTokens
       ...(schema?{responseMimeType:'application/json',responseJsonSchema:compactGeminiSchema(schema)}:{})},
   });
   // One retry for short-lived overload or a short server-specified quota delay.
+  let endpoint=geminiModelEndpoint;
   for(let attempt=0;attempt<2;attempt++) {
-    const response=await fetchImpl(geminiModelEndpoint+':generateContent',{
+    const response=await fetchImpl(endpoint+':generateContent',{
       method:'POST',redirect:'error',signal,body,headers:{'Content-Type':'application/json','x-goog-api-key':key},
     });
     if(response.ok) {
@@ -80,6 +82,7 @@ export async function generateGeminiText(key,input,{instruction,schema,maxTokens
     const delay=retryDelay(response,details);
     if(attempt===0&&((response.status===429&&delay!==null)||transientStatuses.has(response.status))&&
         (delay??0)<=shortRetryLimit) {
+      if(artwork&&response.status===503) endpoint=geminiArtworkFallback;
       await pause(Math.max(800,delay??0)+Math.floor(Math.random()*200),undefined,{signal});
       continue;
     }
