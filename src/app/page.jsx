@@ -16,6 +16,7 @@ import SourcePreview from './source-preview.jsx';
 import PhoneAccess from './phone-access.jsx';
 import StoryboardEditor from './storyboard-editor.jsx';
 import {OwnedAssets,ProjectMix} from './owned-assets.jsx';
+import DiagnosticsPanel,{reportUiFailure} from './diagnostics-panel.jsx';
 import {inspectPreviewMedia,previewExportUrls,previewPlaybackUrl} from '../video/preview-media.mjs';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
@@ -616,6 +617,33 @@ export default function Studio() {
   },[]);
 
   useEffect(()=>{
+    if(!window.studio?.reportDiagnostic)return undefined;
+    const onError=event=>{
+      const error=event.error instanceof Error?event.error:new Error(event.message||'An unhandled UI error occurred.');
+      reportUiFailure('UI runtime',error,{source:'window error event',rawResponse:event.filename?`${event.filename}:${event.lineno??0}:${event.colno??0}`:null});
+    };
+    const onRejection=event=>reportUiFailure('UI async operation',event.reason,{source:'unhandled promise rejection'});
+    const onMediaError=event=>{
+      const media=event.target;
+      if(!(media instanceof HTMLMediaElement))return;
+      const code=media.error?.code;
+      const names={1:'ABORTED',2:'NETWORK',3:'DECODE',4:'SOURCE_NOT_SUPPORTED'};
+      reportUiFailure('UI media playback',new Error(`Media playback failed${code?` (${names[code]??code})`:''}.`),{
+        source:'HTML media element',route:'playback',requestPayload:{fileName:media.currentSrc?.split(/[?#]/)[0]?.split('/').pop()??'',action:media.tagName.toLowerCase()},
+        rawResponse:media.error?.message??null,
+      });
+    };
+    window.addEventListener('error',onError);
+    window.addEventListener('unhandledrejection',onRejection);
+    document.addEventListener('error',onMediaError,true);
+    return ()=>{
+      window.removeEventListener('error',onError);
+      window.removeEventListener('unhandledrejection',onRejection);
+      document.removeEventListener('error',onMediaError,true);
+    };
+  },[]);
+
+  useEffect(()=>{
     if(cartoonJob?.status!=='running'||!cartoonJob.jobId) return undefined;
     let ended=false;
     let timer;
@@ -772,6 +800,7 @@ export default function Studio() {
       <div className="top-tools">
         <span className="local-status"><span className={'dot ' + (connected?'ready':'queued')}/>{connected?'Studio ready':'Connecting'}</span>
         <ChannelBadge connection={youtube} onOpen={()=>setSettingsOpen(true)}/>
+        <DiagnosticsPanel/>
         <button type="button" className="subbutton settings-button" onClick={()=>setSettingsOpen(true)}><SlidersHorizontal size={17} aria-hidden="true"/>Settings</button>
       </div>
     </header>

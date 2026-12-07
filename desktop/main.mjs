@@ -5,6 +5,7 @@ import path from 'node:path';
 import {appOrigin,desktopProtocol} from './media-protocol.mjs';
 import {runDesktopProof,saveDesktopProof} from './proof.mjs';
 import {createPhoneControl} from './phone-control.mjs';
+import {createDiagnosticStore,diagnosticStageForRoute} from './diagnostics.mjs';
 
 const appName='Western Wildlife Studio';
 const appId='com.westernwildlife.studio';
@@ -23,6 +24,8 @@ const proofState={package:app.isPackaged,version:app.getVersion(),executable:pro
 let window;
 let worker;
 let phone;
+let diagnostics;
+let quitting=false;
 const pending=new Map();
 
 app.setName(appName);
@@ -39,20 +42,41 @@ function isStudioDocument(value) {
   return value===appOrigin+'/';
 }
 
+function rendererFrameIsTrusted(event) {
+  const frame=event.senderFrame;
+  const mainFrame=window?.webContents.mainFrame;
+  return Boolean(frame&&mainFrame&&event.sender===window.webContents&&frame.routingId===mainFrame.routingId&&
+    frame.processId===mainFrame.processId&&isStudioDocument(frame.url));
+}
+
+async function recordDiagnostic(input) {
+  if(!diagnostics) return null;
+  try {
+    const record=await diagnostics.record(input);
+    if(record&&window&&!window.isDestroyed()) window.webContents.send('diagnostics:new',record);
+    return record;
+  } catch {return null;}
+}
+
 function requestWorker(method,route,body) {
   return new Promise((resolve,reject)=>{
     const id=randomUUID();
     const timeout=setTimeout(()=>{
       pending.delete(id);
-      reject(new Error('The Studio worker took too long to answer.'));
+      const error=new Error('The Studio worker timed out before completing this request.');
+      void recordDiagnostic({stage:diagnosticStageForRoute(route),route,method,requestPayload:body,error,source:'worker timeout'});
+      reject(error);
     },route==='owned-media/import'?1_800_000:120_000);
-    pending.set(id,{resolve,reject,timeout});
+    pending.set(id,{resolve,reject,timeout,method,route,body});
     try {
       worker.postMessage({id,method,path:route,body});
-    } catch {
+    } catch(error) {
       clearTimeout(timeout);
       pending.delete(id);
-      reject(new Error('The Studio worker is unavailable. Restart the app.'));
+      const failure=new Error('The Studio worker is unavailable. Restart the app.');
+      failure.cause=error;
+      void recordDiagnostic({stage:diagnosticStageForRoute(route),route,method,requestPayload:body,error,source:'worker dispatch'});
+      reject(failure);
     }
   });
 }
@@ -76,21 +100,75 @@ function startWorker() {
     cwd:workspace,env:workerEnvironment(),serviceName:appName+' media worker',
   });
   worker.on('message',message=>{
+    if(message?.type==='diagnostic') {
+      void recordDiagnostic({...message.record,source:message.record?.source??'background pipeline'});
+      return;
+    }
     const task=pending.get(message?.id);
     if(!task) return;
     pending.delete(message.id);
     clearTimeout(task.timeout);
-    if(message.ok) task.resolve(message.data);
-    else task.reject(new Error(typeof message.error==='string'?message.error:'The Studio operation failed.'));
+    if(message.ok) {
+      task.resolve(message.data);
+      observeFailedResult(task,message.data);
+    } else {
+      const failure=new Error(typeof message.error==='string'?message.error:'The Studio operation failed.');
+      failure.statusCode=message.diagnostic?.statusCode;
+      failure.rawResponse=message.diagnostic?.rawResponse;
+      failure.code=message.diagnostic?.code;
+      if(message.diagnostic?.stack) failure.stack=message.diagnostic.stack;
+      void recordDiagnostic({stage:message.diagnostic?.stage??diagnosticStageForRoute(task.route),route:task.route,
+        method:task.method,requestPayload:task.body,error:failure,source:'Studio worker'});
+      task.reject(failure);
+    }
   });
-  worker.on('exit',()=>{
+  worker.on('exit',code=>{
     worker=null;
     for(const task of pending.values()) {
       clearTimeout(task.timeout);
-      task.reject(new Error('The Studio worker stopped. Restart the app to check interrupted projects.'));
+      const failure=new Error('The Studio worker stopped. Restart the app to check interrupted projects.');
+      void recordDiagnostic({stage:diagnosticStageForRoute(task.route),route:task.route,method:task.method,
+        requestPayload:task.body,error:failure,source:'worker process exit'});
+      task.reject(failure);
     }
     pending.clear();
+    if(!quitting) void recordDiagnostic({stage:'Desktop worker runtime',
+      error:new Error(`The Studio worker exited unexpectedly with code ${code??'unknown'}.`),source:'worker process exit'});
   });
+}
+
+const observedFailures=new Set();
+function observeFailedResult(task,data) {
+  const recordFailure=(identity,stage,error,requestPayload,route)=>{
+    const message=String(error??'The pipeline returned a failed state.');
+    const key=identity+'\n'+message;
+    if(observedFailures.has(key)) return;
+    observedFailures.add(key);
+    if(observedFailures.size>300) observedFailures.delete(observedFailures.values().next().value);
+    void recordDiagnostic({stage,route,method:task.method,requestPayload,error:new Error(message),source:'pipeline reported failure'});
+  };
+  if(task.route==='studio'&&Array.isArray(data?.projects)) {
+    for(const project of data.projects) {
+      if(project?.status==='failed') {
+      const route=`projects/${project.id}/${project.lastAction??''}`;
+      recordFailure('project:'+project.id,diagnosticStageForRoute(route),project.error??project.message,
+        {projectId:project.id,prompt:project.prompt,action:project.lastAction},route);
+      } else if(project?.status==='finished'&&!project.export?.files?.video) {
+        const route=`projects/${project.id}/render`;
+        recordFailure('empty-export:'+project.id,'File export / empty media',
+          'The project reports a finished render but has no video file in its export record.',
+          {projectId:project.id,prompt:project.prompt,action:'render'},route);
+      }
+    }
+  }
+  if(task.route.startsWith('cartoon/')&&['failed','interrupted'].includes(data?.status)) {
+    recordFailure('cartoon:'+data.jobId,diagnosticStageForRoute(task.route),data.error??data.status,
+      {jobId:data.jobId,brief:data.brief,mode:data.mode,fileName:data.fileName},task.route);
+  } else if(task.route.startsWith('cartoon/')&&data?.status==='complete'&&(!data.videoUrl||!data.sha256)) {
+    recordFailure('cartoon-empty:'+data.jobId,'Cartoon file export / empty media',
+      'The Cartoon Studio job is complete but its verified video URL or SHA-256 receipt is missing.',
+      {jobId:data.jobId,brief:data.brief,mode:data.mode,fileName:data.fileName},task.route);
+  }
 }
 
 async function legacyOwnsWorkspace() {
@@ -114,6 +192,10 @@ function createWindow() {
     },
   });
   window.on('closed',()=>{window=null;});
+  window.webContents.on('render-process-gone',(_event,details)=>{
+    void recordDiagnostic({stage:'UI process crash',error:new Error(`Renderer process exited: ${details.reason} (code ${details.exitCode}).`),
+      source:'Electron render-process-gone'});
+  });
   window.webContents.on('will-navigate',(event,url)=>{
     if(!isStudioDocument(url)) event.preventDefault();
   });
@@ -130,6 +212,13 @@ function createWindow() {
 
 async function start() {
   await app.whenReady();
+  diagnostics=createDiagnosticStore({directory:path.join(app.getPath('userData'),'diagnostics'),appVersion:app.getVersion(),appRoot,workspace});
+  process.on('uncaughtExceptionMonitor',error=>{
+    void recordDiagnostic({stage:'Desktop main-process crash',error,source:'uncaughtException'});
+  });
+  process.on('unhandledRejection',reason=>{
+    void recordDiagnostic({stage:'Desktop main-process async error',error:reason,source:'unhandledRejection'});
+  });
   if(requestedWorkspace&&!path.isAbsolute(requestedWorkspace)) throw new Error('The supplied Studio workspace must be an absolute path.');
   if(proofPath&&!path.isAbsolute(proofPath)) throw new Error('The verification receipt needs an absolute path.');
   if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar','coyote-review','kids-story','kids-story-review','kids-story-resume','editor','editorial'].includes(proofMode)&&
@@ -161,10 +250,7 @@ async function start() {
     session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>callback({cancel:true}));
   }
   ipcMain.handle('studio:request',async (event,request)=>{
-    const frame=event.senderFrame;
-    const mainFrame=window?.webContents.mainFrame;
-    if(!frame||!mainFrame||event.sender!==window.webContents||frame.routingId!==mainFrame.routingId||
-      frame.processId!==mainFrame.processId||!isStudioDocument(frame.url)) throw new Error('Invalid Studio request origin.');
+    if(!rendererFrameIsTrusted(event)) throw new Error('Invalid Studio request origin.');
     const {path:route,body}=request??{};
     if(typeof route!=='string'||route.length>160||!/^[-a-z0-9]+(?:\/[-a-z0-9]+)*$/i.test(route)) {
       throw new Error('Invalid Studio request route.');
@@ -182,6 +268,18 @@ async function start() {
       return requestWorker('POST',route,{files:selected.filePaths});
     }
     return route.startsWith('phone/')?phone.request(route,body):requestWorker(body===undefined?'GET':'POST',route,body);
+  });
+  ipcMain.handle('diagnostics:list',async event=>{
+    if(!rendererFrameIsTrusted(event)) throw new Error('Invalid diagnostics request origin.');
+    return diagnostics.list();
+  });
+  ipcMain.handle('diagnostics:clear',async event=>{
+    if(!rendererFrameIsTrusted(event)) throw new Error('Invalid diagnostics request origin.');
+    return diagnostics.clear();
+  });
+  ipcMain.handle('diagnostics:record',async(event,input)=>{
+    if(!rendererFrameIsTrusted(event)) throw new Error('Invalid diagnostics request origin.');
+    return recordDiagnostic({...input,source:input?.source??'renderer'});
   });
   await createWindow();
   if(proofPath) {
@@ -207,6 +305,7 @@ if(!app.requestSingleInstanceLock()) {
   });
   app.on('window-all-closed',()=>app.quit());
   app.on('before-quit',()=>{
+    quitting=true;
     void phone?.close().catch(()=>{});
     worker?.kill();
   });

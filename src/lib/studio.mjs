@@ -603,6 +603,7 @@ async function finishAutomaticUpload(project) {
   } catch(error) {
     await recordLearning(project,{failures:[classifyLearnerFailure(error)]});
     update('blocked',sanitizeError(error));
+    reportPipelineFailure('YouTube private upload / metadata',error,project,'automatic-upload','automatic upload');
   }
 }
 
@@ -654,6 +655,7 @@ export async function startYoutubeUpload(id,input,{automatic=false}={}) {
     project.youtubeUpload=savedYoutubeUpload(audience,receipt);
   },error=>{
     project.youtubeUpload={...audience,state:'failed',receipt:prior,message:sanitizeError(error)};
+    reportPipelineFailure('YouTube API / metadata / upload',error,project,'youtube-upload','YouTube upload');
   }).finally(()=>{youtubeActive=false;activeUpload=null;save();});
   activeUpload=operation;
   if(automatic) await operation;
@@ -662,6 +664,19 @@ export async function startYoutubeUpload(id,input,{automatic=false}={}) {
 
 function sanitizeError(error) {
   return (error?.message || 'Unexpected project error.').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').slice(0,950);
+}
+
+function reportPipelineFailure(stage,error,project,action,source='background pipeline') {
+  try {
+    globalThis.__WWS_REPORT_DIAGNOSTIC__?.({
+      stage,route:`projects/${project?.id??'unknown'}/${action??'pipeline'}`,method:'POST',source,
+      requestPayload:{projectId:project?.id,prompt:project?.prompt,format:project?.format,
+        productionMode:project?.productionMode,sourceMode:project?.sourceMode,action},
+      error:{name:error?.name??'Error',message:error?.message??String(error??'Unexpected pipeline failure.'),
+        stack:error?.stack??null,statusCode:error?.statusCode??error?.status??error?.response?.status??null,
+        code:error?.code??null,rawResponse:error?.rawResponse??error?.responseBody??error?.response?.data??error?.details??null},
+    });
+  } catch {}
 }
 
 function learnerQa(audit) {
@@ -1073,12 +1088,15 @@ async function processJobs() {
           project.status=job.previousStatus;
           project.message='The requested change could not be completed. Your last verified cut is available.';
           project.error=sanitizeError(error);
+          reportPipelineFailure(job.action==='mix'?'Audio / SFX synthesis':'Video generation / project edit',error,project,job.action);
           save();
           continue;
         }
         project.status = 'failed';
         project.error = sanitizeError(error);
         project.message = 'Project paused after an error';
+        reportPipelineFailure(job.action==='render'?'Remotion / FFmpeg render':
+          job.action==='mix'?'Audio / SFX synthesis':'Video / audio generation',error,project,job.action);
         await recordLearning(project,{...evidence,status:'failed',failures:[...evidence.failures,classifyLearnerFailure(error)]});
         console.error('[Western Wildlife Studio]',project.id,project.error);
       }

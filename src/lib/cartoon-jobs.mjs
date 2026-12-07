@@ -22,6 +22,16 @@ function outputRoot() {return path.resolve(localData(),'CartoonStudio','app-jobs
 function outputFor(jobId) {return path.join(outputRoot(),jobId);}
 function manifestFor(jobId) {return path.join(outputFor(jobId),'job.json');}
 
+function reportCartoonFailure(job,error,stage='Cartoon scene generation / audio / render',rawResponse=null) {
+  try {
+    globalThis.__WWS_REPORT_DIAGNOSTIC__?.({stage,route:'cartoon/'+(job?.jobId??'unknown'),method:'POST',
+      requestPayload:{jobId:job?.jobId,brief:job?.brief,mode:job?.mode,style:job?.style,fileName:job?.fileName},
+      error:{name:error?.name??'Error',message:error?.message??String(error??'Cartoon render failed.'),
+        stack:error?.stack??null,statusCode:error?.statusCode??error?.status??null,code:error?.code??null,rawResponse},
+      source:'Cartoon Studio job'});
+  } catch {}
+}
+
 function readSavedJob(jobId) {
   if(typeof jobId!=='string'||!safeId.test(jobId)) throw new Error('Invalid Cartoon Studio job ID.');
   let saved;
@@ -71,7 +81,7 @@ function safeLine(line,key) {
 function publicJob(job) {
   return {
     jobId:job.jobId,status:job.status,mode:job.mode,style:job.style,
-    title:job.title||null,sha256:job.sha256||null,fileName:job.fileName||null,
+    brief:job.brief,title:job.title||null,sha256:job.sha256||null,fileName:job.fileName||null,
     videoUrl:job.status==='complete'?`/cartoon/${job.jobId}/playback`:null,
     error:job.error||null,log:job.log.slice(-60),updatedAt:job.updatedAt,
   };
@@ -148,6 +158,7 @@ export function startCartoonJob(input,credentials={}) {
   child.on('error',error=>{
     job.status='failed';job.error='Cartoon Studio could not start: '+error.message;job.process=null;job.updatedAt=new Date().toISOString();
     persistJob(job);
+    reportCartoonFailure(job,error,'Cartoon local runtime / process start');
   });
   child.on('close',async code=>{
     for(const stream of ['stdout','stderr']) consume(pending[stream]);
@@ -158,6 +169,7 @@ export function startCartoonJob(input,credentials={}) {
       job.status='failed';
       job.error=job.log.findLast?.(line=>line.startsWith('Cartoon Studio paused:'))||'Cartoon Studio stopped with exit code '+code+'.';
       persistJob(job);
+      reportCartoonFailure(job,new Error(job.error),'Cartoon scene generation / audio / render',job.log.join('\n'));
       return;
     }
     try {
@@ -168,7 +180,10 @@ export function startCartoonJob(input,credentials={}) {
       for await (const chunk of createReadStream(file)) hash.update(chunk);
       if(hash.digest('hex')!==job.sha256) throw new Error('The final MP4 hash differs from the renderer receipt.');
       job.fileName=path.basename(file);job.status='complete';
-    } catch(error) {job.status='failed';job.error=error.message;}
+    } catch(error) {
+      job.status='failed';job.error=error.message;
+      reportCartoonFailure(job,error,'Cartoon final media verification',job.log.join('\n'));
+    }
     persistJob(job);
   });
   return publicJob(job);
