@@ -2,7 +2,7 @@
 
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {
-  Activity,ArrowDownToLine,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
+  Activity,ArrowDown,ArrowDownToLine,ArrowUp,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
   FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,SlidersHorizontal,Sparkles,Trees,Wind,X,
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
@@ -25,6 +25,8 @@ const workspaceViews = [['queue','All projects',ListVideo],['vault','Asset vault
 const screens = [['projects','Projects',ListVideo],['create','Create',Plus],['publish','Publishing',Clapperboard]];
 const steps = [['create','Create'],['review','Review'],['publish','Publish']];
 const formats = [['auto','From prompt','Choose based on your brief'],['short','Short','9:16 · 30–58 sec'],['long','Full video','16:9 · 10–20 min']];
+const maxStoryboardImages=12;
+const minStoryboardImages=3;
 const providerGroups = [
   {title:'Wildlife media', entries:[
     ['pexels','Pexels','https://www.pexels.com/api/','Photo and footage search. New key issuance is currently paused.'],
@@ -476,6 +478,51 @@ function Packaging({project,busy,onSave,onCopy,standalone=false}) {
   </section>;
 }
 
+function StoryboardImages({images,selected,onChange,onImport,busy}) {
+  const choices=images.filter(image=>!selected.includes(image.id));
+  const full=selected.length>=maxStoryboardImages;
+  function move(index,direction) {
+    const order=[...selected];
+    const next=index+direction;
+    [order[index],order[next]]=[order[next],order[index]];
+    onChange(order);
+  }
+  return <fieldset className="format-picker creation-options" aria-describedby="storyboard-images-help">
+    <legend>Storyboard images <span className="muted">Optional</span></legend>
+    <p id="storyboard-images-help" className="muted">Use 3–12 images from My media, one per shot. Arrange them in the order you want them to appear.</p>
+    <div className="workflow-actions">
+      <button type="button" className="subbutton" onClick={onImport} disabled={busy||full}>
+        <FolderOpen size={16} aria-hidden="true"/>Import images
+      </button>
+      {selected.length>0&&<button type="button" className="text-button" disabled={busy} onClick={()=>onChange([])}>Clear images</button>}
+    </div>
+    <label htmlFor="add-storyboard-image">Add from My media</label>
+    <select id="add-storyboard-image" value="" disabled={busy||full||!choices.length}
+      onChange={event=>event.target.value&&onChange([...selected,event.target.value])}>
+      <option value="">{full?'12 images selected':choices.length?'Choose an image':'No more eligible images'}</option>
+      {choices.map(image=><option key={image.id} value={image.id}>{image.label}</option>)}
+    </select>
+    {selected.length>0&&<>
+      <p className="muted" role="status">{selected.length} / {maxStoryboardImages} selected{selected.length<minStoryboardImages?' · Choose at least 3 images to continue.':''}</p>
+      <ol aria-label="Storyboard shot order" style={{paddingInlineStart:24,marginBlock:0}}>
+        {selected.map((id,index)=>{
+          const label=images.find(image=>image.id===id)?.label??'Unavailable image';
+          return <li key={id}>
+            <div style={{display:'flex',gap:8,alignItems:'center',justifyContent:'space-between',marginBlock:6}}>
+              <span title={label} style={{minWidth:0,overflowWrap:'anywhere'}}>{label}</span>
+              <div style={{display:'flex',gap:3,flexShrink:0}}>
+                <button type="button" className="icon-button" disabled={busy||index===0} onClick={()=>move(index,-1)} aria-label={`Move ${label} earlier`} title="Move earlier"><ArrowUp size={14} aria-hidden="true"/></button>
+                <button type="button" className="icon-button" disabled={busy||index===selected.length-1} onClick={()=>move(index,1)} aria-label={`Move ${label} later`} title="Move later"><ArrowDown size={14} aria-hidden="true"/></button>
+                <button type="button" className="icon-button" disabled={busy} onClick={()=>onChange(selected.filter(item=>item!==id))} aria-label={`Remove ${label}`} title="Remove image"><X size={14} aria-hidden="true"/></button>
+              </div>
+            </div>
+          </li>;
+        })}
+      </ol>
+    </>}
+  </fieldset>;
+}
+
 export default function Studio() {
   const [snapshot,setSnapshot] = useState({projects:[],vault:[],settings:{}});
   const [id,setId] = useState('');
@@ -489,6 +536,7 @@ export default function Studio() {
   const [sourceMode,setSourceMode] = useState('auto');
   const [productionMode,setProductionMode] = useState('');
   const [storyPlanner,setStoryPlanner] = useState('auto');
+  const [storyboardImageIds,setStoryboardImageIds] = useState([]);
   const [offline,setOffline] = useState(false);
   const [autoPrivate,setAutoPrivate] = useState(false);
   const [autoAudience,setAutoAudience] = useState('');
@@ -514,6 +562,11 @@ export default function Studio() {
   const desktopStudio=typeof window!=='undefined'&&Boolean(window.studio?.request);
   const localRender=supportsOffline&&offline;
   const canChooseStoryPlanner=!creatingKidsStory&&productionMode!=='wildlife_youtube'&&!localRender;
+  const canChooseStoryboardImages=desktopStudio&&canChooseStoryPlanner&&productionMode==='universal_studio'&&
+    sourceMode==='illustrated'&&storyPlanner==='gemini'&&Boolean(snapshot.settings?.gemini);
+  const storyboardImages=(snapshot.ownedMedia?.assets??[]).filter(asset=>asset.kind==='photo');
+  const selectedStoryboardImages=canChooseStoryboardImages?storyboardImageIds:[];
+  const storyboardImagesIncomplete=selectedStoryboardImages.length>0&&selectedStoryboardImages.length<minStoryboardImages;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
   const needsRebuild=project?.needsWildlifeReprepare||project?.needsBriefReprepare;
@@ -587,6 +640,7 @@ export default function Studio() {
     setSourceMode('auto');
     setProductionMode('');
     setStoryPlanner('auto');
+    setStoryboardImageIds([]);
     setOffline(false);
     setAutoPrivate(false);
     setAutoAudience('');
@@ -596,7 +650,7 @@ export default function Studio() {
   }
   async function prepare(event) {
     event.preventDefault();
-    if(busy || !connected || !briefLength || briefTooLong) return;
+    if(busy || !connected || !briefLength || briefTooLong || storyboardImagesIncomplete) return;
     const previewOnly=event.nativeEvent.submitter?.value==='preview';
     await perform(async()=>{
       const automaticUpload=!previewOnly&&productionMode==='universal_studio'&&!localRender&&autoPrivate?{
@@ -606,6 +660,7 @@ export default function Studio() {
         sourceMode:creatingKidsStory||localRender?'illustrated':sourceMode,
         productionMode:creatingKidsStory?KIDS_STORY:localRender?'universal_studio':productionMode||undefined,
         ...(canChooseStoryPlanner&&storyPlanner==='gemini'?{storyPlanner}:{}),
+        ...(selectedStoryboardImages.length?{storyboardImageIds:selectedStoryboardImages}:{}),
         ...(localRender?{offline:true}:{}),
         renderAfterPrepare:!previewOnly,openOutput:false,automaticUpload,brandPresetId});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
@@ -628,6 +683,15 @@ export default function Studio() {
     const value=await api(route,body);
     await refresh();
     return value;
+  }
+  async function importStoryboardImages() {
+    await perform(async()=>{
+      const existing=new Set(storyboardImages.map(asset=>asset.id));
+      const result=await ownedAction('owned-media/import',{});
+      const added=(result.assets??[]).filter(asset=>asset.kind==='photo'&&!existing.has(asset.id)).reverse();
+      setStoryboardImageIds(current=>[...new Set([...current,...added.map(asset=>asset.id)])].slice(0,maxStoryboardImages));
+      if(result.rejected?.length) setError(result.rejected.map(({name,message})=>name+' · '+message).join(' '));
+    });
   }
   async function copy(content, confirmation = 'Copied to clipboard') {
     if (!content) return;
@@ -749,6 +813,8 @@ export default function Studio() {
                     <option value="gemini">Gemini</option>
                   </select>
                 </>}
+                {canChooseStoryboardImages&&<StoryboardImages images={storyboardImages} selected={storyboardImageIds}
+                  onChange={setStoryboardImageIds} onImport={importStoryboardImages} busy={busy}/>}
                 {productionMode==='universal_studio'&&!localRender && <>
                   <label className="terms-check">
                      <input type="checkbox" checked={autoPrivate} onChange={event=>setAutoPrivate(event.target.checked)}/>
@@ -768,8 +834,8 @@ export default function Studio() {
               </div>
             </details>
             <div className="workflow-actions create-actions">
-              <button className="button-primary workflow-primary" type="submit" value="render" disabled={busy || !briefLength || briefTooLong || !connected}>{busy?'Starting project…':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
-              <button className="subbutton" type="submit" value="preview" disabled={busy || !briefLength || briefTooLong || !connected || productionMode==='universal_studio'&&autoPrivate}>Build preview</button>
+              <button className="button-primary workflow-primary" type="submit" value="render" disabled={busy || !briefLength || briefTooLong || storyboardImagesIncomplete || !connected}>{busy?'Starting project…':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
+              <button className="subbutton" type="submit" value="preview" disabled={busy || !briefLength || briefTooLong || storyboardImagesIncomplete || !connected || productionMode==='universal_studio'&&autoPrivate}>Build preview</button>
             </div>
           </form>
           {!creatingKidsStory&&<details className="project-sources create-more"><summary>Prompt tools</summary>

@@ -142,7 +142,10 @@ export function BroadcastMedia({asset, clip, sceneSeconds, motion, backgroundMot
   </AbsoluteFill>;
 }
 
-export function BroadcastGrade({phase=0,archival=false}) {
+export function BroadcastGrade({phase=0,archival=false,reviewedStory=false}) {
+  if(reviewedStory) return <AbsoluteFill aria-hidden style={{pointerEvents:'none',
+    background:'linear-gradient(0deg,#07101a80, #07101a45 9%, transparent 25%)',
+  }} />;
   const drift=Math.round(phase*22);
   return <AbsoluteFill aria-hidden style={{pointerEvents:'none'}}>
     <AbsoluteFill style={{

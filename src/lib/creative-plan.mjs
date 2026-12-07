@@ -28,6 +28,9 @@ const crossesBridge = /\b(?:cross(?:es|ing|ed)?|across|over)\s+(?:(?!under\b|und
 const detachedBridgeMovement = /\b(?:pass\w*|mov\w*|glid\w*|travel\w*)\s+(?:under(?:neath)?|beneath|below|above)(?:\s*[.!?]?$|\s+(?:[\p{L}-]+\s+){0,5}(?:footbridge|bridge|overpass)\b)/iu;
 const travelsBelowBridge = /\b(?:pass(?:es|ed|ing)?|travel(?:s|ed|led|ling|ing)?|cross(?:es|ing|ed)?|go(?:es|ing|ne)?|glid(?:e|es|ed|ing)|roll(?:s|ing|ed)?|mov(?:e|es|ed|ing)|fly(?:ing)?|flies|flew|drift(?:s|ed|ing)?|run(?:s|ning)?)\s+(?:[\p{L}-]+ly\s+)?(?:under(?:neath)?|beneath|below)\s+(?:[\p{L}-]+\s+){0,5}(?:footbridge|bridge|overpass)\b/iu;
 
+const maximumVisualDetails=6;
+const maximumVisualDetailLength=160;
+
 function text(value, limit) {
   const clean = typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim() : '';
   if (clean.length <= limit) return clean;
@@ -343,6 +346,17 @@ function wordsIn(value) {
   return value.trim().split(/\s+/u).filter(Boolean);
 }
 
+function visualDetails(values=[]) {
+  if(!Array.isArray(values)) return null;
+  const details=new Map();
+  for(const value of values) {
+    const detail=text(value,Infinity);
+    if(!detail||detail.length>maximumVisualDetailLength||/https?:\/\/|www\./iu.test(detail)) return null;
+    details.set(detail.toLowerCase(),detail);
+  }
+  return details.size<=maximumVisualDetails?[...details.values()]:null;
+}
+
 function sentenceCuts(value, count) {
   const words=wordsIn(value);
   const parts=Math.min(count,Math.max(1,Math.ceil(words.length/10)));
@@ -380,14 +394,21 @@ function fitAnchors(anchors, count) {
   const fitted=anchors.slice();
   while(fitted.length>count){
     const start=fitted.length>=4&&count>=2?1:0;
-    const indexes=Array.from({length:fitted.length-(start?3:1)},(_,position)=>position+start);
-    const index=indexes.reduce((best,position)=>wordsIn(fitted[position].caption+' '+fitted[position+1].caption).length<
-      wordsIn(fitted[best].caption+' '+fitted[best+1].caption).length?position:best,start);
+    const candidates=Array.from({length:fitted.length-(start?3:1)},(_,position)=>{
+      const index=position+start;
+      const first=fitted[index];
+      const second=fitted[index+1];
+      const details=visualDetails([...(first.requiredVisualDetails??[]),...(second.requiredVisualDetails??[])]);
+      return {index,details,words:wordsIn(first.caption+' '+second.caption).length};
+    }).filter(({details})=>details!==null).sort((a,b)=>a.words-b.words);
+    if(!candidates.length) throw new Error('The requested runtime cannot fit the storyboard’s visual requirements. Choose a longer duration.');
+    const {index,details}=candidates[0];
     const first=fitted[index];
     const second=fitted[index+1];
     fitted.splice(index,2,{
       ...first,caption:first.caption+' '+second.caption,
-      visual:text(first.visual+' · '+second.visual,100),labels:[...(first.labels??[]),...(second.labels??[])].slice(0,4),
+      visual:text(first.visual+' · '+second.visual,details.length?Infinity:100),
+      ...(details.length?{requiredVisualDetails:details}:{}),labels:[...(first.labels??[]),...(second.labels??[])].slice(0,4),
     });
   }
   return fitted;
@@ -447,7 +468,7 @@ function expandChapter(chapter,size,index,offset) {
     return Array.from({length:slots},(_,shot)=>{
       const part=parts.findIndex((_,partIndex)=>shot===Math.floor(partIndex*slots/parts.length));
       const alternate=stagedLooks[anchor.kind]?.[(shot-1+anchorIndex)%3]??'hold on the subject';
-      const visual=shot===0?anchor.visual:text(anchor.visual+' · '+alternate,132);
+      const visual=shot===0?anchor.visual:text(anchor.visual+' · '+alternate,anchor.requiredVisualDetails?.length?Infinity:132);
       return sceneChapter({...anchor,caption:parts[part]??'',visual,sourceSceneIndex:offset+anchorIndex,
         ...(anchor.visualAction?{actionProgress:[shot/slots,(shot+1)/slots]}:{})},chapterId,chapter.title);
     });
@@ -466,7 +487,7 @@ function chooseAnchors(chapter,slots) {
   return {...chapter,anchors:[...curated,...sampled]};
 }
 
-function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
+function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSlots) {
   const seconds=project.durationSeconds;
   if(project.productionMode!=='universal_studio'||!Number.isInteger(seconds)||seconds<4) return plan;
   const {researchChapters,dense45SecondCut,...visiblePlan}=plan;
@@ -478,15 +499,15 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   const authoredCuts=plan.researchChapters?0:Math.min(plan.scenes.length,Math.round(seconds/5));
   const minCuts=Math.ceil(seconds/maxSceneSeconds);
   const maxCuts=Math.min(400,Math.floor(seconds/4));
-  if(!actionLed&&minCuts>maxCuts) throw new Error(`Choose a duration that fits 4–${maxSceneSeconds} second scenes.`);
-  const count=actionLed?plan.scenes.length:
-    Math.max(minCuts,Math.min(maxCuts,Math.max(authoredCuts,Math.round(seconds/(shortHunt?4.5:legacyDeer?4.4:5.8)))));
+  if(!illustrationSlots&&!actionLed&&minCuts>maxCuts) throw new Error(`Choose a duration that fits 4–${maxSceneSeconds} second scenes.`);
+  const count=illustrationSlots??(actionLed?plan.scenes.length:
+    Math.max(minCuts,Math.min(maxCuts,Math.max(authoredCuts,Math.round(seconds/(shortHunt?4.5:legacyDeer?4.4:5.8))))));
   const genre=projectGenre(project,plan);
   const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
   const subject=text(project.primarySubject||project.subject||plan.title,78);
   const preferredTransition=transitions.includes(learnedTransition)?learnedTransition:undefined;
   const chapters=(researchChapters??standardChapters(plan,seconds)).slice(0,count);
-  const assigned=chapterAssignments(chapters,count,Boolean(researchChapters));
+  const assigned=illustrationSlots?chapters.map(chapter=>chapter.anchors.length):chapterAssignments(chapters,count,Boolean(researchChapters));
   let offset=0;
   const sections=chapters.flatMap((chapter,index)=>{
     const planned=researchChapters?chooseAnchors(chapter,assigned[index]):chapter;
@@ -499,9 +520,11 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   const actionTotal=actionLed?sections.reduce((total,anchor)=>total+anchor.actionHold,0):0;
   let elapsedWeight=0;
   const scenes=sections.map((anchor,index)=>{
-    const startSeconds=actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round(index*seconds/count);
+    const startFrame=illustrationSlots?Math.round(index*seconds*fps/count):null;
+    const endFrame=illustrationSlots?Math.round((index+1)*seconds*fps/count):null;
+    const startSeconds=startFrame!==null?startFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round(index*seconds/count);
     if(actionLed) elapsedWeight+=anchor.actionHold;
-    const endSeconds=actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round((index+1)*seconds/count);
+    const endSeconds=endFrame!==null?endFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round((index+1)*seconds/count);
     const durationSeconds=endSeconds-startSeconds;
     const chapterStart=anchor.chapterId!==sections[index-1]?.chapterId;
     if(chapterStart) chapterPlan.push({chapterId:anchor.chapterId,title:anchor.chapterTitle,startSeconds,durationSeconds:0});
@@ -530,10 +553,11 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
       imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),...exactVisualEntities,...fallbackSearchTerms,subject+' photo',subject]),
       cameraMove,cameraMotion:cameraMove,transition,transitionType:transition,sfxCue,
       musicMood:anchor.musicMood??musicMoods[(chapterPlan.length-1+seed)%musicMoods.length],durationSeconds,
+      ...(illustrationSlots?{editorDurationFrames:endFrame-startFrame}:{}),
     };
   });
   return {...visiblePlan,genre,theme:projectLook(genre,seed,avoidThemes),chapters:chapterPlan,scenes,
-    pacing:{...(actionLed?{mode:'action'}:{minSceneSeconds:4,maxSceneSeconds}),hookSceneId:scenes[0].sceneId},
+    pacing:{...(illustrationSlots?{}:actionLed?{mode:'action'}:{minSceneSeconds:4,maxSceneSeconds}),hookSceneId:scenes[0].sceneId},
   };
 }
 
@@ -616,18 +640,22 @@ function sourcedPlan(project,baseline,guide,article) {
 }
 
 const string = {type:'string'};
-const resultSchema = {type:'object', required:['title', 'style', 'scenes'], properties:{
+const resultSchema = (includeVisualDetails=false) => ({type:'object', required:['title', 'style', 'scenes'], properties:{
   title:string,
   style:{type:'string', enum:styles},
-  scenes:{type:'array', minItems:3, maxItems:12, items:{type:'object', required:['heading', 'caption', 'visual', 'kind'], properties:{
-    heading:string, caption:string, visual:string, kind:{type:'string', enum:kinds},
-    labels:{type:'array', minItems:2, maxItems:4, items:string},
-    videoSearchQueries:{type:'array',maxItems:2,items:string},imageFallbackQueries:{type:'array',maxItems:2,items:string},
-    exactVisualQuery:string,fallbackQuery:string,mediaPreference:{type:'string',enum:mediaPreferences},
-    cameraMotion:{type:'string',enum:cameras},transitionType:{type:'string',enum:transitions},
-    sfxCue:{type:'string',enum:effects},musicMood:{type:'string',enum:moods},
-  }}},
-}};
+  scenes:{type:'array',minItems:3,maxItems:12,items:{
+    type:'object',required:['heading','caption','visual','kind',...(includeVisualDetails?['requiredVisualDetails']:[])],
+    properties:{
+      heading:string,caption:string,visual:string,kind:{type:'string',enum:kinds},
+      ...(includeVisualDetails?{requiredVisualDetails:{type:'array',maxItems:maximumVisualDetails,items:string}}:{}),
+      labels:{type:'array',minItems:2,maxItems:4,items:string},
+      videoSearchQueries:{type:'array',maxItems:2,items:string},imageFallbackQueries:{type:'array',maxItems:2,items:string},
+      exactVisualQuery:string,fallbackQuery:string,mediaPreference:{type:'string',enum:mediaPreferences},
+      cameraMotion:{type:'string',enum:cameras},transitionType:{type:'string',enum:transitions},
+      sfxCue:{type:'string',enum:effects},musicMood:{type:'string',enum:moods},
+    },
+  }},
+}});
 
 function meaningfulWords(value) {
   return (value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(word => !ignoredWords.has(word));
@@ -649,17 +677,19 @@ function followsOrderedSteps(scenes,prompt) {
   });
 }
 
-function validatedPlan(plan, baseline, provider, prompt, universal) {
+function validatedPlan(plan, baseline, provider, prompt, universal, reviewVisualOrder) {
   if (!plan || !styles.includes(plan.style) || typeof plan.title !== 'string' || !Array.isArray(plan.scenes) ||
       plan.scenes.length < 3 || plan.scenes.length > (universal?12:5)) return null;
   if (plan.scenes.some(item => !item || !kinds.includes(item.kind) || ['heading','caption','visual'].some(key => typeof item[key] !== 'string' || !item[key].trim()))) return null;
+  const plannedDetails=universal?plan.scenes.map(item=>visualDetails(item.requiredVisualDetails)):[];
+  if(plannedDetails.includes(null)) return null;
   const raw = [plan.title, ...plan.scenes.flatMap(({heading, caption, visual}) => [heading, caption, visual])].join(' ');
   if (raw.length > 5200 || /https?:\/\/|www\.|\b(?:real footage|actual footage|authentic (?:audio|recording|footage)|recorded on location|copyright-free|public domain)\b/iu.test(raw)) return null;
   if (crossesBridge.test(prompt) && plan.scenes.some(({heading, caption, visual}) =>
     [heading, caption, visual].some(value => travelsBelowBridge.test(value) || detachedBridgeMovement.test(value)))) return null;
   const anchors = new Set(meaningfulWords(baseline.title));
   if (anchors.size && !meaningfulWords(raw).some(word => anchors.has(word))) return null;
-  const scenes = plan.scenes.map(item => {
+  const scenes = plan.scenes.map((item,index) => {
     const labels = Array.isArray(item.labels) ? item.labels.filter(label => typeof label === 'string' && label.trim()) : [];
     const cleaned=scene(item.heading, item.caption, item.visual, item.kind, labels.length >= 2 ? labels : undefined);
     if(!universal) return cleaned;
@@ -667,6 +697,7 @@ function validatedPlan(plan, baseline, provider, prompt, universal) {
     return {...cleaned,
       // The whole model response was bounded above; retain the shot directions for artwork as authored.
       visual:text(item.visual,raw.length),
+      ...(plannedDetails[index].length?{requiredVisualDetails:plannedDetails[index]}:{}),
       videoSearchQueries:safeQueries(item.videoSearchQueries),
       imageFallbackQueries:safeQueries(item.imageFallbackQueries),
       exactVisualEntities:safeQueries([item.exactVisualQuery]),fallbackSearchTerms:safeQueries([item.fallbackQuery]),
@@ -678,7 +709,7 @@ function validatedPlan(plan, baseline, provider, prompt, universal) {
     };
   });
   if (['heading','caption'].some(key => new Set(scenes.map(item => item[key].toLowerCase())).size !== scenes.length)) return null;
-  if(!followsOrderedSteps(scenes,prompt)) return null;
+  if(!reviewVisualOrder&&!followsOrderedSteps(scenes,prompt)) return null;
   return {title:text(plan.title, 80) || baseline.title, style:plan.style, scenes, provider, fictional:baseline.fictional};
 }
 
@@ -710,11 +741,15 @@ const broadcastInstruction = [
 
 export async function createCreativePlan(project, {
   providerSettings={},geminiKey,useGemini=false,useOllama=true,useResearch=true,
-  fetchImpl=globalThis.fetch,researchFetch=fetchImpl,transition,avoidThemes,
+  fetchImpl=globalThis.fetch,researchFetch=fetchImpl,transition,avoidThemes,visualRevision,reviewVisualOrder=false,illustrationSlots,
 } = {}) {
   const universal=project.productionMode==='universal_studio';
   const explicitGemini=project.storyPlanner==='gemini';
-  const finalize=plan=>broadcastPlan(project,plan,transition,avoidThemes);
+  if(illustrationSlots!==undefined&&(!universal||!explicitGemini||!Number.isInteger(illustrationSlots)||illustrationSlots<3||illustrationSlots>12)) {
+    throw new Error('An imported storyboard needs an online Gemini Universal Studio project with 3 to 12 illustrations.');
+  }
+  const includeVisualDetails=universal&&(explicitGemini||useGemini&&Boolean(geminiKey));
+  const finalize=plan=>broadcastPlan(project,plan,transition,avoidThemes,illustrationSlots);
   const authored=universal?authoredStoryboard(project):null;
   if(authored) {
     if(explicitGemini) throw new Error('Choose Auto planning to use your written scene timings and directions.');
@@ -743,19 +778,30 @@ export async function createCreativePlan(project, {
     const grounded=guide||article?sourcedPlan(project,baseline,guide,article):null;
     if(grounded) return finalize(grounded);
   }
-  const scriptInstruction=universal?broadcastInstruction:instruction;
+  const scriptInstruction=includeVisualDetails?broadcastInstruction+
+    ' For each scene provide requiredVisualDetails, an array of up to six short, directly visible requirements explicitly asked for in the brief.'+
+    ' Preserve exact colors, counts, object placement, and the pose that makes an important action readable.'+
+    ' Attach details to the scene where they must be visible. Keep crucial steps distinct, place the payoff in the last scene, and use [] for shots with no explicit requirements.':
+    universal?broadcastInstruction:instruction;
+  const revision=text(visualRevision,1800);
+  const revisionInstruction=revision?' Use visualRevision as feedback about missing coverage in the previous plan. Revise the storyboard to assign each prompt-required missing detail to the shot that should depict it. Keep the original brief and event order authoritative.':'';
+  const illustrationInstruction=illustrationSlots?` Return exactly ${illustrationSlots} scenes. The user provided ${illustrationSlots} illustrations in shot order. Match each scene to one illustration by following the brief's event order. Keep narration within ${Math.max(3,Math.floor(project.durationSeconds*2.4/illustrationSlots))} words per scene.`:'';
   const brief = JSON.stringify({
     brief:project.prompt, subject:baseline.title, fictional:baseline.fictional, format:project.format,
     setting:text(project.setting, 80), durationSeconds:project.durationSeconds,
+    ...(revision?{visualRevision:revision}:{}),
+    ...(illustrationSlots?{illustrationSlots}:{}),
     ...(project.species?.note ? {verifiedNote:text(project.species.note, 180)} : {}),
   });
 
   const settings=useGemini&&geminiKey?{...providerSettings,gemini:geminiKey,geminiFreeTier:true}:providerSettings;
   const attempts=[];
-  const plan=await freeStoryboard({instruction:scriptInstruction,input:brief,schema:resultSchema,settings,
+  const plan=await freeStoryboard({instruction:scriptInstruction+illustrationInstruction+revisionInstruction,input:brief,schema:resultSchema(includeVisualDetails),settings,
     ...(explicitGemini?{preferredProvider:'gemini'}:{}),
-    useOllama,fetchImpl,maxTokens:universal?2400:1000,attempts,
-    accept:(candidate,provider)=>validatedPlan(candidate,baseline,provider,project.prompt,universal),
+    useOllama,fetchImpl,maxTokens:includeVisualDetails?3200:universal?2400:1000,attempts,
+    accept:(candidate,provider)=>illustrationSlots&&candidate?.scenes?.length!==illustrationSlots?null:
+      validatedPlan(candidate,baseline,provider,project.prompt,universal,
+        reviewVisualOrder&&provider==='gemini'&&universal&&(project.sourceMode==='illustrated'||baseline.fictional)),
   });
   return finalize(plan??{...baseline,...(attempts.length?{planningFallback:attempts}:{})});
 }

@@ -16,6 +16,7 @@ import {applyStoryboardEdits,storyboardFor} from './storyboard-edits.mjs';
 import {createOwnedMediaLibrary,normalizeMixSettings} from './owned-media.mjs';
 import {existingExportFile} from './export-location.mjs';
 import {createCreativePlan} from './creative-plan.mjs';
+import {reviewStoryboardCoverage} from './story-art-review.mjs';
 import {createCreativeAudio} from './creative-audio.mjs';
 import {createFinalReview,hasCompleteFinalReview} from './final-review.mjs';
 import {updatePostingCalendar} from './posting-calendar.mjs';
@@ -150,10 +151,10 @@ function publicAssets(assets) {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
       bytes,sha256,sceneId,sceneIds,contextSceneIds,inPointSeconds,outPointSeconds,posterUrl,
-      audioRole,visualMatch,visualNote,missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset,motionPreset}=asset;
+      audioRole,visualMatch,visualNote,missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset,motionPreset,visualReview}=asset;
     return {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,inPointSeconds,outPointSeconds,
       durationSeconds,bytes,sha256,sceneId,sceneIds,contextSceneIds,posterUrl,audioRole,visualMatch,visualNote,
-      missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset,motionPreset};
+      missionIdentity,generated,generatedProvider,illustrative,mediaKind,offset,motionPreset,visualReview};
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
@@ -237,9 +238,9 @@ function needsBriefReprepare(project) {
   const plan=project.assets?.generatedPlan;
   if(project.productionMode!==UNIVERSAL_STUDIO||!plan||project.export||project.youtubeUpload?.receipt?.videoId) return false;
   if(hasAuthoredStoryboard(project.prompt)&&!plan.storyBrief) return true;
-  return project.storyPlanner==='gemini'&&plan.provider==='gemini'&&(project.sourceMode==='illustrated'||plan.fictional)&&
+  return plan.provider==='gemini'&&(project.sourceMode==='illustrated'||plan.fictional)&&
     productionChoice(project.prompt,project.sourceMode)!=='recorded'&&Boolean(plan.scenes?.some(scene=>scene.visualMode!=='diagram'))&&
-    !project.assets.photos?.some(asset=>asset.generatedProvider==='gemini-scene');
+    !project.assets.photos?.some(asset=>['gemini-scene','imported-illustration'].includes(asset.generatedProvider)&&asset.visualReview?.passed);
 }
 
 function needsProjectReprepare(project) {
@@ -298,10 +299,21 @@ export async function createProject(input) {
   }
   const sourceMode=offline?'illustrated':input.sourceMode??'auto';
   const modeChoice=kids?KIDS_STORY:offline||storyPlanner==='gemini'?UNIVERSAL_STUDIO:requestedMode;
+  let storyboardImageIds;
+  if(input.storyboardImageIds!==undefined) {
+    const ids=input.storyboardImageIds;
+    if(storyPlanner!=='gemini'||sourceMode!=='illustrated'||offline||!Array.isArray(ids)||ids.length<3||ids.length>12||new Set(ids).size!==ids.length) {
+      throw new Error('Choose Gemini and Illustrated, then select 3 to 12 distinct images in shot order.');
+    }
+    const images=await Promise.all(ids.map(id=>ownedMedia.resolve(id)));
+    if(images.some(asset=>asset.kind!=='photo')) throw new Error('Storyboard artwork must contain still images.');
+    storyboardImageIds=images.map(({id})=>id);
+  }
   const plan=await resolveProductionPrompt(prompt,input.format,sourceMode,modeChoice);
   const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
   const project={...plan,formatChoice:kids?'long':input.format ?? 'auto',...(kids?{}:{trend:trends()}),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
     sourceMode,modeChoice,automaticUpload,...(storyPlanner==='gemini'?{storyPlanner}:{}),...(offline?{offline:true}:{}),
+    ...(storyboardImageIds?{storyboardImageIds}:{}),
     renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   const preset=await ownedMedia.resolvePreset(input.brandPresetId);
   if(preset) {
@@ -708,9 +720,10 @@ async function prepareProduction(project, work, job, emit, evidence) {
   const suggestion=await learner.recommend(project).catch(()=>null);
   evidence.search={queries:project.visualQueries,skipped:true,hits:0,attempted:0,discovery:[]};
   const assetSettings=project.offline?{}:settings();
+  const storyboardImages=project.storyboardImageIds?await Promise.all(project.storyboardImageIds.map(id=>ownedMedia.resolve(id))):undefined;
   let percent=5;
   const options={
-    ...binaries(),root,refresh:job.refreshAssets,emit:message=>emit(Math.min(48,percent+=4),String(message)),
+    ...binaries(),root,storyboardImages,refresh:job.refreshAssets,emit:message=>emit(Math.min(48,percent+=4),String(message)),
   };
   let sourceGap;
   let visuals={photos:[],clips:[],alternates:[]};
@@ -741,10 +754,27 @@ async function prepareProduction(project, work, job, emit, evidence) {
     throw sourceMatchError('This brief requires a verified animal recording. Choose Wildlife YouTube to make a field-recording video with matching visuals. Universal Studio does not currently combine narration with a required animal recording.');
   }
   emit(52,'Writing the scenes');
-  const generatedPlan=await createCreativePlan(project,{
+  const planningOptions={
     transition:suggestion?.transition,avoidThemes:suggestion?.recentThemes,providerSettings:assetSettings,
+    reviewVisualOrder:productionChoice(project.prompt,project.sourceMode)!=='recorded',
+    ...(storyboardImages?{illustrationSlots:storyboardImages.length}:{}),
     ...(project.offline?{useOllama:false,useResearch:false}:{}),
-  });
+  };
+  let generatedPlan=await createCreativePlan(project,planningOptions);
+  if(generatedPlan.provider==='gemini'&&(project.sourceMode==='illustrated'||generatedPlan.fictional)&&
+    productionChoice(project.prompt,project.sourceMode)!=='recorded') {
+    const review=plan=>reviewStoryboardCoverage({brief:project.prompt,scenes:plan.scenes,settings:assetSettings});
+    emit(53,'Checking the storyboard against the original brief');
+    let coverage=await review(generatedPlan);
+    if(!coverage.passed) {
+      emit(54,'Restoring missing visual details in the storyboard');
+      const visualRevision=[...coverage.missing,coverage.direction].filter(Boolean).join(' ');
+      generatedPlan=await createCreativePlan({...project,storyPlanner:'gemini'},{...planningOptions,visualRevision});
+      if(generatedPlan.provider!=='gemini') throw new Error('Gemini could not revise the illustrated storyboard. Retry the project.');
+      coverage=await review(generatedPlan);
+      if(!coverage.passed) throw new Error('The storyboard still omits details from the brief. '+coverage.missing.join(' '));
+    }
+  }
   if(generatedPlan.fictional&&project.sourceMode!=='recorded'&&productionChoice(project.prompt,project.sourceMode)!=='recorded') {
     project.requiresSubjectVisuals=false;
   }
@@ -794,7 +824,8 @@ async function prepareProduction(project, work, job, emit, evidence) {
   const illustratesRealScene=usedVisuals.some(asset=>asset.illustrative===true&&
     generatedPlan.scenes.some(scene=>scene.visualMode==='real_media'&&asset.sceneIds?.includes(scene.sceneId)));
   if(illustratesRealScene||usedVisuals.every(asset=>asset.illustrative===true)) {
-    sourceGap=usedVisuals.some(asset=>asset.generatedProvider==='gemini-scene')?'This video uses original vector illustrations drawn from the Gemini storyboard.':
+    sourceGap=usedVisuals.some(asset=>asset.generatedProvider==='imported-illustration')?'This video uses reviewed creator-supplied storyboard illustrations.':
+      usedVisuals.some(asset=>asset.generatedProvider==='gemini-scene')?'This video uses original vector illustrations drawn from the Gemini storyboard.':
       usedVisuals.every(asset=>asset.illustrative===true)?'This video uses locally generated editorial illustrations.':
       'Original illustrations supplement the licensed source media.';
     evidence.recoveries.push('illustration-fallback');

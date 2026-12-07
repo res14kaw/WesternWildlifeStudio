@@ -3,6 +3,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 export const geminiModel='gemini-3.5-flash-lite';
 export const geminiModelEndpoint='https://generativelanguage.googleapis.com/v1beta/models/'+geminiModel;
 const geminiArtworkFallback=geminiModelEndpoint.replace(geminiModel,'gemini-3.1-flash-lite');
+const geminiDetailedArtwork=geminiModelEndpoint.replace(geminiModel,'gemini-3.8-flash');
 
 const transientStatuses=new Set([408,500,502,503,504]);
 const shortRetryLimit=4000;
@@ -54,20 +55,39 @@ function compactGeminiSchema(schema) {
   };
 }
 
-export async function generateGeminiText(key,input,{instruction,schema,maxTokens=260,artwork=false,fetchImpl=globalThis.fetch}={}) {
-  const signal=AbortSignal.timeout(schema?60000:25000);
-  const body=JSON.stringify({
+export async function generateGeminiText(key,input,{instruction,schema,maxTokens=260,artwork=false,detailedArtwork=false,inlineImage,fetchImpl=globalThis.fetch}={}) {
+  const parts=[{text:input}];
+  if(inlineImage) {
+    const {mimeType,data}=inlineImage;
+    if(!['image/png','image/jpeg'].includes(mimeType)||typeof data!=='string'||!data.length||
+      data.length>4000000||data.length%4!==0||!/^[a-z0-9+/]+={0,2}$/iu.test(data)) {
+      throw responseError('invalid-image','Provide a PNG or JPEG reference image under 3 MB.');
+    }
+    parts.push({inlineData:{mimeType,data}});
+  }
+  const payload={
     ...(instruction?{systemInstruction:{parts:[{text:instruction}]}}:{}),
-    contents:[{role:'user',parts:[{text:input}]}],
-    generationConfig:{maxOutputTokens:maxTokens,thinkingConfig:{thinkingLevel:'MINIMAL'},
+    contents:[{role:'user',parts}],
+    generationConfig:{maxOutputTokens:maxTokens,
       ...(schema?{responseMimeType:'application/json',responseJsonSchema:compactGeminiSchema(schema)}:{})},
-  });
-  // One retry for short-lived overload or a short server-specified quota delay.
-  let endpoint=geminiModelEndpoint;
-  for(let attempt=0;attempt<2;attempt++) {
-    const response=await fetchImpl(endpoint+':generateContent',{
-      method:'POST',redirect:'error',signal,body,headers:{'Content-Type':'application/json','x-goog-api-key':key},
-    });
+  };
+  // Give each model its own timeout so an overloaded model cannot exhaust the fallback's time.
+  const endpoints=detailedArtwork?[geminiDetailedArtwork,geminiModelEndpoint,geminiArtworkFallback]:
+    artwork?[geminiModelEndpoint,geminiArtworkFallback]:[geminiModelEndpoint,geminiModelEndpoint];
+  for(const [attempt,endpoint] of endpoints.entries()) {
+    const hasFallback=attempt<endpoints.length-1;
+    const signal=AbortSignal.timeout(artwork?35000:schema?60000:25000);
+    const body=JSON.stringify({...payload,generationConfig:{...payload.generationConfig,
+      thinkingConfig:{thinkingLevel:endpoint===geminiDetailedArtwork?'LOW':'MINIMAL'}}});
+    let response;
+    try {
+      response=await fetchImpl(endpoint+':generateContent',{
+        method:'POST',redirect:'error',signal,body,headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      });
+    } catch(error) {
+      if(artwork&&hasFallback&&signal.aborted) continue;
+      throw error;
+    }
     if(response.ok) {
       const answer=await response.json().catch(error=>{
         signal.throwIfAborted();
@@ -80,10 +100,9 @@ export async function generateGeminiText(key,input,{instruction,schema,maxTokens
     signal.throwIfAborted();
     const details=Array.isArray(failure?.details)?failure.details:[];
     const delay=retryDelay(response,details);
-    if(attempt===0&&((response.status===429&&delay!==null)||transientStatuses.has(response.status))&&
+    if(hasFallback&&((response.status===429&&delay!==null)||transientStatuses.has(response.status)||detailedArtwork&&response.status===404)&&
         (delay??0)<=shortRetryLimit) {
-      if(artwork&&response.status===503) endpoint=geminiArtworkFallback;
-      await pause(Math.max(800,delay??0)+Math.floor(Math.random()*200),undefined,{signal});
+      await pause(Math.max(800,delay??0)+Math.floor(Math.random()*200));
       continue;
     }
     const badKey=details.some(entry=>entry?.['@type']==='type.googleapis.com/google.rpc.ErrorInfo'&&entry.reason==='API_KEY_INVALID');

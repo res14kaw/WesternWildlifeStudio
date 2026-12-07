@@ -363,7 +363,22 @@ function CalloutBadge({badge,elapsed,span,portrait,safe,palette}) {
   </div>;
 }
 
-function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,title,chapterStart}) {
+function reviewedStoryShot(plan,shot) {
+  return plan.fictional===true&&shot?.kind==='illustration'&&['gemini-scene','imported-illustration'].includes(shot.asset?.generatedProvider)&&
+    shot.asset.visualReview?.passed===true;
+}
+
+function storyCamera(camera,progress) {
+  if(camera==='hold') return 'none';
+  if(camera==='pan-left'||camera==='pan-right') {
+    const direction=camera==='pan-left'?-1:1;
+    return `translate3d(${direction*(progress-.5)*1.2}%, 0, 0) scale(1.024)`;
+  }
+  const scale=camera==='pull-back'?1.036-progress*.031:1.005+progress*.031;
+  return `scale(${scale})`;
+}
+
+function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,title,chapterStart,reviewedStory=false}) {
   const {fps,width,height}=useVideoConfig();
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
@@ -374,16 +389,16 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,t
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*2;
   const zoom=camera==='pull-back'?1.045-smooth*.032:camera==='hold'?1.015:1.02+smooth*.037;
   const y=camera==='hold'?0:(smooth-.5)*.85;
-  const motion=`translate3d(${x}%, ${y}%, 0) scale(${zoom})`;
+  const motion=reviewedStory?storyCamera(camera,smooth):`translate3d(${x}%, ${y}%, 0) scale(${zoom})`;
   const backgroundMotion=`translate3d(${-x*.63}%, ${-y*.4}%, 0) scale(${1.15+smooth*.03})`;
   const chapterTitle=chapterStart?scene.chapterTitle:null;
-  const chapterCard=chapterTitle&&elapsed<fps*1.65;
+  const chapterCard=!reviewedStory&&chapterTitle&&elapsed<fps*1.65;
   const paperGlide=usesPaperGlide(scene,asset);
   const motionPhase=Array.isArray(scene.actionProgress)&&scene.actionProgress.length===2
     ?interpolate(phase,[0,1],scene.actionProgress):phase;
   const heading=thumbnail?project.coverTitle||title:chapterCard&&!paperGlide?chapterTitle:null;
   const coverInset=project.coverSide==='right'?'27% 5% 10% 57%':'29% 42% 10% 5%';
-  const photoNote=paperGlide?null:
+  const photoNote=paperGlide||reviewedStory?null:
     contextual||asset?.generatedProvider||chapterCard?shotLabel(shot):null;
   const safe=portrait?76:thumbnail?64:105;
   const fact=contextual||scene.calloutBadge?'':String(scene.factCallout??scene.fact??'').trim().slice(0,110);
@@ -400,11 +415,11 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,t
         }}><PanelArtwork scene={scene} title={title} phase={phase} sequenceProgress={phase} palette={palette} /></AbsoluteFill>
       </>
     }
-    {!paperGlide&&<BroadcastGrade phase={phase} archival={palette.grain} />}
-    <div style={{position:'absolute',left:safe,top:portrait?126:thumbnail?46:58,
+    {!paperGlide&&<BroadcastGrade phase={phase} archival={palette.grain} reviewedStory={reviewedStory} />}
+    {!reviewedStory&&<div style={{position:'absolute',left:safe,top:portrait?126:thumbnail?46:58,
       ...(paperGlide?{background:'#233936',padding:'9px 13px',borderRadius:12}:{})}}>
       <BrandMark size={portrait?37:39} name={project.watermark} initial={project.watermark?.[0]} />
-    </div>
+    </div>}
     {thumbnail?<div style={{position:'absolute',inset:coverInset,display:'flex',alignItems:'end',
       background:asset&&!paperGlide?'radial-gradient(ellipse at 0 90%, #08131fba, transparent 90%)':undefined}}>
       <div style={{...headingStyle(heading,true,true),fontFamily:palette.heading,color:ink,textShadow:paperGlide?'0 2px 14px #eaf0dd':'0 4px 34px #04080b',lineHeight:1.02}}>{heading}</div>
@@ -422,8 +437,8 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,t
       {photoNote&&<div style={{position:'absolute',left:safe,right:safe,top:portrait?181:121}}>
         <Eyebrow fontSize={20} color={paperGlide?'#234645':palette.accent}>{photoNote}</Eyebrow>
       </div>}
-      {scene.calloutBadge&&<CalloutBadge badge={scene.calloutBadge} elapsed={elapsed} span={span} portrait={portrait} safe={safe} palette={palette} />}
-      {fact&&<div style={{position:'absolute',left:safe,right:portrait?188:'34%',bottom:portrait?440:224,
+      {!reviewedStory&&scene.calloutBadge&&<CalloutBadge badge={scene.calloutBadge} elapsed={elapsed} span={span} portrait={portrait} safe={safe} palette={palette} />}
+      {!reviewedStory&&fact&&<div style={{position:'absolute',left:safe,right:portrait?188:'34%',bottom:portrait?440:224,
         opacity:interpolate(phase,[0,.19],[0,1],easing),maxWidth:1040,width:'fit-content',
         padding:'12px 18px',borderLeft:`4px solid ${palette.accent}`,backgroundColor:'#0b1018e8',
         color:palette.text,fontFamily:palette.body,fontSize:portrait?33:34,fontWeight:650,lineHeight:1.15,
@@ -469,12 +484,14 @@ function BroadcastVideo({project,assets,thumbnail}) {
     (!speech||plan.narration===false||speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70)
       ? scene.narrationText||speech?.text||scene.caption : '';
   const outgoing=spans[index-1];
+  const reviewedStory=!thumbnail&&reviewedStoryShot(plan,shots[index]);
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
     {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={outgoing.scene} shot={shots[index-1]}
-      elapsed={outgoing.end-outgoing.start} span={outgoing.end-outgoing.start} thumbnail={false} hold palette={palette} title={title} />}
+      elapsed={outgoing.end-outgoing.start} span={outgoing.end-outgoing.start} thumbnail={false} hold palette={palette} title={title}
+      reviewedStory={reviewedStoryShot(plan,shots[index-1])} />}
     <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter}}>
       <BroadcastShot project={project} scene={scene} shot={shots[index]} elapsed={elapsed} span={span} thumbnail={thumbnail}
-        palette={palette} title={title} chapterStart={chapterStart} />
+        palette={palette} title={title} chapterStart={chapterStart} reviewedStory={reviewedStory} />
     </Sequence>
     {!thumbnail&&showSpeech&&<div style={{
       position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,
@@ -482,6 +499,8 @@ function BroadcastVideo({project,assets,thumbnail}) {
       background:'#0b1018e8',color:palette.text,fontFamily:palette.body,fontWeight:680,
       fontSize:customCaption&&scene.editorCaption.length>90?(height>width?39:42):height>width?44:43,
       lineHeight:1.15,textWrap:'pretty',overflowWrap:'anywhere',
+      ...(reviewedStory?{bottom:height>width?225:72,padding:'0 12px',background:'transparent',color:'#fffdf7',
+        textShadow:'0 2px 3px #07101a, 0 4px 10px #07101a, 0 0 18px #07101ac0'}:{}),
     }}>{showSpeech}</div>}
   </AbsoluteFill>;
 }
