@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Western Wildlife Studio",
+  "short_name": "Wildlife Studio",
+  "description": "Create videos on your Windows PC from your iPhone.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#111b18",
+  "background_color": "#111b18",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}

@@ -4,6 +4,7 @@ import {existsSync,mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {appOrigin,desktopProtocol} from './media-protocol.mjs';
 import {runDesktopProof,saveDesktopProof} from './proof.mjs';
+import {createPhoneControl} from './phone-control.mjs';
 
 const appName='Western Wildlife Studio';
 const appId='com.westernwildlife.studio';
@@ -21,6 +22,7 @@ const runtime=app.isPackaged?path.join(process.resourcesPath,'runtime'):path.joi
 const proofState={package:app.isPackaged,version:app.getVersion(),executable:process.execPath,workspace,mode:proofMode};
 let window;
 let worker;
+let phone;
 const pending=new Map();
 
 app.setName(appName);
@@ -143,6 +145,10 @@ async function start() {
   }
   mkdirSync(workspace,{recursive:true});
   startWorker();
+  phone=createPhoneControl({
+    profile:app.getPath('userData'),ui:path.join(appRoot,'desktop','phone-ui'),
+    requestWorker,disabled:Boolean(proofPath||requestedWorkspace||process.env.WWS_OFFLINE==='1'),
+  });
   protocol.handle('studio',desktopProtocol({workspace,ui,requestWorker}));
   const ownsRenderer=contents=>Boolean(contents)&&window?.webContents===contents&&isStudioDocument(contents.getURL());
   session.defaultSession.setPermissionRequestHandler((contents,permission,callback)=>{
@@ -164,7 +170,7 @@ async function start() {
       (body!==undefined&&(typeof body!=='object'||body===null||Array.isArray(body)||JSON.stringify(body).length>65536))) {
       throw new Error('Invalid Studio request.');
     }
-    return requestWorker(body===undefined?'GET':'POST',route,body);
+    return route.startsWith('phone/')?phone.request(route,body):requestWorker(body===undefined?'GET':'POST',route,body);
   });
   await createWindow();
   if(proofPath) {
@@ -172,6 +178,11 @@ async function start() {
     await saveDesktopProof(proofPath,result);
     app.quit();
     return;
+  }
+  await phone.restore().catch(()=>{});
+  if(process.argv.includes('--enable-phone-access')) {
+    try {await phone.request('phone/enable',{});}
+    catch(error) {dialog.showErrorBox('Phone access',error.message);}
   }
   window.show();
 }
@@ -184,7 +195,10 @@ if(!app.requestSingleInstanceLock()) {
     window?.focus();
   });
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',()=>worker?.kill());
+  app.on('before-quit',()=>{
+    void phone?.close().catch(()=>{});
+    worker?.kill();
+  });
   start().catch(async error=>{
     const message=error?.message??'Startup failed.';
     if(proofPath&&path.isAbsolute(proofPath)) await saveDesktopProof(proofPath,{...proofState,passed:false,error:message}).catch(()=>{});

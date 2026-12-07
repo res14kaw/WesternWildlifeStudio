@@ -1,5 +1,13 @@
 # Western Wildlife Studio
 
+## Use Studio from your iPhone
+
+The Windows app can run a private phone companion through Tailscale Serve. The companion uses the same project queue on this PC. In **Studio settings → Phone access**, choose **Enable phone access**. Studio verifies your connected Tailscale account and uses a separate HTTPS service on port 8443. The local listener is available while the Windows app is open and the PC is awake.
+
+Connect Tailscale on the iPhone using the same account. Open the private link shown in Studio in Safari. Use **Share → Add to Home Screen → Open as Web App**, then open the new icon. Choose **Pair a phone** in Windows Studio and enter the one-time code on the iPhone.
+
+From the phone you can submit a prompt, follow the render queue, and play or download the exact completed MP4. Use **Revoke phone access** in Windows Studio to end a phone session or **Turn off** to disable the private service.
+
 Install **Western Wildlife Studio** with its Windows MSI and open it from Start. On a PC upgraded from the browser version, point any existing desktop shortcut to the installed executable under `%LOCALAPPDATA%\Programs\western-wildlife-studio`. The installed app loads its interface locally and uses a desktop worker. It does not need a permanent localhost server, Node.js, Chrome, or Python installed separately.
 
 If this Windows profile already has a Studio library under `%USERPROFILE%\WesternWildlifeStudio`, the desktop app opens it in place. Fresh installations use `%LOCALAPPDATA%\WesternWildlifeStudio\library`. Saved exports keep their existing paths. The YouTube connection uses the same Windows-protected store. Close the old browser-based Studio server before opening its library in the desktop app.

@@ -8,6 +8,7 @@ export default {
     'package.json',
     'desktop/*.mjs',
     'desktop/preload.cjs',
+    'desktop/phone-ui/**/*',
     'dist-desktop/ui/**/*',
     'dist-desktop/render-bundle/**/*',
     '!dist-desktop/render-bundle/public/**/*',

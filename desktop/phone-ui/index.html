@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111b18">
+    <meta name="color-scheme" content="dark">
+    <meta name="referrer" content="no-referrer">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Wildlife Studio">
+    <title>Western Wildlife Studio</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="icon" href="/icon-192.png" type="image/png">
+    <link rel="stylesheet" href="/styles.css">
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-content">
+        <div class="brand">
+          <img src="/icon-192.png" width="42" height="42" alt="">
+          <span>Western Wildlife<strong>Studio</strong></span>
+        </div>
+        <div id="connection" class="connection" role="status" data-state="waiting">Connecting</div>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <section id="connect-view" class="gate" aria-labelledby="connect-title">
+        <div class="hero">
+          <h1 id="connect-title">Connect to Studio</h1>
+          <p id="connect-message" role="status">Looking for your Windows studio…</p>
+        </div>
+        <button id="reconnect" class="button secondary" type="button" hidden>Try again</button>
+      </section>
+
+      <section id="pair-view" class="gate" aria-labelledby="pair-title" hidden>
+        <div class="hero">
+          <h1 id="pair-title">Pair this iPhone</h1>
+          <p>Open <strong>Phone access</strong> in Western Wildlife Studio on Windows and generate a pairing code.</p>
+        </div>
+        <form id="pair-form" class="surface pair-card">
+          <label for="pair-code">8-digit pairing code</label>
+          <input id="pair-code" class="code-input" type="text" inputmode="numeric" autocomplete="one-time-code"
+            maxlength="11" placeholder="0000 0000" required aria-describedby="pair-feedback">
+          <p id="pair-feedback" class="feedback" role="alert" hidden></p>
+          <button id="pair-submit" class="button primary" type="submit">Pair with Studio</button>
+        </form>
+      </section>
+
+      <div id="paired-view" hidden>
+        <p id="network-warning" class="feedback network" role="status" hidden></p>
+
+        <section id="create-view" aria-labelledby="create-title">
+          <div class="hero">
+            <h1 id="create-title" tabindex="-1">Create a video</h1>
+            <p>Describe your video. Your Windows PC does the rendering.</p>
+          </div>
+          <form id="create-form" class="surface composer">
+            <label for="prompt">Video prompt</label>
+            <textarea id="prompt" name="prompt" rows="4" maxlength="600" required
+              placeholder="A short video about red foxes in a snowy forest" aria-describedby="prompt-help"></textarea>
+            <p id="prompt-help" class="field-note">Include a length or format if you have one in mind.</p>
+            <fieldset>
+              <legend>Production mode</legend>
+              <div class="mode-grid">
+                <label class="mode">
+                  <input type="radio" name="productionMode" value="auto" checked>
+                  <span class="mode-card"><strong>Auto</strong><small>Choose from the prompt</small></span>
+                </label>
+                <label class="mode">
+                  <input type="radio" name="productionMode" value="wildlife_youtube">
+                  <span class="mode-card"><strong>Wildlife</strong><small>Animals and nature</small></span>
+                </label>
+                <label class="mode">
+                  <input type="radio" name="productionMode" value="universal_studio">
+                  <span class="mode-card"><strong>Universal</strong><small>Illustrated and narrated</small></span>
+                </label>
+                <label class="mode">
+                  <input type="radio" name="productionMode" value="kids_story">
+                  <span class="mode-card"><strong>Kids Story</strong><small>Animated episodes</small></span>
+                </label>
+              </div>
+            </fieldset>
+            <p id="create-feedback" class="feedback" role="alert" hidden></p>
+            <button id="create-submit" class="button primary" type="submit">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8.5 5.5 19 12 8.5 18.5z"></path>
+              </svg>
+              <span>Generate video</span>
+            </button>
+          </form>
+          <p class="footnote">Keep Studio open and your PC awake while the video renders.</p>
+        </section>
+
+        <section id="projects-view" aria-labelledby="projects-title" hidden>
+          <div id="projects-list-view">
+            <div class="hero projects-hero">
+              <h1 id="projects-title" tabindex="-1">Projects</h1>
+              <p id="queue-summary" role="status">Loading your queue…</p>
+            </div>
+            <ul id="project-list" class="project-list" aria-label="Video projects"></ul>
+            <div id="queue-empty" class="surface empty" hidden>
+              <h2>No projects yet</h2>
+              <p>Send your first video to Studio from Create.</p>
+              <button id="empty-create" class="button secondary" type="button">Create a video</button>
+            </div>
+            <button id="sign-out" type="button" class="button text-button">Unpair this iPhone</button>
+            <p id="signout-feedback" class="feedback" role="alert" hidden></p>
+          </div>
+          <div id="project-detail" hidden>
+            <button id="back-to-projects" class="button back-button" type="button">‹ All projects</button>
+            <div class="hero detail-hero">
+              <h1 id="detail-title" tabindex="-1"></h1>
+              <p id="detail-meta"></p>
+            </div>
+            <div class="video-card">
+              <video id="video" controls playsinline preload="metadata" aria-label="Finished video"></video>
+            </div>
+            <p id="video-status" class="field-note" role="status" hidden></p>
+            <p id="video-feedback" class="feedback" role="alert" hidden></p>
+            <button id="reload-video" class="button secondary download" type="button" hidden>Reload video</button>
+            <a id="download" class="button primary download" download hidden>Download MP4</a>
+          </div>
+        </section>
+      </div>
+      <noscript><p class="feedback">Enable JavaScript in Safari to connect to Studio.</p></noscript>
+    </main>
+
+    <nav id="tab-bar" class="tab-bar" aria-label="Studio navigation" hidden>
+      <div class="tabs">
+        <button id="tab-create" class="tab" type="button" aria-current="page" aria-controls="create-view">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65"
+            stroke-linecap="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="4"></rect><path d="M8.5 12h7M12 8.5v7"></path>
+          </svg>
+          <span>Create</span>
+        </button>
+        <button id="tab-projects" class="tab" type="button" aria-controls="projects-view">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path>
+          </svg>
+          <span>Projects</span>
+        </button>
+      </div>
+    </nav>
+  </body>
+</html>

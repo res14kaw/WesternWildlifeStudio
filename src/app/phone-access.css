@@ -1,0 +1,31 @@
+.phone-access {
+  display: grid;
+  justify-items: start;
+  gap: 11px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+}
+.phone-access-heading,.phone-access-address,.phone-access-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+}
+.phone-access-heading h3 { margin: 0; }
+.phone-access-heading svg { color: var(--warm); }
+.phone-access-state { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+.phone-access p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.phone-access-address,.phone-access-actions { flex-wrap: wrap; }
+.phone-access-address code { flex: 1 1 190px; overflow-wrap: anywhere; color: var(--warmbright); }
+.phone-access-pair {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.phone-access-pair strong { font-size: 25px; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
+.phone-access-pair span { color: var(--muted); font-size: 12px; }

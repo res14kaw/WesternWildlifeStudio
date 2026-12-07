@@ -12,6 +12,7 @@ import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtu
 import FinalReview from './final-review.jsx';
 import PostingCalendar from './posting-calendar.jsx';
 import SourcePreview from './source-preview.jsx';
+import PhoneAccess from './phone-access.jsx';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -103,10 +104,11 @@ function Settings({snapshot, connection, onConnection, onClose, onSaved}) {
   return <dialog className="preferences" ref={dialog} aria-labelledby="settings-heading" onCancel={event=>{event.preventDefault();onClose();}}
     onClick={event=>{if (event.target===event.currentTarget) onClose();}}>
     <form className="settings-drawer" onSubmit={save}>
-      <header className="section-head drawer-heading"><div><h2 id="settings-heading">Free API &amp; Keys Vault</h2><p>Local studio settings</p></div>
+      <header className="section-head drawer-heading"><div><h2 id="settings-heading">Studio settings</h2></div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close settings" autoFocus><X size={21}/></button>
       </header>
       <div className="preferences-body">
+        {typeof window!=='undefined'&&window.studio?.request&&<PhoneAccess api={api}/>}
         <div className="default-engines">
           <h3>Available without keys</h3>
           <p>Local prompt parsing, Remotion rendering, and public sources such as Wikimedia Commons, iNaturalist, and Internet Archive.</p>
