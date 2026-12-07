@@ -154,12 +154,19 @@ function observeFailedResult(task,data) {
       if(project?.status==='failed') {
       const route=`projects/${project.id}/${project.lastAction??''}`;
       const details=project.failureDetails;
+      const failure=details?{
+        name:details.name,message:details.message,stack:details.stack,statusCode:details.statusCode,
+        code:details.code,rawResponse:null,
+      }:{
+        name:'PersistedPipelineFailure',message:String(project.error??project.message??'The project is in a failed state.'),
+        stack:null,statusCode:null,code:null,rawResponse:null,
+      };
       recordFailure('project:'+project.id,diagnosticStageForRoute(route),project.error??project.message,
-        {projectId:project.id,prompt:project.prompt,action:project.lastAction},route,details?{
-          stage:details.stage,route:details.route,method:details.method,source:'persisted pipeline failure',
-          error:{name:details.name,message:details.message,stack:details.stack,statusCode:details.statusCode,
-            code:details.code,rawResponse:null},
-        }:{});
+        {projectId:project.id,prompt:project.prompt,action:project.lastAction},route,{
+          stage:details?.stage??diagnosticStageForRoute(route),route:details?.route??route,
+          method:details?.method??'UNKNOWN',
+          source:details?'persisted pipeline failure':'persisted failure; original exception details unavailable',error:failure,
+        });
       } else if(project?.status==='finished'&&!project.export?.files?.video) {
         const route=`projects/${project.id}/render`;
         recordFailure('empty-export:'+project.id,'File export / empty media',
