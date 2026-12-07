@@ -1132,7 +1132,7 @@ async function storeStudioIllustration(png,art,scene,context,comfy=false) {
     return {kind:'photo',path,url:'/cache/'+file,width:geometry.width,height:geometry.height,bytes:png.length,sha256:hash,
       label:art.title,credit,source:art.source,license:comfy?'Locally generated illustration':'Original illustration',provider,
       visualMatch:'generated-illustration',generated:true,illustrative:true,
-      ...(gemini?{generatedProvider:'gemini-scene'}:comfy?{generatedProvider:'comfyui'}:{}),
+      ...(comfy?{generatedProvider:'comfyui'}:art.generatedProvider?{generatedProvider:art.generatedProvider}:{}),
       ...(!comfy&&art.motionPreset?{motionPreset:art.motionPreset}:{}),
       visualNote:'Original illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
   } finally {
@@ -1196,7 +1196,7 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
     if(geminiArt&&scene.visualMode!=='diagram'&&!drawing) {
       throw new Error('Gemini scene artwork is missing for '+scene.heading+'. Try building the project again.');
     }
-    const art=drawing?{...drawing,generatedProvider:'gemini-scene'}:illustrationArtwork(project,scene);
+    const art=drawing??illustrationArtwork(project,scene);
     if(comfy&&scene.visualMode!=='diagram'&&!art.motionPreset) {
       try {
         const response=await comfy(project,scene);

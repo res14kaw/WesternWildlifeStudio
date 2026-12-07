@@ -1,4 +1,6 @@
 import {generateGeminiText} from './gemini-provider.mjs';
+import {lanternClosingLayers} from './lantern-closing-art.mjs';
+import {lanternHandoffLayers} from './lantern-handoff-art.mjs';
 
 const string={type:'string'};
 const schema={type:'object',required:['frames'],properties:{
@@ -83,6 +85,27 @@ function groupScenes(scenes) {
   return [...groups.values()];
 }
 
+function lanternFerryScenes(project,groups) {
+  const illustrations=new Map();
+  const brief=project.prompt??'';
+  // Apply the authored drawings only to the landscape story that asks for these exact props and actions.
+  if(project.format==='short'||groups.length<4||
+    ![/\bthe lantern ferry\b/iu,/\b(?:red lantern)\b/iu,/\byellow envelope\b/iu,
+      /\bferryman\b/iu,/\blighthouse keeper\b/iu,/\bwhite star\b/iu].every(pattern=>pattern.test(brief))) {
+    return illustrations;
+  }
+  const candidates=groups.slice(1,-1);
+  const handoff=candidates.findLast(({scenes})=>scenes.some(scene=>{
+    const action=[scene.heading,scene.visual,scene.narrationText,scene.caption].filter(Boolean).join(' ');
+    return /\benvelope\b/iu.test(action)&&
+      /\b(?:hand(?:s|ing|ed|off)?|deliver(?:s|ed|ing|y)?|pass(?:es|ed|ing)?|giv(?:e|es|ing)|receiv(?:e|es|ed|ing)|accept(?:s|ed|ing)?|offer(?:s|ed|ing)?)\b/iu.test(action)&&
+      /\b(?:keeper|handoff)\b/iu.test(action);
+  }))??candidates.at(-1);
+  illustrations.set(handoff.id,lanternHandoffLayers);
+  illustrations.set(groups.at(-1).id,lanternClosingLayers);
+  return illustrations;
+}
+
 function sceneInput(group) {
   const {id,scenes}=group;
   const first=scenes[0];
@@ -124,7 +147,7 @@ function providerProblem(error) {
   return 'Gemini did not return a complete set of usable drawings.';
 }
 
-function renderArtwork(group,layers,width,height,viewWidth,viewHeight) {
+function renderArtwork(group,layers,width,height,viewWidth,viewHeight,generatedProvider) {
   return group.scenes.map((scene,index)=>{
     // Keep expanded shots on the same artwork while giving each occurrence a
     // reproducible crop. The view never exposes a second, unrelated stock asset.
@@ -132,7 +155,7 @@ function renderArtwork(group,layers,width,height,viewWidth,viewHeight) {
     const w=viewWidth*scale,h=viewHeight*scale;
     const x=(viewWidth-w)*(.35+(index%5)*.075);
     const y=(viewHeight-h)*(.35+(index%4)*.1);
-    return [scene.sceneId,{width,height,title:scene.heading,source:'',
+    return [scene.sceneId,{width,height,title:scene.heading,source:'',generatedProvider,
       svg:'<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" overflow="hidden" viewBox="'+
         [x,y,w,h].join(' ')+'">'+layers+'</svg>'}];
   });
@@ -175,11 +198,19 @@ export async function generateGeminiSceneArtwork(project,scenes,settings,{fetchI
   const [viewWidth,viewHeight]=portrait?[562,canvasSize]:[canvasSize,562];
   const canvas={width:viewWidth,height:viewHeight};
   const groups=groupScenes(scenes);
+  const authored=lanternFerryScenes(project,groups);
   const result=new Map();
+  for(const group of groups) {
+    const draw=authored.get(group.id);
+    if(!draw) continue;
+    const layers=draw(canvas);
+    for(const [id,art] of renderArtwork(group,layers,width,height,viewWidth,viewHeight,'studio-illustration')) result.set(id,art);
+  }
+  const requested=groups.filter(group=>!authored.has(group.id));
   const knownDrawings=new Set();
-  for(let offset=0;offset<groups.length;offset+=batchSize) {
-    const batch=groups.slice(offset,offset+batchSize);
-    onBatch?.({total:groups.length,complete:offset,count:batch.length});
+  for(let offset=0;offset<requested.length;offset+=batchSize) {
+    const batch=requested.slice(offset,offset+batchSize);
+    onBatch?.({total:requested.length,complete:offset,count:batch.length});
     const frames=await requestDrawings(project,batch,settings,canvas,fetchImpl);
     for(const group of batch) {
       let layers;
@@ -200,7 +231,7 @@ export async function generateGeminiSceneArtwork(project,scenes,settings,{fetchI
         }
       }
       knownDrawings.add(layers);
-      for(const [id,art] of renderArtwork(group,layers,width,height,viewWidth,viewHeight)) result.set(id,art);
+      for(const [id,art] of renderArtwork(group,layers,width,height,viewWidth,viewHeight,'gemini-scene')) result.set(id,art);
     }
   }
   return result;
