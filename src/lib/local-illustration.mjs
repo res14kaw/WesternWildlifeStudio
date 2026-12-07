@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {authoredIllustration} from './authored-illustration.mjs';
 
 const palettes=[
   {space:'#071b32',deep:'#071022',bright:'#37c2d5',soft:'#7adde1',accent:'#f2cc88'},
@@ -116,6 +117,8 @@ function paperGlider(project,scene) {
 export function illustrationArtwork(project,scene) {
   const portrait=project.format==='short';
   const width=portrait?1080:1920,height=portrait?1920:1080;
+  const authored=authoredIllustration(project,scene,project.generatedPlan?.storyBrief,width,height);
+  if(authored)return authored;
   const glider=paperGlider(project,scene);
   if(glider) return glider;
   const seed=createHash('sha256').update(String(project.prompt)+'|'+scene.sceneId).digest().readUInt32LE();

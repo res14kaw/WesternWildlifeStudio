@@ -9,6 +9,7 @@ import {framesPerSecond} from './scene-timing.mjs';
 import {decodeOwnedNarration,normalizedSpeech,processCues,speechPython,synthesizeDirectedNarration,synthesizeNarration} from './universal-audio.mjs';
 import {programFile} from './studio-runtime.mjs';
 import {audioMixInputs} from './project-mix.mjs';
+import {timedBreaksFor} from './timed-breaks.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
@@ -100,7 +101,10 @@ async function prepareScore(plan,timings,fps,duration,work,soft) {
     const title=scene.chapterTitle||plan.title||'Score';
     const mood=String(scene.musicMood||'reflective');
     const end=timings[index].endFrame/fps;
-    if(!prior||prior.title!==title) acts.push({title,mood,start:timings[index].startFrame/fps,end});
+    const openingMusic=scene.openingMusic===true;
+    if(!prior||prior.title!==title||prior.openingMusic!==openingMusic) {
+      acts.push({title,mood,openingMusic,start:timings[index].startFrame/fps,end});
+    }
     else prior.end=end;
   }
   if(acts.length===1&&acts[0].mood!=='none') {
@@ -191,23 +195,25 @@ async function prepareDirectedTake(project,plan,work,preset,cues) {
     narrationTake:{mode:'continuous',sceneTiming:'Kokoro phoneme durations',wordTiming:'estimated',durationMs:take.durationMs}};
 }
 
-async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider}) {
+async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider,timedBreaks}) {
   const drafts=plan.scenes.map((scene,index)=>({index,chapterId:scene.chapterId,
     sceneId:scene.sceneId,
-    text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim().slice(0,500)}));
+    text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim()}));
   const cues=drafts.filter(cue=>cue.text);
   const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[],ownedNarrationSources:[],cachedCues:0};
   const silent=/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i;
   if(!ownedNarration||typeof ownedNarration!=='object'||Array.isArray(ownedNarration)) throw new Error('Invalid scene voice recordings.');
   const entries=Object.entries(ownedNarration);
-  const muted=plan.narration===false||silent.test(project.prompt??'');
+  const muted=plan.narration===false||(plan.pacing?.mode!=='authored'&&silent.test(project.prompt??''));
   if(entries.length&&(project.productionMode!=='universal_studio'||muted)) throw new Error('Voice recordings require a narrated Universal Studio project.');
   if(muted) return empty;
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
+  const oversized=cues.find(cue=>!Object.hasOwn(ownedNarration,cue.sceneId)&&[...cue.text].length>500);
+  if(oversized) throw new Error('Narration for scene '+(oversized.index+1)+' exceeds the speech provider’s 500-character limit. Split the narration into shorter scenes.');
 
   const preset=voicePreset(project,plan,voice);
   const useDirected=project.productionMode==='universal_studio'&&plan.pacing?.mode==='action'&&!plan.fictional&&
-    !entries.length&&cues.length===drafts.length&&cues.length>=2&&cues.length<=8&&project.durationSeconds<=60&&
+    !entries.length&&!timedBreaks.length&&cues.length===drafts.length&&cues.length>=2&&cues.length<=8&&project.durationSeconds<=60&&
     !plan.scenes.some(scene=>scene.editorDurationFrames!==undefined);
   const directed=useDirected?await prepareDirectedTake(project,plan,work,preset,cues):null;
   if(directed?.programCues) return {...empty,...directed};
@@ -318,7 +324,7 @@ function sfxEvents(plan,timings,fps,duration) {
   return events;
 }
 
-async function mixScore(score, voiceTrack, effects, duration, work, mixer, bedGainDb, soft) {
+async function mixScore(score, voiceTrack, effects, duration, work, mixer, bedGainDb, soft, timedBreaks, fps) {
   const {ffmpeg} = binaries();
   const inputArgs = mixer.music?await importedBedInput(mixer.music,work,duration,'music')
     :['-stream_loop', String(Math.ceil(duration / score.seconds) - 1), '-i', score.file];
@@ -352,7 +358,11 @@ async function mixScore(score, voiceTrack, effects, duration, work, mixer, bedGa
     mix='[master]';
   }
   const exactSamples=Math.round(duration*pcmRate);
-  filters.push(mix+'alimiter=limit=0.78:level=disabled:latency=1,apad=whole_len='+exactSamples+
+  const breakFilters=timedBreaks.length?['asetnsamples=n=240:p=0',...timedBreaks.map(item=>{
+    const [start,blackStart,blackEnd,end]=[item.startFrame,item.blackStartFrame,item.blackEndFrame,item.endFrame].map(frame=>frame/fps);
+    return `volume='min(1,max(0,max((${blackStart}-t)/${blackStart-start},(t-${blackEnd})/${end-blackEnd})))':eval=frame`;
+  })].join(',')+',':'';
+  filters.push(mix+'alimiter=limit=0.78:level=disabled:latency=1,'+breakFilters+'apad=whole_len='+exactSamples+
     ',atrim=end_sample='+exactSamples+'[out]');
   const raw = path.join(work, 'creative-raw.flac');
   await run(ffmpeg, [...ffargs, '-abort_on', 'empty_output', ...inputArgs, '-filter_complex_threads', '2',
@@ -376,8 +386,9 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   await mkdir(work, {recursive: true});
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
+  const timedBreaks=broadcast?timedBreaksFor(project.prompt,duration,fps):[];
   const timeline=planNarrationTimeline(project,plan.scenes,fps,null,plan.pacing);
-  const narration=await createNarration(project,plan,work,timeline,options);
+  const narration=await createNarration(project,plan,work,timeline,{...options,timedBreaks});
   const hasNarration=narration.cues.length>0;
   const voiceTrack=hasNarration
     ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.programCues??narration.cues) : null;
@@ -389,7 +400,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   const bedGainDb=(hasNarration?(soft&&!mixer.music?-21:ducking.bedGainDb):0)+mixer.musicDb;
   const score=mixer.music?null:await prepareScore(plan,narration.sceneTimings,fps,duration,work,soft);
   const effects=broadcast&&!soft?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
-  const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer,bedGainDb,soft);
+  const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer,bedGainDb,soft,timedBreaks,fps);
   const preview = path.join(work, 'creative-preview.m4a');
   const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
@@ -408,7 +419,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   const recorded=narration.ownedNarrationSources.length;
   const audioMode=recorded?(recorded===narration.cues.length?'owner-narration-and-score':'mixed-narration-and-score')
     :hasNarration?'synthetic-narration-and-score':'generated-score';
-  return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
+  return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,timedBreaks,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,ownedNarrationSources:narration.ownedNarrationSources,
     voiceFallbacks:narration.voiceFallbacks??[],
     narrationTake:narration.narrationTake,

@@ -1,5 +1,6 @@
 import {freeStoryboard} from './prompt-providers.mjs';
 import {KIDS_STORY} from './kids-story-mode.mjs';
+import {normalizeVideoBrief} from './video-brief.mjs';
 
 const words=['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
 const ordinal=['','first','second','third','fourth','fifth'];
@@ -267,8 +268,7 @@ function stageScenes(story,requestedSeconds,ending) {
 }
 
 export async function planKidsStory(input,{fetchImpl=globalThis.fetch,useOllama=true}={}) {
-  const prompt=typeof input==='string'?input.trim():'';
-  if(!prompt||prompt.length>600) throw new Error('Enter a Kids Story prompt of up to 600 characters.');
+  const prompt=normalizeVideoBrief(input);
   const requestedSeconds=requestDuration(prompt);
   const story=authoredStory(prompt);
   const ending=await finalLineFor(story,prompt,{fetchImpl,useOllama});

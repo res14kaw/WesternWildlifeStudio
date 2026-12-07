@@ -1,5 +1,6 @@
 import {buildSceneTimings,framesPerSecond,narrationBudgetMs,sceneWindow,STUDIO_FPS} from './scene-timing.mjs';
 import {isMaleDeerSubject} from './production-mode.mjs';
+import {timedBreaksFor} from './timed-breaks.mjs';
 
 const voiceLeadMs=75;
 const voiceTailMs=145;
@@ -27,12 +28,25 @@ function distributeChapterFrames(frames,speech,fps,minSeconds,maxSeconds) {
   return adjusted;
 }
 
-function narrationSlots(seconds,slots,fps) {
+function narrationSlots(seconds,slots,fps,breaks) {
+  if(breaks.length) slots=slots.map(slot=>{
+    const {startFrame,endFrame}=slot;
+    let start=startFrame;
+    let longest={startFrame,endFrame:startFrame};
+    for(const item of breaks) {
+      if(item.endFrame<=start||item.startFrame>=endFrame) continue;
+      if(item.startFrame-start>longest.endFrame-longest.startFrame) longest={startFrame:start,endFrame:item.startFrame};
+      start=Math.max(start,item.endFrame);
+    }
+    if(endFrame-start>longest.endFrame-longest.startFrame) longest={startFrame:start,endFrame};
+    return {...slot,voiceStartFrame:longest.startFrame,
+      budgetMs:Math.max(0,(longest.endFrame-longest.startFrame)*1000/fps-voiceLeadMs-voiceTailMs)};
+  });
   return {legacy:false,seconds,slots,build(cues){
-    return slots.map(({startFrame,endFrame,budgetMs},index)=>{
+    return slots.map(({startFrame,endFrame,voiceStartFrame=startFrame,budgetMs},index)=>{
       const {durationMs=0,text,words=[],timingSource='none'}=cues[index];
       if(durationMs>budgetMs) throw new Error(`Narration for scene ${index+1} exceeds the available cut. Shorten the line or extend the scene.`);
-      return {startFrame,endFrame,voiceStartMs:durationMs?Math.round(startFrame*1000/fps)+voiceLeadMs:null,
+      return {startFrame,endFrame,voiceStartMs:durationMs?Math.round(voiceStartFrame*1000/fps)+voiceLeadMs:null,
         voiceDurationMs:durationMs,text,words,timingSource};
     });
   }};
@@ -67,6 +81,7 @@ export function directedNarrationCuts(project,plan,timings) {
 
 export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
   const seconds=sceneWindow(project);
+  const breaks=project.productionMode==='universal_studio'?timedBreaksFor(project.prompt,seconds,fps):[];
   if(project.productionMode==='universal_studio'&&scenes.some(scene=>scene.editorDurationFrames!==undefined)) {
     let elapsed=0;
     const slots=scenes.map(({editorDurationFrames})=>{
@@ -76,10 +91,16 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
       return {startFrame,endFrame:elapsed,budgetMs:Math.max(0,editorDurationFrames*1000/fps-voiceLeadMs-voiceTailMs)};
     });
     if(elapsed!==Math.round(seconds*fps)) throw new Error('Edited scenes do not cover the requested program duration.');
-    return narrationSlots(seconds,slots,fps);
+    return narrationSlots(seconds,slots,fps,breaks);
   }
   const declared=scenes.map(scene=>scene.durationSeconds);
   const hasMicrobeats=project.productionMode==='universal_studio'&&declared.some(value=>value!==undefined);
+  if(!hasMicrobeats&&breaks.length) {
+    const frames=Math.round(seconds*fps);
+    const slots=scenes.map((_,index)=>({startFrame:Math.round(index*frames/scenes.length),
+      endFrame:Math.round((index+1)*frames/scenes.length)}));
+    return narrationSlots(seconds,slots,fps,breaks);
+  }
   if(!hasMicrobeats) {
     return {legacy:true,seconds,budgetMs:narrationBudgetMs(seconds,scenes.length),build(cues){
       return buildSceneTimings(seconds,cues).map((timing,index)=>({...timing,
@@ -117,7 +138,7 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
       first=end;
     }
   }
-  return narrationSlots(seconds,slots,fps);
+  return narrationSlots(seconds,slots,fps,breaks);
 }
 
 export function captionWords(text,marks,durationMs,tempo=1) {

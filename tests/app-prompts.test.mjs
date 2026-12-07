@@ -5,6 +5,7 @@ import {parsePrompt,resolvePrompt,seoFor,verifiedSubject} from '../src/lib/wildl
 import {refineBrief} from '../src/lib/prompt-providers.mjs';
 import {explicitlyRequestsAnimalRecording,inferProductionMode,isMissingSource,productionChoice,requestedProductionMode,requiresSynchronizedWildlife,requiresWildlifeSubjectAudio,sourceMatchError} from '../src/lib/production-mode.mjs';
 import {needsWildlifeReprepare,parseOpenIntent} from '../src/lib/universal-intent.mjs';
+import {maximumVideoBriefLength,normalizeVideoBrief} from '../src/lib/video-brief.mjs';
 
 test('novel subjects can use animation without mislabeling an explicitly authentic request',()=>{
   assert.equal(productionChoice('A train crossing a glass bridge in the clouds'), 'auto');
@@ -226,6 +227,15 @@ test('local supported prompts and enhancement preserve the brief',async()=>{
   assert.equal(project.vibe,'fast-fact');
 });
 
+test('detailed briefs keep whitespace, quotations and late directives in intake and refinement',async()=>{
+  const brief='Make a 20-minute cartoon about a lighthouse.\n\nCast: Élodie wears a green coat.\n'+
+    'Use warm light for the lantern. '.repeat(30)+'\nAt 15:00, fade before “The end”.';
+  assert.equal(normalizeVideoBrief('  '+brief+'  '),brief);
+  assert.equal(parseOpenIntent(brief).prompt,brief);
+  assert.deepEqual(await refineBrief(brief,{},'gemini'),{prompt:brief,provider:'local',preserved:true});
+  assert.throws(()=>normalizeVideoBrief('a'.repeat(maximumVideoBriefLength+1)),/6,000 characters/);
+});
+
 test('Gemini recognizes command verbs and reports validated fallback reasons',async t=>{
   const original=globalThis.fetch;
   const prompt='Make a 42-second Coyote Short in California';
@@ -258,6 +268,22 @@ test('explicit zero duration is rejected instead of replaced with a default',()=
   for (const prompt of ['red fox 0 minutes','red fox 0 min','red fox 0 seconds','red fox 0:00']) {
     assert.throws(()=>parsePrompt(prompt),/duration/);
   }
+});
+
+test('the program runtime excludes act lengths, timed fades and hold directions',()=>{
+  const brief=[
+    '20-min wholesome 2D kids cartoon: "Clue Crew & Barnaby: Whispering Treehouse." Retro style.',
+    'Cast: Leo (yellow slicker), Maya (glasses, purple beanie), Toby (green hoodie), Barnaby (Saint Bernard puppy, blue bandana).',
+    'Orange/teal Wonder Wagon. Four 5-min acts w/ 3s black ad fades at 5:00, 10:00, 15:00.',
+    '0-1:30 theme song. 1:30-5:00 treehouse glows green. 5-10:00 find glow-sticks, wire, prints.',
+    '10-15:00 sheet ghost chase, net trap. 15-20:00 unmask Mr. Higgins, eat Barnaby Biscuits. Original IP',
+  ].join(' ');
+  const project=parseOpenIntent(brief);
+  assert.equal(project.prompt,brief);
+  assert.equal(project.subject,'Clue Crew & Barnaby: Whispering Treehouse');
+  assert.equal(project.productionMode,'universal_studio');
+  assert.equal(project.durationSeconds,1200);
+  assert.equal(parseOpenIntent('Create a cartoon for 1 minute and 30 seconds. Hold for 5 seconds before the final cut.').durationSeconds,90);
 });
 
 test('the guided format choice controls defaults, chapters and duration validation',async()=>{

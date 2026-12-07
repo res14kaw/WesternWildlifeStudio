@@ -17,15 +17,19 @@ export function binaries() {
   };
 }
 
-export function run(binary, args, {onProgress, maxBuffer = 1048576, timeout = 480000} = {}) {
+export function run(binary, args, {onProgress, maxBuffer = 1048576, timeout = 480000, signal} = {}) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const child = spawn(binary, args, {windowsHide:true, stdio:['ignore','pipe','pipe']});
     const output = [];
     let outputSize = 0;
     let diagnostics = '';
     let pending = '';
     let failure;
+    const abort=()=>{failure=signal.reason;child.kill();};
+    signal?.addEventListener('abort',abort,{once:true});
     const alarm = setTimeout(() => {failure = new Error(path.basename(binary) + ' exceeded its time limit.'); child.kill();}, timeout);
+    const clean=()=>{clearTimeout(alarm);signal?.removeEventListener('abort',abort);};
     child.stdout.on('data', chunk => {
       if (onProgress) {
         pending += chunk.toString();
@@ -39,9 +43,9 @@ export function run(binary, args, {onProgress, maxBuffer = 1048576, timeout = 48
       output.push(chunk);
     });
     child.stderr.on('data', data => {diagnostics = (diagnostics + data.toString()).slice(-24000);});
-    child.once('error', error => {clearTimeout(alarm); reject(error);});
+    child.once('error', error => {clean(); reject(error);});
     child.once('close', code => {
-      clearTimeout(alarm);
+      clean();
       if (failure) reject(failure);
       else if (code !== 0) reject(new Error(path.basename(binary) + ' failed. ' + diagnostics.trim().slice(-1400)));
       else resolve({stdout:Buffer.concat(output), stderr:diagnostics});
@@ -49,8 +53,8 @@ export function run(binary, args, {onProgress, maxBuffer = 1048576, timeout = 48
   });
 }
 
-export async function probe(filename) {
-  const result = await run(binaries().ffprobe, ['-v','error','-show_format','-show_streams','-of','json',filename]);
+export async function probe(filename,{signal}={}) {
+  const result = await run(binaries().ffprobe, ['-v','error','-show_format','-show_streams','-of','json',filename],{signal});
   return JSON.parse(result.stdout.toString());
 }
 
@@ -128,8 +132,8 @@ function loudnormSummary(stderr) {
   return JSON.parse(matches.at(-1));
 }
 
-export async function measure(filename) {
-  const result = await run(binaries().ffmpeg,[...ffargs,'-i',filename,'-vn','-af','loudnorm=I=-14:TP=-2:LRA=11:print_format=json','-f','null','-']);
+export async function measure(filename,{signal}={}) {
+  const result = await run(binaries().ffmpeg,[...ffargs,'-i',filename,'-vn','-af','loudnorm=I=-14:TP=-2:LRA=11:print_format=json','-f','null','-'],{signal});
   return loudnormSummary(result.stderr);
 }
 
@@ -312,8 +316,8 @@ export async function mux(visual, mixed, output, project, onProgress) {
   await run(binaries().ffmpeg,[...ffargs,'-v','error','-nostats','-progress','pipe:1',...loops,'-i',visual,'-i',mixed,'-map','0:v:0','-map','1:a:0','-c:v','copy',...frameLimit,'-c:a','aac','-b:a','256k','-ar','48000','-t',String(project.durationSeconds),'-movflags','+faststart',output],{onProgress});
 }
 
-export async function mediaReceipt(file, project) {
-  const reports = await probe(file);
+export async function mediaReceipt(file, project, {signal}={}) {
+  const reports = await probe(file,{signal});
   const video = reports.streams.find(stream => stream.codec_type === 'video');
   const audio = reports.streams.find(stream => stream.codec_type === 'audio');
   const [width,height] = project.format === 'short' ? [1080,1920] : [1920,1080];
@@ -328,13 +332,14 @@ export async function mediaReceipt(file, project) {
   const containerTolerance=broadcast?1024/48000+.001:.001;
   if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== frameRate+'/1'
     || Number(video.nb_frames) !== Math.round(project.durationSeconds*frameRate) || audio?.codec_name !== 'aac' || audio?.channels !== 2
+    || !(Math.abs(Number(audio.duration)-project.durationSeconds)<=.15)
     || (broadcast && !expectedColor)
     || !Number.isFinite(actualDuration) || Math.abs(actualDuration-project.durationSeconds)>.001
     || !Number.isFinite(containerDuration) || Math.abs(containerDuration-project.durationSeconds)>containerTolerance) {
     throw new Error('The final MP4 failed format, duration or stream verification.');
   }
-  await run(binaries().ffmpeg,[...ffargs,'-v','error','-xerror','-i',file,'-f','null','-'],{timeout:720000});
-  const loudness = await measure(file);
+  await run(binaries().ffmpeg,[...ffargs,'-v','error','-xerror','-i',file,'-f','null','-'],{timeout:720000,signal});
+  const loudness = await measure(file,{signal});
   const integratedLufs = Number(loudness.input_i);
   const truePeakDbtp = Number(loudness.input_tp);
   if (!Number.isFinite(integratedLufs) || Math.abs(integratedLufs + 14) > 1.3 || !Number.isFinite(truePeakDbtp) || truePeakDbtp > -0.7) {

@@ -5,6 +5,7 @@ import {UNIVERSAL_STUDIO,withoutFieldAudioSuffix} from './production-mode.mjs';
 import {KIDS_STORY} from './kids-story-mode.mjs';
 import {youtubeMetadata} from './youtube-metadata.mjs';
 import {STUDIO_FPS} from './scene-timing.mjs';
+import {normalizeVideoBrief} from './video-brief.mjs';
 import {broadcastVisualShots,isVerifiedLocalVisual} from '../video/subject-media.mjs';
 
 export const roster = [
@@ -35,9 +36,9 @@ const filler=/(?<![\p{L}-])(?:fast-fact(?:-viral)?|mini-documentary|long-form|pl
 const commandWords=/(?<![\p{L}-])(?:fast-fact(?:-viral)?|mini-documentary|long-form|please|can you|could you|make|create|generate|build|produce|render|give|show|me|a|an|the|for|of|about|on|with|video|clip|shorts?|reels?|landscape|vertical|horizontal|documentary|seconds?|secs?|minutes?|mins?)(?![\p{L}-])/giu;
 
 function readBrief(prompt, requestedFormat) {
-  if (typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) throw new Error('Enter a video prompt of up to 600 characters.');
+  const raw=normalizeVideoBrief(prompt);
   if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
-  const raw=prompt.trim(), normalized=raw.toLowerCase().replace(/[–—]/g,'-');
+  const normalized=raw.toLowerCase().replace(/[–—]/g,'-');
   const locationMatch=requestedLocationMatch(raw);
   const location=locationMatch?.location ?? null;
   const min=normalized.match(/\b([0-9]+(?:\.[0-9]+)?)\s*-?\s*(?:minutes?|mins?|m)\b/);
@@ -312,5 +313,5 @@ function baseSeoFor(project,assets) {
 }
 
 export function enhancementPrompt(prompt) {
-  return 'Rewrite this as one video production command. Preserve its exact subject, setting, location, chosen format, duration and style. Return only the command. Do not invent an event, a source, a location or a license.\n\nBrief: '+prompt;
+  return 'Clarify this video production brief. Preserve its exact subject, setting, location, format, total duration, scene timing, characters, dialogue, transitions and style. Keep existing paragraphs and scene breaks. Return only the brief. Do not invent an event, a source, a location or a license.\n\nBrief: '+prompt;
 }

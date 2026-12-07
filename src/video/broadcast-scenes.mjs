@@ -5,14 +5,15 @@ export function sceneChapter(scene) {
 }
 
 export function broadcastSceneSpans(scenes,timings,frameCount) {
-  const timingTotal=timings?.at(-1)?.endFrame;
-  const timed=timings?.length===scenes.length && timingTotal>0;
-  const scale=timed?frameCount/timingTotal:0;
+  const timed=Boolean(timings?.length);
+  if(timed&&(timings.length!==scenes.length||timings.at(-1).endFrame!==frameCount)) {
+    throw new Error('Prepared narration timing does not cover the exact video duration. Reprepare the project.');
+  }
   let last=0;
   return scenes.map((scene,index)=>{
-    const start=timed?Math.round(timings[index].startFrame*scale):Math.ceil(index*frameCount/scenes.length);
-    const end=timed?Math.round(timings[index].endFrame*scale):Math.ceil((index+1)*frameCount/scenes.length);
-    if(start!==last||end<=start||end>frameCount) throw new Error('The broadcast scene timeline contains a gap, overlap, or empty scene.');
+    const start=timed?timings[index].startFrame:Math.ceil(index*frameCount/scenes.length);
+    const end=timed?timings[index].endFrame:Math.ceil((index+1)*frameCount/scenes.length);
+    if(start!==last||!Number.isSafeInteger(end)||end<=start||end>frameCount) throw new Error('The broadcast scene timeline contains a gap, overlap, or empty scene.');
     last=end;
     return {start,end,scene};
   });

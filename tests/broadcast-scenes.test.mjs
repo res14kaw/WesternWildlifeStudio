@@ -31,4 +31,5 @@ test('span validation rejects gap or overlap in supplied narration timing',()=>{
   const scenes=[{heading:'Introduction'},{heading:'Second scene'}];
   assert.throws(()=>broadcastSceneSpans(scenes,[{startFrame:0,endFrame:40},{startFrame:45,endFrame:80}],80),/gap, overlap/);
   assert.throws(()=>broadcastSceneSpans(scenes,[{startFrame:0,endFrame:40},{startFrame:39,endFrame:80}],80),/gap, overlap/);
+  assert.throws(()=>broadcastSceneSpans(scenes,[{startFrame:0,endFrame:40},{startFrame:40,endFrame:79}],80),/exact video duration/);
 });

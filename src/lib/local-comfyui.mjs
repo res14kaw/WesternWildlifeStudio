@@ -40,8 +40,11 @@ async function runLocalWorkflow(workflow,clipNode,project,scene,{fetchImpl,timeo
   const prefix='studio-'+randomUUID();
   const identity=String(project.prompt)+'|'+scene.sceneId;
   const seed=createHash('sha256').update(identity).digest().readUInt32LE();
-  const positive=[project.subject,scene.exactVisualQuery??scene.exactVisualEntities?.[0],
-    scene.narrationText??scene.caption,'original illustrated scene',project.generatedPlan?.style].filter(value=>typeof value==='string'&&value);
+  const story=project.generatedPlan?.storyBrief;
+  const positive=[scene.authoredDirection??scene.exactVisualQuery??scene.exactVisualEntities?.[0],
+    story?.artStyle,project.subject,project.setting,
+    story?.vehicle,scene.narrationText??scene.caption,'original illustrated scene',project.generatedPlan?.style]
+    .filter(value=>typeof value==='string'&&value);
   graph[clipNode].inputs.text=positive.join('. ').slice(0,1000);
   graph[clipNode].inputs.text=graph[clipNode].inputs.text||'Original editorial illustration';
   for(const node of Object.values(graph)) {

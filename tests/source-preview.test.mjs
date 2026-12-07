@@ -6,13 +6,13 @@ import {broadcastVisualShots,replaceBroadcastVisual} from '../src/video/subject-
 const photo=(key,sceneIds,extra={})=>({url:'/cache/'+key+'.jpg',bytes:45000,width:1920,height:1080,
   sha256:key.repeat(64),sceneIds,visualMatch:'subject-matched',license:'Public domain',...extra});
 const scenes=[{sceneId:'one',heading:'Open'},{sceneId:'two',heading:'Look closer'},{sceneId:'three',heading:'Close'}];
-const project={productionMode:'universal_studio',durationSeconds:90,sourceMode:'recorded',requiresSubjectVisuals:true};
+const project={productionMode:'universal_studio',format:'long',frameRate:30,durationSeconds:90,sourceMode:'recorded',requiresSubjectVisuals:true};
 
 function preparedScenes() {
   return {photos:[photo('a',['one']),photo('b',['two']),photo('c',['three']),photo('d',['two']),
     photo('e',['two'],{visualMatch:'generated-illustration',illustrative:true}),photo('f',[],{url:'https://example.org/file.jpg'})],
-  generatedPlan:{scenes},generatedAudio:{narration:true,sceneTimings:[{startFrame:0,endFrame:15},
-    {startFrame:15,endFrame:75},{startFrame:75,endFrame:90}]},mixUrl:'/cache/doc/preview.m4a'};
+  generatedPlan:{scenes},generatedAudio:{narration:true,sceneTimings:[{startFrame:0,endFrame:450},
+    {startFrame:450,endFrame:2250},{startFrame:2250,endFrame:2700}]},mixUrl:'/cache/doc/preview.m4a'};
 }
 
 test('source preview uses the planned shot, timed mix and only appropriate prepared replacements',()=>{

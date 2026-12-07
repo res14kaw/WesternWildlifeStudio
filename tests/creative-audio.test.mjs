@@ -93,6 +93,17 @@ test('missing speech providers prevent a score-only narrated export', {skip:proc
   }
 });
 
+test('reports oversized spoken lines before TTS instead of cutting the text', async()=>{
+  const work=await mkdtemp(join(tmpdir(),'wws-long-spoken-line-'));
+  try {
+    const project={productionMode:'universal_studio',format:'short',durationSeconds:5};
+    const plan={scenes:[{narrationText:'A'.repeat(501),durationSeconds:5}]};
+    await assert.rejects(createCreativeAudio(project,plan,work),/scene 1.*500-character limit/);
+  } finally {
+    await rm(work,{recursive:true,force:true});
+  }
+});
+
 test('creative soundtrack stays within the render limits after AAC encoding', {timeout: 60000}, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'wws-creative-audio-test-'));
   const previousOffline=process.env.WWS_OFFLINE_TTS;

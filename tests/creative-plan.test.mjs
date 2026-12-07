@@ -2,11 +2,71 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {directedNarrationCuts,planNarrationTimeline} from '../src/lib/broadcast-timing.mjs';
 import {createCreativePlan} from '../src/lib/creative-plan.mjs';
+import {illustrationArtwork} from '../src/lib/local-illustration.mjs';
 import {parsePrompt} from '../src/lib/wildlife.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
 
 const airplane = parsePrompt('Make a short about how to fold a paper airplane');
 const lantern = parsePrompt('Make an imaginary short of a lantern train crossing a glass bridge in the clouds');
+
+const treehouseBrief='20-min wholesome 2D kids cartoon: "Clue Crew & Barnaby: Whispering Treehouse." Retro style. '+
+  'Cast: Leo (yellow slicker), Maya (glasses, purple beanie), Toby (green hoodie), Barnaby (Saint Bernard puppy, blue bandana). '+
+  'Orange/teal Wonder Wagon. Four 5-min acts w/ 3s black ad fades at 5:00, 10:00, 15:00. 0-1:30 theme song. '+
+  '1:30-5:00 treehouse glows green. 5-10:00 find glow-sticks, wire, prints. 10-15:00 sheet ghost chase, net trap. '+
+  '15-20:00 unmask Mr. Higgins, eat Barnaby Biscuits. Original IP';
+
+test('the reported 20-minute cartoon retains all authored acts, cast and story events',async()=>{
+  const project={prompt:treehouseBrief,format:'long',durationSeconds:1200,productionMode:'universal_studio'};
+  const plan=await createCreativePlan(project,{fetchImpl:()=>{
+    throw new Error('A supplied timed story should not require a provider to replan its structure.');
+  }});
+  assert.equal(treehouseBrief.length,495);
+  assert.equal(plan.title,'Clue Crew & Barnaby: Whispering Treehouse');
+  assert.equal(plan.fictional,true);
+  assert.deepEqual(plan.chapters.map(({startSeconds,durationSeconds})=>[startSeconds,durationSeconds]),
+    [[0,300],[300,300],[600,300],[900,300]]);
+  assert.deepEqual(plan.storyBrief.cast.map(({name,description})=>[name,description]),[
+    ['Leo','yellow slicker'],['Maya','glasses, purple beanie'],['Toby','green hoodie'],['Barnaby','Saint Bernard puppy, blue bandana'],
+  ]);
+  assert.equal(plan.storyBrief.vehicle,'Orange/teal Wonder Wagon');
+  assert.equal(plan.storyBrief.artStyle,'Retro');
+  const slots=planNarrationTimeline(project,plan.scenes,60,null,plan.pacing).slots;
+  assert.equal(slots.at(-1).endFrame,1200*60);
+  assert.ok(plan.scenes.every(scene=>scene.durationSeconds<=8));
+  for(const [index,scene] of plan.scenes.entries()) {
+    const time=slots[index].startFrame/60;
+    const segment=plan.storyBrief.segments.find(({startSeconds,endSeconds})=>time>=startSeconds&&time<endSeconds);
+    assert.equal(scene.visual,segment.direction);
+    assert.equal(scene.openingMusic,time<90);
+    if(scene.openingMusic) assert.equal(scene.narrationText,'');
+  }
+  const finalDirection=plan.storyBrief.segments.at(-1).direction;
+  assert.equal(finalDirection,'unmask Mr. Higgins, eat Barnaby Biscuits');
+  const art=illustrationArtwork({...project,generatedPlan:plan},plan.scenes[0]);
+  for(const color of ['#f1c34c','#9b71b7','#5e8863','#4e85bd','#db7f4e','#398c83']) assert.ok(art.svg.includes(color));
+  assert.match(art.svg,/Clue Crew &amp; Barnaby/);
+});
+
+test('structured model input receives quoted, multiline briefs in full and reports rejected storyboards',async()=>{
+  const prompt='Make a fictional animated story about a cat.\n'+
+    'Detailed direction. '.repeat(34)+'\nFirst show a silver lantern. Then roll the stone. Finally reveal a compass.';
+  const project={prompt,subject:'A Cat Adventure',format:'long',durationSeconds:60,productionMode:'universal_studio'};
+  let sent;
+  const plan=await createCreativePlan(project,{useResearch:false,fetchImpl:async(_url,request)=>{
+    const body=JSON.parse(request.body);
+    sent=JSON.parse(body.messages[1].content).brief;
+    const scenes=[
+      {heading:'Cat',caption:'The cat sleeps all morning.',visual:'Cat on a blue blanket',kind:'opening'},
+      {heading:'Glass',caption:'A glass tips over.',visual:'Glass on a table',kind:'scene'},
+      {heading:'Done',caption:'The cat leaves the room.',visual:'Cat in an empty hallway',kind:'summary'},
+    ];
+    return Response.json({message:{content:JSON.stringify({title:'Cat Adventure',style:'cinematic',scenes})}});
+  }});
+  assert.equal(sent,prompt);
+  assert.ok(prompt.length>600);
+  assert.ok(plan.scenes.some(scene=>/reveal a compass/i.test(scene.narrationText)));
+  assert.equal(plan.planningFallback[0].code,'storyboard-rejected');
+});
 
 function originalBeats(plan) {
   const groups=Map.groupBy(plan.scenes,scene=>scene.sourceSceneIndex);

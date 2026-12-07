@@ -16,6 +16,7 @@ import {normalizeCacheUrl} from './cache-media.mjs';
 import {subtitlesFor} from './subtitles.mjs';
 import {planFormatVariant} from './format-variant.mjs';
 import {verifyUploadFile} from './upload-workflow.mjs';
+import {timedBreaksFor} from './timed-breaks.mjs';
 
 const root=process.cwd(),origin='http://127.0.0.1:3456';
 const desktopApp=process.env.WWS_DESKTOP_APP==='1';
@@ -117,6 +118,10 @@ async function verifiedRenderProps(project) {
     throw new Error('Prepare verified footage with its original audio before rendering this request.');
   }
   if(project.productionMode!=='universal_studio') return props;
+  const requestedBreaks=timedBreaksFor(project.prompt,project.durationSeconds,framesPerSecond(project));
+  if(JSON.stringify(requestedBreaks)!==JSON.stringify(props.assets.generatedAudio?.timedBreaks??[])) {
+    throw new Error('The prepared soundtrack does not match the timed fades. Reprepare the project before rendering.');
+  }
   const scenes=props.assets.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
   const used=new Map();
@@ -431,8 +436,9 @@ async function renderBroadcastChunks({chunks,common,audio,output,work,fps,emit,f
         inspect:async file=>{
           const info=await probe(file);
           const [video]=info.streams;
-          if(info.streams.length!==1||video.codec_name!=='h264'||video.width!==width||video.height!==height||
-            video.r_frame_rate!==fps+'/1'||Number(video.nb_frames)!==count||Math.abs(Number(video.duration)-count/fps)>.001) {
+          if(info.streams.length!==1||video.codec_type!=='video'||video.codec_name!=='h264'||video.width!==width||video.height!==height||
+            video.r_frame_rate!==fps+'/1'||Number(video.nb_frames)!==count||!(Math.abs(Number(video.duration)-count/fps)<=.001)||
+            !(Math.abs(Number(video.start_time))<=.001)) {
             throw new Error('Remotion chapter segment '+(index+1)+' did not match its exact frame range.');
           }
         },
@@ -452,7 +458,7 @@ async function renderBroadcastChunks({chunks,common,audio,output,work,fps,emit,f
     emit(88,'Joining the Remotion chapters with the continuous soundtrack');
     await run(binaries().ffmpeg,['-hide_banner','-nostdin','-v','error','-xerror','-y','-f','concat','-safe','1','-i',list,'-i',audio,
       '-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-ar','48000','-ac','2',
-      '-t',String(durationInFrames/fps),'-movflags','+faststart',output],{timeout:720000});
+      '-t',String(durationInFrames/fps),'-movflags','+faststart',output],{timeout:720000,signal});
     return {resume:{reusedChapters,renderedChapters:chunks.length-reusedChapters},clear:cache.clear};
   } finally {
     await rm(list,{force:true}).catch(()=>{});
@@ -638,7 +644,7 @@ export async function exportProject(project,work,emit,signal) {
     await mux(visual,audio,temp,project,time=>emit(79+Math.round(Math.min(1,time/project.durationSeconds)*9),'Packaging the MP4'));
   }
   emit(90,'Checking every frame and measuring the encoded audio');
-  const verified=await mediaReceipt(temp,project);
+  const verified=await mediaReceipt(temp,project,{signal});
   signal?.throwIfAborted();
   const sourceOnly=project.assets.fieldShort?.mode==='source-only'||Boolean(project.assets.synchronizedField);
   const universalExports=process.env.WWS_EXPORTS_DIR
@@ -651,6 +657,7 @@ export async function exportProject(project,work,emit,signal) {
     ...verified,compositionId:compositionId(project),
     ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,visualReviewVersion:2,
       visualCuts:broadcast.visualCuts,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(isBroadcast&&project.assets.generatedAudio?.timedBreaks?.length?{timedBreaks:project.assets.generatedAudio.timedBreaks}:{}),
     ...(isKids?{kidsStoryVerification:1,kidsTimeline:project.assets.kidsTimeline,kidsAudio:{
       voiceEngine:project.assets.kidsAudio.voiceEngine,lipSync:project.assets.kidsAudio.lipSync,
     }}:{}),

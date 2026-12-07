@@ -1179,7 +1179,8 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
   const illustrationScenes=scenesNeedingArtwork(scenes,result,project,illustrated);
   const artifacts=[];
   if(illustrationScenes.length)emit?.('Preparing original local illustrations');
-  let comfy=!project.offline&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
+  const definedCast=project.generatedPlan?.storyBrief?.cast?.length>0;
+  let comfy=!project.offline&&!definedCast&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
   for(const scene of illustrationScenes) {
     const art=illustrationArtwork(project,scene);
     if(comfy&&scene.visualMode!=='diagram'&&!art.motionPreset) {

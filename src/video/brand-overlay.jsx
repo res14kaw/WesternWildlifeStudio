@@ -1,4 +1,5 @@
-import {Img,useVideoConfig} from 'remotion';
+import {AbsoluteFill,Img,useCurrentFrame,useVideoConfig} from 'remotion';
+import {timedBreakOpacity} from '../lib/timed-breaks.mjs';
 import {publicUrl} from './visuals.jsx';
 
 export function BrandOverlay({style}) {
@@ -16,6 +17,12 @@ export function BrandOverlay({style}) {
 
 export function withBrand(Component) {
   return function BrandedComposition(props) {
-    return <><Component {...props}/><BrandOverlay style={props.brandStyle??props.project?.brandStyle}/></>;
+    const frame=useCurrentFrame();
+    const opacity=timedBreakOpacity(props.assets?.generatedAudio?.timedBreaks,frame);
+    return <>
+      <Component {...props}/>
+      <BrandOverlay style={props.brandStyle??props.project?.brandStyle}/>
+      {opacity>0&&<AbsoluteFill style={{backgroundColor:'#000',opacity,zIndex:100}}/>}
+    </>;
   };
 }

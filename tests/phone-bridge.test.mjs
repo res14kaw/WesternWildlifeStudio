@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {startPhoneBridge} from '../desktop/phone-bridge.mjs';
+import {maximumVideoBriefLength} from '../src/lib/video-brief.mjs';
 
 const host='studio.example-test.ts.net:8443';
 const origin='https://'+host;
@@ -192,6 +193,28 @@ test('remote jobs disclose a small safe DTO, use only creation inputs, and dedup
   assert.deepEqual(replies[0].json(),replies[1].json());
   assert.deepEqual(queued,[{prompt:'Pip and Luma count rocks.',productionMode:'kids_story',renderAfterPrepare:true,openOutput:false}]);
   assert.equal((await send(bridge,'/api/projects',{method:'POST',token,body:{...body,prompt:'different'}})).status,409);
+});
+
+test('phone creation preserves a full-size multiline brief with quotes and Unicode',async t=>{
+  const queued=[];
+  const {start}=await fixture(t,{queue:async input=>{
+    queued.push(input);
+    return {id,title:'Lantern story',status:'queued',format:'long',productionMode:'universal_studio'};
+  }});
+  const bridge=await start();
+  const token=await pair(bridge);
+  const opening='A 20-minute cartoon.\nCast: Élodie in a green coat goes through “雪”.\nCharacter line: "Keep moving."\n';
+  const ending='\nFade at 15:00. Leave the last line intact.';
+  const prompt=opening+'森'.repeat(maximumVideoBriefLength-opening.length-ending.length)+ending;
+  const body={prompt,productionMode:'universal_studio',requestId};
+  assert.equal(prompt.length,maximumVideoBriefLength);
+  assert.ok(Buffer.byteLength(JSON.stringify(body))>4096);
+  const excess=await send(bridge,'/api/projects',{method:'POST',token,body:{...body,prompt:prompt+'!'}});
+  assert.equal(excess.status,400);
+  assert.match(excess.json().error,/6,000 characters/);
+  const result=await send(bridge,'/api/projects',{method:'POST',token,body});
+  assert.equal(result.status,202,result.text);
+  assert.deepEqual(queued,[{prompt,productionMode:'universal_studio',renderAfterPrepare:true,openOutput:false}]);
 });
 
 test('the phone streams only the matching verified export and supports Safari byte-range seeks',async t=>{

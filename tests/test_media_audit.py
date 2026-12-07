@@ -11,6 +11,7 @@ import pytest
 
 from scripts.media_audit import (
     audit_media,
+    check_timed_breaks,
     inspect_streams,
     kids_dialogue_cues,
     render_identity,
@@ -291,6 +292,20 @@ def test_accepts_brief_black_transition(tmp_path, codec_tools):
     file, receipt = render_fixture(tmp_path, codec_tools[0], black_hold=(1.3, 1.5))
     outcome = audit_media(file, receipt, ROOT, ffmpeg=codec_tools[0], ffprobe=codec_tools[1])
     assert outcome["passed"], outcome
+
+
+def test_timed_fades_allow_only_matching_black_intervals():
+    breaks = [
+        {"startFrame": 8970, "blackStartFrame": 9000, "blackEndFrame": 9030, "endFrame": 9060}
+    ]
+    proof = {"timedBreaks": breaks, "generatedMedia": {"audio": {"timedBreaks": breaks}}}
+    assert check_timed_breaks(proof, 36000, 30, [(299.97, 301.07)]) == 1
+    with pytest.raises(ValueError, match="differ"):
+        check_timed_breaks(proof, 36000, 30, [(299.97, 301.07), (600, 605)])
+    with pytest.raises(ValueError, match="outside"):
+        check_timed_breaks(proof, 36000, 30, [(298, 301.07)])
+    with pytest.raises(ValueError, match="soundtrack"):
+        check_timed_breaks({"timedBreaks": breaks}, 36000, 30, [(299.97, 301.07)])
 
 
 def test_broadcast_receipt_and_60fps_decode(tmp_path, codec_tools):

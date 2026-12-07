@@ -6,6 +6,7 @@ import path from 'node:path';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {streamStudioFile} from './media-protocol.mjs';
+import {maximumVideoBriefLength,normalizeVideoBrief} from '../src/lib/video-brief.mjs';
 
 const loopback='127.0.0.1';
 const pairAge=5*60_000;
@@ -13,6 +14,8 @@ const sessionAge=30*24*60*60_000;
 const ticketAge=45*60_000;
 const maximumGuesses=5;
 const maximumBody=4096;
+// JSON may escape a single code unit as six ASCII bytes. Leave room for the request envelope.
+const maximumProjectBody=6*maximumVideoBriefLength+1024;
 const maximumRequests=128;
 const requestAge=24*60*60_000;
 const shaPattern=/^[0-9a-f]{64}$/;
@@ -78,11 +81,11 @@ async function saveSession(file,record) {
   }
 }
 
-async function readJsonBody(req,fields) {
+async function readJsonBody(req,fields,limit=maximumBody) {
   if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']??'')) {
     throw new PhoneError(415,'Send the request as JSON.');
   }
-  if(Number(req.headers['content-length']??0)>maximumBody) {
+  if(Number(req.headers['content-length']??0)>limit) {
     req.resume();
     throw new PhoneError(413,'This request is too large.');
   }
@@ -90,7 +93,7 @@ async function readJsonBody(req,fields) {
   let length=0;
   for await(const chunk of req.iterator({destroyOnReturn:false})) {
     length+=chunk.length;
-    if(length>maximumBody) {
+    if(length>limit) {
       req.resume();
       throw new PhoneError(413,'This request is too large.');
     }
@@ -229,11 +232,13 @@ export async function startPhoneBridge({ui,requestWorker,host,ownerLogin,session
   }
 
   async function requestProject(req) {
-    const body=await readJsonBody(req,['prompt','productionMode','requestId']);
-    const prompt=typeof body.prompt==='string'?body.prompt.trim():'';
-    if(!prompt||prompt.length>600||!productionModes.has(body.productionMode)||
+    const body=await readJsonBody(req,['prompt','productionMode','requestId'],maximumProjectBody);
+    let prompt;
+    try {prompt=normalizeVideoBrief(body.prompt);}
+    catch(error) {throw new PhoneError(400,error.message);}
+    if(!productionModes.has(body.productionMode)||
       typeof body.requestId!=='string'||!uuidPattern.test(body.requestId)) {
-      throw new PhoneError(400,'Enter a prompt of up to 600 characters and choose a supported mode.');
+      throw new PhoneError(400,'Choose a supported mode and send a valid job request.');
     }
     const fingerprint=hash(JSON.stringify([prompt,body.productionMode]));
     const prior=requests.get(body.requestId);

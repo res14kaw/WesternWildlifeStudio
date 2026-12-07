@@ -1,11 +1,12 @@
 import {createHash} from 'node:crypto';
 import {execFile,spawn} from 'node:child_process';
 import {closeSync,createReadStream,existsSync,openSync,readdirSync} from 'node:fs';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {setTimeout as pause} from 'node:timers/promises';
+import {normalizeVideoBrief} from '../src/lib/video-brief.mjs';
 
 const base='http://127.0.0.1:3456/api/';
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -85,10 +86,21 @@ async function ensureStudio() {
 
 async function main() {
   const args=process.argv.slice(2);
+  const fileOption=args.indexOf('--prompt-file');
+  let promptFile;
+  if(fileOption!==-1) {
+    promptFile=args[fileOption+1];
+    if(!promptFile||promptFile.startsWith('--')) throw new Error('Provide a UTF-8 text file after --prompt-file.');
+    args.splice(fileOption,2);
+  }
   const options=new Set(['--illustrated','--publish','--dry-run','--made-for-kids','--not-made-for-kids','--synthetic','--no-synthetic']);
   if(args.some(arg=>arg.startsWith('--')&&!options.has(arg))) throw new Error('Unrecognized generator option.');
-  const prompt=args.filter(arg=>!options.has(arg)).join(' ').trim();
-  if(!prompt) throw new Error('Usage: npm run generate:universal -- "Your video prompt" [--illustrated] [--publish | --dry-run]');
+  const inline=args.filter(arg=>!options.has(arg)).join(' ');
+  if(promptFile&&inline.trim()) throw new Error('Choose either a prompt argument or --prompt-file.');
+  if(!promptFile&&!inline.trim()) {
+    throw new Error('Usage: npm run generate:universal -- "Your video prompt" or --prompt-file brief.txt [--illustrated] [--publish | --dry-run]');
+  }
+  const prompt=normalizeVideoBrief(promptFile?await readFile(promptFile,'utf8'):inline);
   const publish=args.includes('--publish');
   const dryRun=args.includes('--dry-run');
   const selected=(yes,no)=>{

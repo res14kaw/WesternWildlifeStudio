@@ -1,6 +1,7 @@
 import {broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
 import {broadcastVisualShots,shotLabel} from '../video/subject-media.mjs';
 import {cachedPreviewPath} from '../video/preview-media.mjs';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
 
 export {cachedPreviewPath as localSourceUrl};
 const localSourceUrl=cachedPreviewPath;
@@ -19,7 +20,7 @@ function verifiedAsset(shot) {
   return shot.asset&&localSourceUrl(shot.asset.url)?shot.asset:null;
 }
 
-function savedSceneReferences(assets,timeline) {
+function savedSceneReferences(assets,timeline,fps) {
   const references=new Map();
   const collect=(list,visual)=>{
     for(const asset of list??[]) {
@@ -40,7 +41,7 @@ function savedSceneReferences(assets,timeline) {
     // An ambiguous legacy assignment must never be presented as the rendered shot.
     const reference=records?.length===1?records[0]:null;
     return {
-      id:scene.sceneId,heading:scene.heading||scene.caption||`Scene ${index+1}`,start:start/1000,end:end/1000,choices:[],
+      id:scene.sceneId,heading:scene.heading||scene.caption||`Scene ${index+1}`,start:start/fps,end:end/fps,choices:[],
       asset:reference?.asset,visual:reference?.visual,type:reference?.visual==='video'?'Saved source footage':'Saved source photo',
       sourceStart:reference?.asset.inPointSeconds,sourceEnd:reference?.asset.outPointSeconds,
     };
@@ -49,9 +50,10 @@ function savedSceneReferences(assets,timeline) {
 
 function planScenes(project,assets,scenes) {
   if(!scenes.length) return {rows:[],notice:''};
+  const fps=framesPerSecond(project);
   let timeline;
   try {
-    const frames=Math.round(project.durationSeconds*1000);
+    const frames=Math.round(project.durationSeconds*fps);
     timeline=broadcastSceneSpans(scenes,assets.generatedAudio?.sceneTimings,frames);
     const shots=broadcastVisualShots(project,assets,{requireFiles:true,includeChoices:true});
     const rows=shots.map((shot,index)=>{
@@ -59,7 +61,7 @@ function planScenes(project,assets,scenes) {
       return {
         id:scene.sceneId,heading:scene.heading||scene.caption||`Scene ${index+1}`,type:shotLabel(shot),
         asset:verifiedAsset(shot),visual:shot.clip?'video':'image',sourceStart:shot.sourceStartSeconds,
-        sourceEnd:shot.sourceEndSeconds,start:start/1000,end:end/1000,selectionKey:shot.selectionKey,
+        sourceEnd:shot.sourceEndSeconds,start:start/fps,end:end/fps,selectionKey:shot.selectionKey,
         contextual:shot.contextual,illustrated:['diagram','illustration'].includes(shot.kind),
         choices:shot.choices.flatMap(choice=>verifiedAsset(choice)?[{asset:choice.asset,key:choice.selectionKey,type:shotLabel(choice),
           visual:choice.clip?'video':'image',sourceStart:choice.sourceStartSeconds,sourceEnd:choice.sourceEndSeconds}]:[]),
@@ -68,7 +70,7 @@ function planScenes(project,assets,scenes) {
     return {rows,notice:''};
   } catch(error) {
     if(timeline&&project.status==='finished'&&project.export?.sha256) {
-      const rows=savedSceneReferences(assets,timeline);
+      const rows=savedSceneReferences(assets,timeline,fps);
       if(rows.some(row=>row.asset)) return {rows,notice:'Older export. Saved source references are available for some scenes. Use the final MP4 to verify what appeared in the render.'};
     }
     return {rows:[],notice:error.message};

@@ -88,7 +88,16 @@ export function subtitlesFor(project,{startSeconds=0,durationSeconds}={}) {
   const last=durationSeconds===undefined?Infinity:first+durationSeconds*1000;
   const source=project.productionMode==='kids_story'?kidsCues(assets.kidsTimeline):
     project.productionMode==='universal_studio'?universalCues(project,assets):[];
-  const cues=source.filter(Boolean).flatMap(({start,end,text})=>{
+  const lastFrame=assets.generatedAudio?.sceneTimings?.at(-1)?.endFrame;
+  const msPerFrame=project.durationSeconds*1000/lastFrame;
+  const visible=(lastFrame>0?assets.generatedAudio?.timedBreaks??[]:[]).reduce((items,item)=>{
+    const fadeStart=item.startFrame*msPerFrame,fadeEnd=item.endFrame*msPerFrame;
+    return items.flatMap(({start,end,text})=>{
+      if(end<=fadeStart||start>=fadeEnd) return [{start,end,text}];
+      return [cue(text,start,Math.min(end,fadeStart)),cue(text,Math.max(start,fadeEnd),end)].filter(Boolean);
+    });
+  },source.filter(Boolean));
+  const cues=visible.flatMap(({start,end,text})=>{
     const rebasedStart=Math.max(start,first)-first;
     const rebasedEnd=Math.min(end,last)-first;
     return Math.round(rebasedEnd)>Math.round(rebasedStart)?[{start:rebasedStart,end:rebasedEnd,text}]:[];

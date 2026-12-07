@@ -8,6 +8,7 @@ import {
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {KIDS_STORY,isKidsStoryRequest} from '../lib/kids-story-mode.mjs';
+import {maximumVideoBriefLength} from '../lib/video-brief.mjs';
 import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
 import FinalReview from './final-review.jsx';
 import PostingCalendar from './posting-calendar.jsx';
@@ -258,6 +259,7 @@ function ProjectPlan({project,onTrends}) {
   const mood = typeof vibe === 'string' ? (vibeLabels[vibe] || vibe.replace(/[-_]/g,' ')) : vibe?.label;
   const primaryVisual = assets?.clips?.[0] || assets?.photos?.[0];
   const audio=assets?.generatedAudio;
+  const planningFallback=assets?.generatedPlan?.planningFallback;
   const voice=audio?.narration?(narrationProviders[audio.voiceProvider]??'Studio narration'):null;
   const media=[...(assets?.clips??[]),...(assets?.photos??[])];
   const hasArt=media.some(asset=>asset.generated===true||asset.illustrative===true);
@@ -277,6 +279,10 @@ function ProjectPlan({project,onTrends}) {
     {illustrated && <div className="generation-note">
       <strong>{[voice,audio?.music?.profile==='soft-underscore'?'Soft underscore':project.mixSettings?.musicAssetId?'Imported music':'Original score'].filter(Boolean).join(' · ')}</strong>
       {assets.sourceGap && <p>{assets.sourceGap}</p>}
+      {Boolean(planningFallback?.length)&&<details>
+        <summary>Local storyboard used after a provider issue</summary>
+        <ul>{planningFallback.map(({provider,detail},index)=><li key={provider+':'+index}>{provider}. {detail}</li>)}</ul>
+      </details>}
       {Boolean(audio?.voiceFallbacks?.length)&&<details>
         <summary>Voice fallback details</summary>
         <ul>{audio.voiceFallbacks.map(({provider,reason},index)=><li key={provider+':'+index}>{narrationProviders[provider]??provider}. {reason}</li>)}</ul>
@@ -473,6 +479,9 @@ export default function Studio() {
   const [id,setId] = useState('');
   const [screen,setScreen] = useState('create');
   const [prompt,setPrompt] = useState('');
+  const briefLength=prompt.trim().length;
+  const briefLimit=maximumVideoBriefLength.toLocaleString('en-US');
+  const briefTooLong=briefLength>maximumVideoBriefLength;
   const [format,setFormat] = useState('auto');
   const [brandPresetId,setBrandPresetId] = useState('');
   const [sourceMode,setSourceMode] = useState('auto');
@@ -503,7 +512,8 @@ export default function Studio() {
   const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
-  const hasPreview=Boolean(assets&&!project?.needsWildlifeReprepare&&project?.status!=='preparing'&&
+  const needsRebuild=project?.needsWildlifeReprepare||project?.needsBriefReprepare;
+  const hasPreview=Boolean(assets&&!needsRebuild&&project?.status!=='preparing'&&
     !(project?.status==='queued'&&project.lastAction==='prepare')&&
     !(project?.status==='failed'&&project.lastAction==='prepare'));
   const receipt=project?.youtubeUpload?.receipt;
@@ -581,7 +591,7 @@ export default function Studio() {
   }
   async function prepare(event) {
     event.preventDefault();
-    if(busy || !connected || !prompt.trim()) return;
+    if(busy || !connected || !briefLength || briefTooLong) return;
     const previewOnly=event.nativeEvent.submitter?.value==='preview';
     await perform(async()=>{
       const automaticUpload=!previewOnly&&productionMode==='universal_studio'&&!localRender&&autoPrivate?{
@@ -626,12 +636,17 @@ export default function Studio() {
     setRefineStatus('');
     return perform(async()=>{
       const data=await api('enhance',{prompt,provider:selectedEnhancer});
-      setPrompt(data.prompt);
+      setPrompt(current=>current===prompt?data.prompt:current);
+      if(data.preserved) {
+        setRefineStatus('Your detailed brief was kept intact.');
+        return;
+      }
       const fallback=data.fallback?.at(-1);
       setRefineStatus(fallback
-        ? 'Prompt refined on-device. Media search uses online catalogs. '+(fallback.provider==='gemini'?'Gemini':fallback.provider)+
+        ? 'Your original brief was kept. '+(fallback.provider==='gemini'?'Gemini':fallback.provider)+
           (fallback.httpStatus?' HTTP '+fallback.httpStatus:'')+'. '+fallback.detail
-        : 'Prompt refined with '+(data.provider==='gemini'?'Gemini':data.provider || 'the local engine')+'.');
+        : data.provider==='local'?'Your original brief was kept.':
+          'Prompt refined with '+(data.provider==='gemini'?'Gemini':data.provider)+'.');
     });
   }
   function showTrends() {setTab('trends');goTo('projects');}
@@ -686,9 +701,13 @@ export default function Studio() {
               </select>
             </div>
             <label htmlFor="prompt">Video prompt</label>
-            <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} required
+            <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} required
+              aria-describedby="video-brief-help video-brief-length" aria-invalid={briefTooLong||undefined}
               placeholder={creatingKidsStory?'Pip and Luma help a thirsty seed grow in the woodland garden.':'Show how to fold a paper airplane'}/>
-            <p className="muted">{creatingKidsStory
+            <p id="video-brief-length" className="muted">{briefTooLong
+              ?'Shorten the brief to '+briefLimit+' characters to continue.'
+              :briefLength.toLocaleString('en-US')+' / '+briefLimit+' characters'}</p>
+            <p id="video-brief-help" className="muted">{creatingKidsStory
               ?'Create a 16:9 episode with Pip and Luma. Try a lighthouse mystery, counting lanterns, growing a seed, or sharing berries.'
               :'Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.'}</p>
             {!creatingKidsStory&&<fieldset className="format-picker">
@@ -736,14 +755,14 @@ export default function Studio() {
               </div>
             </details>
             <div className="workflow-actions create-actions">
-              <button className="button-primary workflow-primary" type="submit" value="render" disabled={busy || !prompt.trim() || !connected}>{busy?'Starting project…':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
-              <button className="subbutton" type="submit" value="preview" disabled={busy || !prompt.trim() || !connected || productionMode==='universal_studio'&&autoPrivate}>Build preview</button>
+              <button className="button-primary workflow-primary" type="submit" value="render" disabled={busy || !briefLength || briefTooLong || !connected}>{busy?'Starting project…':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
+              <button className="subbutton" type="submit" value="preview" disabled={busy || !briefLength || briefTooLong || !connected || productionMode==='universal_studio'&&autoPrivate}>Build preview</button>
             </div>
           </form>
           {!creatingKidsStory&&<details className="project-sources create-more"><summary>Prompt tools</summary>
             <div className="enhance-row">
               <button type="button" className="text-button" disabled={!prompt.trim()} onClick={freeEnhance}><Sparkles size={15} aria-hidden="true"/>Copy prompt for ChatGPT <ArrowUpRight size={13} aria-hidden="true"/></button>
-              <button type="button" className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={15} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
+              <button type="button" className="text-button" disabled={busy||!briefLength||briefTooLong||!connected} onClick={apiEnhance}><Sparkles size={15} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
             </div>
             {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
           </details>}
@@ -754,8 +773,13 @@ export default function Studio() {
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
             <ProjectProgress project={project} busy={busy} onAction={action} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
-            {project?.needsWildlifeReprepare&&!activeStatuses.has(project.status)&&<p className="job-error" role="alert">This older preview used illustrations and narration. Render the project to rebuild it with matching wildlife visuals and the recorded call.</p>}
-            {canRender&&!project?.needsWildlifeReprepare&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
+            {needsRebuild&&!activeStatuses.has(project.status)&&<p className="job-error" role="alert">{project.needsBriefReprepare?
+              'This preview was prepared without the timed storyboard. Rebuild it to apply the original brief.':
+              'This older preview used illustrations and narration. Render the project to rebuild it with matching wildlife visuals and the recorded call.'}</p>}
+            {canRender&&!needsRebuild&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
+            {hasPreview&&assets?.generatedPlan?.storyBrief?.fictional&&<p className="generation-note" role="status">
+              This cut uses illustrated scenes and instrumental music{assets.generatedAudio?.narration?', with brief narration from the supplied scene directions':''}.
+            </p>}
             {canRender && <div className="workflow-actions">
               <button type="button" className="button-primary workflow-primary" data-testid="render-final" disabled={busy}
                 onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final MP4</button>
@@ -775,26 +799,26 @@ export default function Studio() {
                   <Preview key={project.id} project={project} assets={assets}/>
                 </Suspense></div> :
                   <div className="empty-preview"><Bird size={40} aria-hidden="true"/><h3>{project ?
-                    ['failed','interrupted'].includes(project.status)||project.needsWildlifeReprepare&&!activeStatuses.has(project.status)?'Preview unavailable':'Preparing your preview' : 'Choose a project'}</h3></div>}
+                    ['failed','interrupted'].includes(project.status)||needsRebuild&&!activeStatuses.has(project.status)?'Preview unavailable':'Preparing your preview' : 'Choose a project'}</h3></div>}
               </div>}
             {project && <div className="preview-footer"><span><AudioLines size={16} aria-hidden="true"/>{finished?'Final MP4':hasPreview?'Remotion preview':activeStatuses.has(project.status)?'Preparing media':'Preview unavailable'}</span><span><Clock3 size={15} aria-hidden="true"/>{formatClock(project.durationSeconds)} · {finished?project.export?.frameRate??framesPerSecond(project):framesPerSecond(project)} fps</span></div>}
-            {project?.seo && !project.needsWildlifeReprepare && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
+            {project?.seo && !needsRebuild && <Packaging key={JSON.stringify([project.id,project.seo.title,project.metadataEdits?.intro])}
               project={project} busy={busy} onSave={data=>action('metadata',data)} onCopy={copy}/>}
             {(!project || finished) && <div className="workflow-actions">
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
                 <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button>}
             </div>}
             {!reviewingKidsStory&&(finished||hasPreview)&&assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
-            {project&&<StoryboardEditor project={project} busy={busy||activeStatuses.has(project.status)} onSave={data=>action('storyboard',data)}
+            {project&&!needsRebuild&&<StoryboardEditor project={project} busy={busy||activeStatuses.has(project.status)} onSave={data=>action('storyboard',data)}
               ownedAssets={snapshot.ownedMedia?.assets} onUseOwned={data=>action('owned-visual',data)}/>}
             {canRender&&project.canUndoEdit&&<button type="button" className="subbutton" disabled={busy} onClick={()=>action('undo-edit')}>Undo saved edit</button>}
-            {canRender&&<ProjectMix project={project} library={snapshot.ownedMedia} busy={busy} onSave={data=>action('mix',data)}/>}
-            {canRender&&<SceneNarration key={project.id+':'+project.storyboard?.revision} project={project} library={snapshot.ownedMedia} busy={busy}
+            {canRender&&!needsRebuild&&<ProjectMix project={project} library={snapshot.ownedMedia} busy={busy} onSave={data=>action('mix',data)}/>}
+            {canRender&&!needsRebuild&&<SceneNarration key={project.id+':'+project.storyboard?.revision} project={project} library={snapshot.ownedMedia} busy={busy}
               onSave={data=>action('owned-narration',data)}/>}
             {finished&&<ReviewExports key={project.id} project={project} busy={busy} finished onAction={action}/>}
             {canRender&&(!project.offline||reviewingKidsStory)&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
               onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
-            {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
+            {assets&&!needsRebuild&&<ProjectPlan project={project} onTrends={showTrends}/>}
           </section>
         </>}
         {screen==='publish' && <>

@@ -11,6 +11,7 @@ import {broadcastVisualShots,shotLabel} from './subject-media.mjs';
 import {broadcastSceneSpans,sceneChapter} from './broadcast-scenes.mjs';
 import {captionPhrases,spokenCaption} from './caption-phrases.mjs';
 import {PaperGlideShot,usesPaperGlide} from './paper-glide.jsx';
+import {framesPerSecond} from '../lib/scene-timing.mjs';
 
 const palettes = {
   editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
@@ -440,7 +441,9 @@ function BroadcastVideo({project,assets,thumbnail}) {
   const palette=broadcastLook(plan);
   const timings=assets.generatedAudio?.sceneTimings;
   const captions=useMemo(()=>timings?.map(timing=>captionPhrases(timing.words))??[],[timings]);
-  const programFrames=thumbnail?Math.max(scenes.length,Math.round(project.durationSeconds*fps)||scenes.length):durationInFrames;
+  // A Remotion Still has its own frame rate. The prepared soundtrack is
+  // timed in frames of the video composition, even when selecting its cover.
+  const programFrames=thumbnail?Math.max(scenes.length,Math.round(project.durationSeconds*framesPerSecond(project))||scenes.length):durationInFrames;
   const spans=useMemo(()=>broadcastSceneSpans(scenes,timings,programFrames),[scenes,timings,programFrames]);
   const shots=useMemo(()=>{
     const assigned=scenes.map(scene=>scene.subjectVisual);

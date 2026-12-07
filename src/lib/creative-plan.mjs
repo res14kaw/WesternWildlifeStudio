@@ -3,6 +3,7 @@ import {isMaleDeerSubject} from './production-mode.mjs';
 import {freeStoryboard} from './prompt-providers.mjs';
 import {framesPerSecond} from './scene-timing.mjs';
 import {referenceGuide,researchStory,storyChapters} from './story-research.mjs';
+import {authoredStoryboard} from './authored-storyboard.mjs';
 
 const styles = ['editorial', 'explanatory', 'cinematic', 'archival'];
 const kinds = ['opening', 'diagram', 'timeline', 'comparison', 'checklist', 'scene', 'summary'];
@@ -75,9 +76,9 @@ function userSteps(prompt) {
   const steps = parts.map((part, index) => {
     const start = part.index + part[0].length;
     const ending = parts[index + 1]?.index ?? prompt.length;
-    return text(prompt.slice(start, ending).replace(/^[\s;,.]+|[\s;,.]+$/gu, '').replace(/\band$/iu, '').trim(), 120);
+    return prompt.slice(start, ending).replace(/^[\s;,.]+|[\s;,.]+$/gu, '').replace(/\band$/iu, '').trim();
   }).filter(step => step.split(' ').length > 1);
-  return steps.length >= 2 ? steps.slice(0, 3) : [];
+  return steps.length >= 2 ? steps : [];
 }
 
 function compareSubjects(topic, prompt) {
@@ -166,7 +167,7 @@ function rankedGuide(title, topic, prompt, visual) {
 }
 
 function localPlan(project) {
-  const prompt = text(project.prompt, 600);
+  const prompt = project.prompt;
   const suppliedTopic = text(project.species?.common ?? project.subject ?? project.primarySubject, 180);
   const topic = stripEnding(suppliedTopic
     .replace(storyPrefix, '')
@@ -182,7 +183,10 @@ function localPlan(project) {
   if (steps.length) {
     return {title, style:fictional?'cinematic':'explanatory', fictional, provider:'local', scenes:[
       scene(title, initial(steps[0])+'. See what changes after that.', visual(steps[0]), 'opening'),
-      ...steps.map((step, index) => scene('Step '+(index+1), initial(step), step, fictional?'scene':'checklist', ['Start', 'Change', 'Check'])),
+      ...steps.map((step, index) => ({
+        ...scene('Step '+(index+1), step, step, fictional?'scene':'checklist', ['Start', 'Change', 'Check']),
+        caption:initial(step),visual:step,
+      })),
       scene(fictional?'The closing image':'The result', fictional?'Return to the image that started it all.':'Check the result against the goal you started with.', visual('final result'), 'summary'),
     ]};
   }
@@ -533,6 +537,47 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   };
 }
 
+function authoredEpisodePlan(project,story,avoidThemes) {
+  const fps=framesPerSecond(project);
+  const genre=story.fictional?'kids':'editorial';
+  const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
+  const chapters=[];
+  const scenes=story.segments.flatMap((segment,segmentIndex)=>{
+    const {startSeconds,endSeconds,direction,openingMusic}=segment;
+    const current=chapters.at(-1);
+    const newAct=!current||!story.chapterLength||startSeconds-current.startSeconds>=story.chapterLength;
+    const chapterTitle=newAct?(story.chapterLength?'Act '+(chapters.length+1):text(initial(direction),52)):current.title;
+    const chapterId=newAct?'chapter-'+(chapters.length+1):current.chapterId;
+    if(newAct) chapters.push({chapterId,title:chapterTitle,startSeconds,durationSeconds:0});
+    chapters.at(-1).durationSeconds=endSeconds-chapters.at(-1).startSeconds;
+    const seconds=endSeconds-startSeconds;
+    const count=Math.min(seconds,Math.max(Math.ceil(seconds/8),Math.ceil(wordsIn(direction).length/12)));
+    const phrases=openingMusic?[]:sentenceCuts(initial(direction),count);
+    return Array.from({length:count},(_,shot)=>{
+      const startFrame=Math.round((startSeconds+shot*seconds/count)*fps);
+      const endFrame=Math.round((startSeconds+(shot+1)*seconds/count)*fps);
+      const caption=phrases[Math.floor(shot*phrases.length/count)]??'';
+      const narrate=shot===0||Math.floor((shot-1)*phrases.length/count)!==Math.floor(shot*phrases.length/count);
+      const muteScene=openingMusic||/\b(?:no (?:voiceover|narration|speech)|without (?:a )?(?:voiceover|narration)|silent scene)\b/iu.test(direction);
+      const spoken=narrate&&!muteScene?caption:'';
+      const cameraMotion=cameras[shot%cameras.length];
+      const heading=openingMusic?story.title:text(initial(direction),52);
+      return {heading,caption:spoken,narrationText:spoken,visual:direction,exactVisualQuery:direction,
+        exactVisualEntities:[direction],videoSearchQueries:[direction],imageFallbackQueries:[direction],
+        kind:'scene',sourceSceneIndex:segmentIndex,sceneId:'authored-'+(segmentIndex+1)+'-'+(shot+1),
+        chapterId,chapterTitle,chapterStart:newAct&&shot===0,openingMusic,authoredDirection:direction,
+        storyShot:shot,storyProgress:shot/count,
+        durationSeconds:(endFrame-startFrame)/fps,editorDurationFrames:endFrame-startFrame,
+        visualMode:story.fictional?'ai_illustration':'real_media',mediaPreference:'video',transition:'cut',transitionType:'cut',
+        beatType:segmentIndex===0&&shot===0?'hook':segmentIndex===story.segments.length-1&&shot===count-1?'outro':'body',
+        cameraMotion,cameraMove:cameraMotion,sfxCue:'none',musicMood:openingMusic?'playful':story.fictional?'warm':'reflective'};
+    });
+  });
+  return {title:story.title,style:'cinematic',fictional:story.fictional,provider:'local',genre,storyBrief:story,
+    ...(story.narration===false?{narration:false}:{}),
+    theme:projectLook(genre,seed,avoidThemes),chapters,scenes,pacing:{mode:'authored',hookSceneId:scenes[0].sceneId}};
+}
+
 function factHeading(query,chapterTitle) {
   if(!query||query.toLowerCase().includes('diagram')&&query.split(' ').length>10) return chapterTitle;
   return text(initial(query.replace(/\b(?:archival|timelapse|development|diagram|illustration|photograph|NOAA|NASA)\b/giu,'')
@@ -587,6 +632,22 @@ function meaningfulWords(value) {
   return (value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(word => !ignoredWords.has(word));
 }
 
+function followsOrderedSteps(scenes,prompt) {
+  const steps=userSteps(prompt);
+  if(!steps.length) return true;
+  const sceneWords=scenes.map(({caption,visual})=>new Set(meaningfulWords(caption+' '+visual)));
+  let cursor=0;
+  return steps.every(step=>{
+    const keywords=[...new Set(meaningfulWords(step))];
+    if(!keywords.length) return true;
+    const minimum=Math.ceil(keywords.length*.6);
+    const index=sceneWords.findIndex((words,index)=>index>=cursor&&keywords.filter(word=>words.has(word)).length>=minimum);
+    if(index<0) return false;
+    cursor=index+1;
+    return true;
+  });
+}
+
 function validatedPlan(plan, baseline, provider, prompt, universal) {
   if (!plan || !styles.includes(plan.style) || typeof plan.title !== 'string' || !Array.isArray(plan.scenes) ||
       plan.scenes.length < 3 || plan.scenes.length > (universal?12:5)) return null;
@@ -614,6 +675,7 @@ function validatedPlan(plan, baseline, provider, prompt, universal) {
     };
   });
   if (['heading','caption'].some(key => new Set(scenes.map(item => item[key].toLowerCase())).size !== scenes.length)) return null;
+  if(!followsOrderedSteps(scenes,prompt)) return null;
   return {title:text(plan.title, 80) || baseline.title, style:plan.style, scenes, provider, fictional:baseline.fictional};
 }
 
@@ -649,6 +711,8 @@ export async function createCreativePlan(project, {
 } = {}) {
   const universal=project.productionMode==='universal_studio';
   const finalize=plan=>broadcastPlan(project,plan,transition,avoidThemes);
+  const authored=universal?authoredStoryboard(project):null;
+  if(authored) return authoredEpisodePlan(project,authored,avoidThemes);
   if(universal && project.requiresSubjectVisuals && isMaleDeerSubject(project.prompt)) {
     return finalize(maleDeerGuide());
   }
@@ -674,15 +738,16 @@ export async function createCreativePlan(project, {
   }
   const scriptInstruction=universal?broadcastInstruction:instruction;
   const brief = JSON.stringify({
-    brief:text(project.prompt, 600), subject:baseline.title, fictional:baseline.fictional, format:project.format,
+    brief:project.prompt, subject:baseline.title, fictional:baseline.fictional, format:project.format,
     setting:text(project.setting, 80), durationSeconds:project.durationSeconds,
     ...(project.species?.note ? {verifiedNote:text(project.species.note, 180)} : {}),
   });
 
   const settings=useGemini&&geminiKey?{...providerSettings,gemini:geminiKey,geminiFreeTier:true}:providerSettings;
+  const attempts=[];
   const plan=await freeStoryboard({instruction:scriptInstruction,input:brief,schema:resultSchema,settings,
-    useOllama,fetchImpl,maxTokens:universal?2400:1000,
+    useOllama,fetchImpl,maxTokens:universal?2400:1000,attempts,
     accept:(candidate,provider)=>validatedPlan(candidate,baseline,provider,project.prompt,universal),
   });
-  return finalize(plan??baseline);
+  return finalize(plan??{...baseline,...(attempts.length?{planningFallback:attempts}:{})});
 }

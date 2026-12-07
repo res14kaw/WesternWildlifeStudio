@@ -1,5 +1,6 @@
 import {requestedLocationMatch} from './geography.mjs';
 import {inferProductionMode,isAnimalSubject,maleDeerSubjectName,productionChoice,requestedProductionMode,requiresSynchronizedWildlife,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,withoutFieldAudioSuffix} from './production-mode.mjs';
+import {normalizeVideoBrief} from './video-brief.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -54,19 +55,52 @@ function numberValue(value) {
   return value.toLowerCase().split(/[- ]/u).reduce((sum,word)=>sum+(wordNumbers.get(word)??0),0);
 }
 
+function requestedRuntime(value) {
+  const amounts=[...value.matchAll(durationPattern)];
+  const explicit=amounts.find(match=>/\b(?:run(?:ning)?[ -]?time|duration|total(?: length)?|overall(?: length)?)\s*(?:of|is|=|:)?\s*$/iu.test(value.slice(0,match.index)));
+  const main=explicit??amounts.find(match=>{
+    const before=value.slice(0,match.index);
+    const after=value.slice(match.index+match[0].length);
+    // Local directions should never change the duration of the production.
+    return !/\b(?:first|last|each|every|between|after|before|opening|closing|hold for)\s*$/iu.test(before)&&
+      !/^\s*(?:(?:black|to black|audio|video|slow|long|brief|ad|out|in)\s+){0,4}(?:fades?|breaks?|acts?|transitions?|pauses?|shots?|beats?|silence|intro|outro|hold)\b/iu.test(after)&&
+      !/[.:;\n]\s*(?:cast|act|scene|shot|transition|fade|opening|closing|music|pacing|theme|chapters?)\b/iu.test(before);
+  });
+  if(main) {
+    const start=amounts.indexOf(main);
+    const selected=[main];
+    let prior=main;
+    for(const match of amounts.slice(start+1)) {
+      if(!/^(?:\s+|\s+and\s+)$/iu.test(value.slice(prior.index+prior[0].length,match.index))) break;
+      if(match[2][0].toLowerCase()===prior[2][0].toLowerCase()) break;
+      selected.push(match);
+      prior=match;
+    }
+    return {start:main.index,end:prior.index+prior[0].length,seconds:Math.round(selected.reduce((sum,match)=>
+      sum+numberValue(match[1])*(/^h/i.test(match[2])?3600:/^m/i.test(match[2])?60:1),0))};
+  }
+  const clock=[...value.matchAll(/\b(\d{1,2}):([0-5]\d)\b/gu)].filter(match=>
+    !/[-–—]\s*$/u.test(value.slice(0,match.index))&&
+    !/^\s*(?:[-–—]|,\s*\d)/u.test(value.slice(match.index+match[0].length))&&
+    !/\b(?:at|from|until|after|before|fade|break)\s*$/iu.test(value.slice(0,match.index)));
+  if(clock.length===1) {
+    const match=clock[0];
+    return {start:match.index,end:match.index+match[0].length,seconds:Number(match[1])*60+Number(match[2])};
+  }
+  return null;
+}
+
 function durationAndStyle(raw, requestedFormat) {
   const normalized=raw.toLowerCase();
   const hasShort=Boolean(normalized.match(shortFormat));
   const hasLong=Boolean(normalized.match(longFormat));
   if(requestedFormat==='auto' && hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
-  const amounts=[...clearFormats.matchAll(durationPattern)];
-  const clock=!amounts.length?clearFormats.match(/\b(\d{1,2}):([0-5]\d)\b/u):null;
-  const stated=amounts.length?Math.round(amounts.reduce((total,match)=>total+numberValue(match[1])*(/^h/i.test(match[2])?3600:/^m/i.test(match[2])?60:1),0))
-    :clock?Number(clock[1])*60+Number(clock[2]):null;
-  const cuesLong=amounts.some((match)=>/^[mh]/i.test(match[2])) || stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
+  const duration=requestedRuntime(clearFormats);
+  const stated=duration?.seconds??null;
+  const cuesLong=stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
   const explicitFormat=requestedFormat==='auto'?(hasShort?'short':hasLong?'long':null):requestedFormat;
-  const untimed=clearFormats.replace(durationPattern,' ').replace(clock?.[0]??'',' ');
+  const untimed=duration?clearFormats.slice(0,duration.start)+' '+clearFormats.slice(duration.end):clearFormats;
   return {explicitFormat,cuesLong,stated,text:stated===null?untimed:untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'')};
 }
 
@@ -184,15 +218,14 @@ function selectQueries({full,subject,setting,location,audioKind,audioContext,sty
 }
 
 export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='auto') {
-  if(typeof prompt!=='string' || !prompt.trim() || prompt.trim().length>600) {
-    throw new Error('Enter a video brief of up to 600 characters.');
-  }
+  const raw=normalizeVideoBrief(prompt);
   if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
   const mode=requestedProductionMode(requestedMode);
-  const raw=prompt.trim();
   const timing=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
+  const titled=raw.match(/\b(?:called|titled|(?:cartoon|film|story|episode|animation|documentary|video)\s*:)\s*["“]([^"”\r\n]{2,120})["”]/iu);
+  const namedSubject=titled?tidy(titled[1]):null;
   const recordedWildlife=requiresSynchronizedWildlife(raw)?getLocation(timing.text):null;
-  const {scene,location:sceneLocation}=getLocation(simplifyBrief(recordedWildlife?.scene??timing.text));
+  const {scene,location:sceneLocation}=getLocation(namedSubject??simplifyBrief(recordedWildlife?.scene??timing.text));
   const location=recordedWildlife?.location??sceneLocation;
   if(!/\p{L}/u.test(scene) || /^(?:and|or|with|around|from|please|a|an|the)$/iu.test(scene)) {
     throw new Error('Add a subject, scene, or concept to the brief.');
@@ -217,7 +250,7 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const uniqueDetails=sceneDetails.filter(item=>!context?.toLowerCase().includes(item.toLowerCase()));
   const setting=distinct([context,...uniqueDetails],4).join(' · ');
   const intent = {
-    prompt:raw,kind:'topic',subject:titleCase(deerFocus?scene.replace(/\blife\s+a\s+male deer\b/iu,'life of a male deer'):scene),
+    prompt:raw,kind:'topic',subject:namedSubject??titleCase(deerFocus?scene.replace(/\blife\s+a\s+male deer\b/iu,'life of a male deer'):scene),
     primarySubject,setting,location,
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,
   };

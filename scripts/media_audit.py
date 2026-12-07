@@ -569,7 +569,7 @@ def scan_media(
     audio_index: int,
     *,
     black_hold_seconds: float = BLACK_HOLD_SECONDS,
-) -> tuple[int, list[float], list[float], float, float]:
+) -> tuple[int, list[tuple[float, float]], list[float], float, float]:
     scanned = run_media(
         [
             ffmpeg,
@@ -614,11 +614,57 @@ def scan_media(
     if not counts or not rms_levels or not true_peaks:
         raise ValueError("decode measurements are incomplete")
     # FFmpeg reports the interval and emits the last silence interval when flushing the filter.
-    black_holds = [float(value) for value in re.findall(r"black_duration:([\d.]+)", scanned.stderr)]
+    black_holds = [
+        (float(start), float(end))
+        for start, end in re.findall(r"black_start:([\d.]+)\s+black_end:([\d.]+)", scanned.stderr)
+    ]
     silences = [
         float(value) for value in re.findall(r"silence_duration:\s*([\d.]+)", scanned.stderr)
     ]
     return int(counts[-1]), black_holds, silences, float(rms_levels[-1]), float(true_peaks[-1])
+
+
+def check_timed_breaks(
+    proof: dict[str, Any], frames: int, fps: int, observed: list[tuple[float, float]]
+) -> int:
+    breaks = proof.get("timedBreaks")
+    audio = proof.get("generatedMedia", {}).get("audio", {})
+    if (
+        not isinstance(breaks, list)
+        or not 1 <= len(breaks) <= 32
+        or audio.get("timedBreaks") != breaks
+    ):
+        raise ValueError("The timed fades do not match the prepared soundtrack.")
+    if len(observed) != len(breaks):
+        raise ValueError("Detected black frames differ from the declared timed fades.")
+    previous = 0
+    for item, (black_start, black_end) in zip(breaks, observed):
+        start, hold_start, hold_end, end = (
+            item.get(key)
+            for key in (
+                "startFrame",
+                "blackStartFrame",
+                "blackEndFrame",
+                "endFrame",
+            )
+        )
+        if (
+            any(type(value) is not int for value in (start, hold_start, hold_end, end))
+            or not previous <= start < hold_start < hold_end < end <= frames
+            or hold_start % fps
+            or black_start < start / fps
+            or black_start > (hold_start + 1) / fps
+            or black_end < (hold_end - 1) / fps
+            or black_end > end / fps
+        ):
+            raise ValueError("Detected black frames fall outside an authorized timed fade.")
+        fade, hold = hold_start - start, hold_end - hold_start
+        if fade != end - hold_end or not (
+            (fade == fps // 2 and hold == math.floor(fps * 0.15 + 0.5)) or 0 <= hold - fade <= 2
+        ):
+            raise ValueError("The timed fade has an inconsistent fade and hold duration.")
+        previous = end
+    return len(breaks)
 
 
 def audit_media(
@@ -747,8 +793,15 @@ def audit_media(
         )
         if math.isfinite(peak):
             result["truePeakDbtp"] = peak
-    longest_black = max(black_holds, default=0.0)
-    if strict_visuals or kids:
+    longest_black = max((end - start for start, end in black_holds), default=0.0)
+    if strict_visuals and "timedBreaks" in proof:
+        try:
+            breaks = check_timed_breaks(proof, frames, fps, black_holds)
+        except (AttributeError, TypeError, ValueError) as error:
+            check("Black frames", False, str(error))
+        else:
+            check("Black frames", True, f"Verified the {breaks} requested timed fades.")
+    elif strict_visuals or kids:
         check(
             "Black frames",
             not black_holds,

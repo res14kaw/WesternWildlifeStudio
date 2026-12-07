@@ -24,6 +24,8 @@ import {
   requiresSynchronizedWildlife,requiresWildlifeSubjectAudio,sourceMatchError,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,
 } from './production-mode.mjs';
 import {needsWildlifeReprepare,parseOpenIntent} from './universal-intent.mjs';
+import {hasAuthoredStoryboard} from './authored-storyboard.mjs';
+import {normalizeVideoBrief} from './video-brief.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
 import {broadcastVisualShots,isVerifiedLocalVisual,replaceBroadcastVisual} from '../video/subject-media.mjs';
@@ -171,7 +173,8 @@ function publicProject(project) {
     storyboard=storyboardModels.get(project.assets);
   }
   return {...item,queuePosition:queuedJob?.position,canUndoEdit:Boolean(project.editHistory?.length),
-    needsWildlifeReprepare:needsWildlifeReprepare(project),storyboard,assets:publicAssets(project.assets)};
+    needsWildlifeReprepare:needsWildlifeReprepare(project),needsBriefReprepare:needsBriefReprepare(project),
+    storyboard,assets:publicAssets(project.assets)};
 }
 
 export function studioSnapshot() {
@@ -230,8 +233,17 @@ function enqueue(project, action, input={}) {
   return publicProject(project);
 }
 
-function enqueueWildlifeReprepare(project,{localOnly,openOutput}={}) {
-  if(localOnly) throw new Error('Reconnect to prepare the matching wildlife media.');
+function needsBriefReprepare(project) {
+  return project.productionMode===UNIVERSAL_STUDIO&&Boolean(project.assets?.generatedPlan)&&!project.export&&
+    !project.youtubeUpload?.receipt?.videoId&&hasAuthoredStoryboard(project.prompt)&&!project.assets.generatedPlan.storyBrief;
+}
+
+function needsProjectReprepare(project) {
+  return needsBriefReprepare(project)||needsWildlifeReprepare(project);
+}
+
+function enqueueRenderReprepare(project,{localOnly,openOutput}={}) {
+  if(localOnly&&!project.offline) throw new Error('Reconnect to rebuild this project, or create an offline project.');
   project.renderAfterPrepare=true;
   project.openAfterRender=openOutput===true;
   return enqueue(project,'prepare',{reparse:true});
@@ -260,10 +272,11 @@ function replacePreparedVisual(project, input) {
 }
 
 export async function createProject(input) {
-  const kids=isKidsStoryRequest(input.prompt,input.productionMode);
+  const prompt=normalizeVideoBrief(input.prompt);
+  const kids=isKidsStoryRequest(prompt,input.productionMode);
   const offline=kids||input.offline===true;
   const requestedMode=kids?KIDS_STORY:requestedProductionMode(input.productionMode);
-  if(!kids&&offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(input.prompt,input.sourceMode)==='recorded')) {
+  if(!kids&&offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(prompt,input.sourceMode)==='recorded')) {
     throw new Error('Offline creation uses local illustrations. Choose a prepared project to render an existing recording offline.');
   }
   if(offline&&input.automaticUpload?.mode==='private') throw new Error('Save the offline export locally before starting a YouTube transfer.');
@@ -273,7 +286,7 @@ export async function createProject(input) {
   }
   const sourceMode=offline?'illustrated':input.sourceMode??'auto';
   const modeChoice=kids?KIDS_STORY:offline?UNIVERSAL_STUDIO:requestedMode;
-  const plan=await resolveProductionPrompt(input.prompt,input.format,sourceMode,modeChoice);
+  const plan=await resolveProductionPrompt(prompt,input.format,sourceMode,modeChoice);
   const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
   const project={...plan,formatChoice:kids?'long':input.format ?? 'auto',...(kids?{}:{trend:trends()}),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
     sourceMode,modeChoice,automaticUpload,...(offline?{offline:true}:{}),
@@ -396,8 +409,8 @@ export async function projectAction(id, action, input={}) {
   if (action === 'retry') {
     const lastAction=project.lastAction || 'prepare';
     if(!['failed','interrupted'].includes(project.status)) throw new Error('Only a failed or interrupted job can be retried.');
-    if(lastAction==='render'&&needsWildlifeReprepare(project)) {
-      return enqueueWildlifeReprepare(project,{localOnly:input.localOnly,openOutput:input.reviewFirst!==true&&project.openAfterRender});
+    if(lastAction==='render'&&needsProjectReprepare(project)) {
+      return enqueueRenderReprepare(project,{localOnly:input.localOnly,openOutput:input.reviewFirst!==true&&project.openAfterRender});
     }
     if(lastAction==='prepare'&&input.localOnly&&!project.offline) throw new Error('Reconnect before repeating a source search.');
     if(input.reviewFirst===true && lastAction==='prepare' && !active.has(project.status)) project.renderAfterPrepare=false;
@@ -410,7 +423,7 @@ export async function projectAction(id, action, input={}) {
     if(!['ready','finished'].includes(project.status)||!project.assets||!project.mixPath||!existsSync(project.mixPath)) {
       throw new Error('Prepare a project before making a draft.');
     }
-    if(needsWildlifeReprepare(project)) throw new Error('Rebuild the preview to find and verify the wildlife media before making a draft.');
+    if(needsProjectReprepare(project)) throw new Error('Rebuild the preview with the current production pipeline before making a draft.');
     return enqueue(project,action);
   }
   if(action==='variant') {
@@ -427,7 +440,7 @@ export async function projectAction(id, action, input={}) {
       !project.mixPath||!existsSync(project.mixPath)) {
       throw new Error('There is no interrupted render with prepared local media to resume.');
     }
-    if(needsWildlifeReprepare(project)) return enqueueWildlifeReprepare(project,{localOnly:input.localOnly,openOutput:project.openAfterRender});
+    if(needsProjectReprepare(project)) return enqueueRenderReprepare(project,{localOnly:input.localOnly,openOutput:project.openAfterRender});
     return enqueue(project,'render',{openOutput:project.openAfterRender});
   }
   if (action === 'reprepare') {
@@ -440,8 +453,8 @@ export async function projectAction(id, action, input={}) {
   }
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if(action==='render'&&project.status!=='ready') throw new Error('Choose a prepared project before starting a new render.');
-  if(action==='render'&&needsWildlifeReprepare(project)) {
-    return enqueueWildlifeReprepare(project,input);
+  if(action==='render'&&needsProjectReprepare(project)) {
+    return enqueueRenderReprepare(project,input);
   }
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
   if (action === 'swap') {
@@ -774,7 +787,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
     evidence.recoveries.push('illustration-fallback');
   }
   evidence.search.subjectAssets=usedVisuals.map(({width,height,kind})=>({width,height,kind}));
-  if (/\b(?:no (?:voiceover|narration|speech|talking)|without (?:a )?(?:voiceover|narration)|music only|instrumental only|ambience only)\b/i.test(project.prompt)) {
+  if (!generatedPlan.storyBrief&&/\b(?:no (?:voiceover|narration|speech|talking)|without (?:a )?(?:voiceover|narration)|music only|instrumental only|ambience only)\b/i.test(project.prompt)) {
     generatedPlan.narration=false;
   }
   emit(62,generatedPlan.narration===false?'Creating the original soundtrack':'Preparing scene narration and music');
@@ -792,6 +805,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
 
 function generatedAudioRecord(mix) {
   const generatedAudio={mode:mix.audioMode,narration:Boolean(mix.voiceover),
+    ...(mix.timedBreaks?.length?{timedBreaks:mix.timedBreaks}:{}),
     voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings,
     rate:mix.rate,pitch:mix.pitch,tempo:mix.tempo,music:mix.music};
   if(mix.voiceover) {

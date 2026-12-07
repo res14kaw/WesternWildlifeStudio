@@ -1,6 +1,7 @@
 import {enhancementPrompt, resolvePrompt} from './wildlife.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
+import {maximumVideoBriefLength,normalizeVideoBrief} from './video-brief.mjs';
 
 const endpoints={ollama:'http://127.0.0.1:11434/api/chat',groq:'https://api.groq.com/openai/v1/chat/completions',
   openRouter:'https://openrouter.ai/api/v1/chat/completions',
@@ -46,8 +47,11 @@ function geminiText(answer) {
 }
 
 async function ollamaText(messages,{schema,maxTokens,fetchImpl}={}) {
+  const promptBytes=Buffer.byteLength(JSON.stringify(messages),'utf8');
+  const requiredContext=schema?Math.ceil(promptBytes/2)+Math.ceil(JSON.stringify(schema).length/3)+(maxTokens??180)+512:2048;
+  const context=[2048,4096,8192,16384].find(size=>size>=requiredContext)??16384;
   const data=await post(endpoints.ollama,{}, {model:localModel(),messages,stream:false,keep_alive:0,
-    ...(schema?{format:schema}:{}),options:{temperature:.28,num_ctx:schema?4096:2048,num_predict:maxTokens??180}},
+    ...(schema?{format:schema}:{}),options:{temperature:.28,num_ctx:context,num_predict:maxTokens??180}},
     schema?65000:12000,fetchImpl);
   return data.message?.content;
 }
@@ -80,7 +84,7 @@ const provider = {
 };
 
 export async function freeStoryboard({instruction,input,schema,accept,settings={},fetchImpl=globalThis.fetch,
-  useOllama=true,maxTokens=2400}) {
+  useOllama=true,maxTokens=2400,attempts=[]}) {
   const messages=[{role:'system',content:instruction},{role:'user',content:input}];
   const json={type:'json_object'};
   const candidates={
@@ -99,12 +103,19 @@ export async function freeStoryboard({instruction,input,schema,accept,settings={
   for(const name of standardOrder) {
     if(name==='ollama'?!useOllama:!settings[name]||(['groq','gemini'].includes(name)&&!freeProjectConfirmed(settings,name))) continue;
     let raw;
-    try {raw=await candidates[name]();} catch {continue;}
-    if(typeof raw!=='string'||!raw||raw.length>12000) continue;
+    try {raw=await candidates[name]();} catch(error) {attempts.push(providerFailure(name,error));continue;}
+    if(typeof raw!=='string'||!raw||raw.length>12000) {
+      attempts.push({provider:name,code:'invalid-response',detail:'The provider did not return a usable storyboard.'});
+      continue;
+    }
     let parsed;
-    try {parsed=JSON.parse(raw);} catch {continue;}
+    try {parsed=JSON.parse(raw);} catch {
+      attempts.push({provider:name,code:'invalid-json',detail:'The provider did not return complete storyboard JSON.'});
+      continue;
+    }
     const plan=accept(parsed,name);
     if(plan) return plan;
+    attempts.push({provider:name,code:'storyboard-rejected',detail:'The storyboard failed its content or format checks.'});
   }
   return null;
 }
@@ -136,7 +147,12 @@ async function enhancementIntent(prompt) {
 }
 
 export async function refineBrief(prompt,settings={},explicitProvider) {
-  const project=await enhancementIntent(prompt);
+  const raw=normalizeVideoBrief(prompt);
+  if(raw.length>600||/[\r\n]/u.test(raw)||
+    /\b(?:cast|characters?|scenes?|acts?|chapters?|dialogue|timings?|pacing|transitions?|fades?|ad breaks?)\s*[:\d]|\b\d{1,2}:\d{2}\b/iu.test(raw)) {
+    return {prompt:raw,provider:'local',preserved:true};
+  }
+  const project=await enhancementIntent(raw);
   const baseline=makeLocalBrief(project);
   const task=enhancementPrompt(project.prompt)+'\n\nA phrasing that preserves the intended format and details: '+baseline;
   const order=explicitProvider?(Object.hasOwn(provider,explicitProvider)?[explicitProvider]:[]):standardOrder;
@@ -154,7 +170,7 @@ export async function refineBrief(prompt,settings={},explicitProvider) {
     let result;
     try{result=(await provider[name](key,task))?.trim();}
     catch(error){attempts.push(providerFailure(name,error));continue;}
-    if(!result || result.length>600){
+    if(!result || result.length>maximumVideoBriefLength){
       attempts.push({provider:name,code:'invalid-response',detail:'Provider returned empty text or exceeded the brief length limit.'});
       continue;
     }
@@ -168,5 +184,5 @@ export async function refineBrief(prompt,settings={},explicitProvider) {
     if(same) return {prompt:result,provider:name};
     attempts.push({provider:name,code:'intent-changed',detail:'Provider replied, but its rewrite changed the interpreted subject, setting, format, length or style.'});
   }
-  return {prompt:baseline,provider:'local',...(attempts.length?{fallback:attempts}:{})};
+  return {prompt:project.prompt,provider:'local',...(attempts.length?{fallback:attempts}:{})};
 }
