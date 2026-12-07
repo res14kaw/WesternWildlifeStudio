@@ -11,6 +11,9 @@ import pytest
 
 from scripts.media_audit import (
     audit_media,
+    inspect_streams,
+    kids_dialogue_cues,
+    render_identity,
     run_media,
     sha256,
     spoken_cue_score,
@@ -19,6 +22,99 @@ from scripts.media_audit import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def kids_story_receipt() -> dict:
+    def line(speaker: str, frame: int) -> dict:
+        return {
+            "speaker": speaker,
+            "text": "Count with me.",
+            "fromFrame": frame,
+            "spokenFrames": 24,
+            "durationSeconds": 0.8,
+            "mouthCues": [
+                {"start": 0, "end": 0.12, "value": "X"},
+                {"start": 0.12, "end": 0.65, "value": "D"},
+                {"start": 0.65, "end": 0.8, "value": "X"},
+            ],
+        }
+
+    return {
+        "kidsStoryVerification": 1,
+        "compositionId": "KidsStory",
+        "productionMode": "kids_story",
+        "format": "long",
+        "frameRate": 30,
+        "width": 1920,
+        "height": 1080,
+        "videoFrames": 90,
+        "actualDuration": 3,
+        "sha256": "a" * 64,
+        "fullDecode": True,
+        "kidsTimeline": {
+            "format": {"width": 1920, "height": 1080, "fps": 30},
+            "durationInFrames": 90,
+            "scenes": [
+                {
+                    "id": "count",
+                    "startFrame": 0,
+                    "durationInFrames": 90,
+                    "lines": [line("pip", 6), line("luma", 42)],
+                }
+            ],
+        },
+    }
+
+
+def test_kids_story_receipt_accepts_covered_exact_timing_and_both_speakers():
+    proof = kids_story_receipt()
+    assert render_identity(proof) == ("a" * 64, "KidsStory", 1920, 1080, 90, 3, 30)
+    assert kids_dialogue_cues(proof, 90, 30) == [(200, 800), (1400, 800)]
+
+
+def test_kids_story_rejects_nonanimated_or_overlapping_dialogue():
+    proof = kids_story_receipt()
+    first, second = proof["kidsTimeline"]["scenes"][0]["lines"]
+    second["mouthCues"][1]["value"] = "X"
+    with pytest.raises(ValueError, match="usable animated mouth"):
+        kids_dialogue_cues(proof, 90, 30)
+    second["mouthCues"][1]["value"] = "B"
+    second["fromFrame"] = first["fromFrame"] + first["spokenFrames"] - 1
+    with pytest.raises(ValueError, match="outside its scene"):
+        kids_dialogue_cues(proof, 90, 30)
+
+
+def test_full_range_420_is_accepted_for_kids_story_but_not_universal(monkeypatch, tmp_path):
+    report = {
+        "format": {"duration": "3.000"},
+        "streams": [
+            {
+                "index": 0,
+                "codec_type": "video",
+                "codec_name": "h264",
+                "width": 1920,
+                "height": 1080,
+                "pix_fmt": "yuvj420p",
+                "avg_frame_rate": "30/1",
+                "nb_frames": "90",
+                "duration": "3.000",
+            },
+            {"index": 1, "codec_type": "audio", "codec_name": "aac", "duration": "3.000"},
+        ],
+    }
+
+    def ffprobe_report(args, timeout):
+        assert timeout == 30
+        return subprocess.CompletedProcess(args, 0, json.dumps(report), "")
+
+    monkeypatch.setattr("scripts.media_audit.run_media", ffprobe_report)
+    args = ("ffprobe", tmp_path / "video.mp4", 1920, 1080, 90, 3, 30)
+    assert inspect_streams(*args, broadcast=True, kids=True) == (0, 1, 3)
+    with pytest.raises(ValueError, match="streams do not match"):
+        inspect_streams(*args, broadcast=True)
+    report["streams"][0]["pix_fmt"] = "yuv444p"
+    with pytest.raises(ValueError, match="streams do not match"):
+        inspect_streams(*args, broadcast=True, kids=True)
 
 
 def test_encoded_speech_must_match_the_non_tonal_narration_stem():

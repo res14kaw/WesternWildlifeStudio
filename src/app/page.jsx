@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
+import {KIDS_STORY,isKidsStoryRequest} from '../lib/kids-story-mode.mjs';
 import {ChannelBadge,UploadPanel,YoutubeReceiptBadge,YoutubeSetup} from './youtube-panel.jsx';
 import FinalReview from './final-review.jsx';
 import PostingCalendar from './posting-calendar.jsx';
@@ -240,6 +241,7 @@ function SourceLine({label,asset,icon:Icon}) {
 
 function ProjectPlan({project,onTrends}) {
   const {assets,location,species,vibe,trend} = project;
+  const kids=project.productionMode===KIDS_STORY;
   const illustrated=Boolean(assets?.generatedPlan);
   const requested = typeof location==='string' ? location : location?.label || location?.state || location?.region;
   const locationLabel = location?.requested === false || location?.inferred ? 'Planned backdrop' : 'Requested backdrop';
@@ -250,7 +252,7 @@ function ProjectPlan({project,onTrends}) {
     [Bird,species?'Species':'Subject',projectSubject(project)],
     [Trees,species?'Habitat':'Setting',habitat],
     [MapPin,locationLabel,requested || (species?'Species range':null)],
-    [Wind,'Treatment',illustrated?'Original animation':mood || (project.format==='short'?'Short':'Ambient soundscape')],
+    [Wind,'Treatment',kids||illustrated?'Original animation':mood || (project.format==='short'?'Short':'Ambient soundscape')],
   ].filter(([, ,value])=>Boolean(value));
 
   return <section className="project-plan" aria-label="Project plan and source locations">
@@ -259,7 +261,11 @@ function ProjectPlan({project,onTrends}) {
       <strong>{assets.generatedAudio?.narration?'Illustration, computer narration and original music':'Illustration and original music'}</strong>
       {assets.sourceGap && <p>{assets.sourceGap} This version uses original animation and a generated soundtrack.</p>}
     </div>}
-    {assets && (!illustrated || primaryVisual) && <details className="project-sources">
+    {kids&&assets?.kidsTimeline&&<div className="generation-note">
+      <strong>{assets.kidsTimeline.scenes.length} scenes · Pip and Luma · On-device dialogue and music</strong>
+      <p>{assets.kidsTimeline.lesson}</p>
+    </div>}
+    {!kids && assets && (!illustrated || primaryVisual) && <details className="project-sources">
       <summary>Source locations and rights</summary>
       <div className="source-table">
         <SourceLine label={assets.clips?.[0]?'Lead footage':'Lead photo'} asset={primaryVisual} icon={ImageIcon}/>
@@ -360,7 +366,9 @@ export default function Studio() {
 
   const project = id ? snapshot.projects.find(row=>row.id===id) : snapshot.projects[0];
   const assets = project?.assets;
-  const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&productionMode!=='wildlife_youtube';
+  const creatingKidsStory=isKidsStoryRequest(prompt,productionMode);
+  const reviewingKidsStory=project?.productionMode===KIDS_STORY;
+  const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&!creatingKidsStory&&productionMode!=='wildlife_youtube';
   const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
@@ -448,8 +456,10 @@ export default function Studio() {
       const automaticUpload=productionMode==='universal_studio'&&!localRender&&autoPrivate?{
         mode:'private',selfDeclaredMadeForKids:autoAudience==='yes',containsSyntheticMedia:autoDisclosure==='yes',
       }:undefined;
-      const item=await api('projects',{prompt,format,sourceMode:localRender?'illustrated':sourceMode,
-        productionMode:localRender?'universal_studio':productionMode||undefined,...(localRender?{offline:true}:{}),
+      const item=await api('projects',{prompt,format:creatingKidsStory?'long':format,
+        sourceMode:creatingKidsStory||localRender?'illustrated':sourceMode,
+        productionMode:creatingKidsStory?KIDS_STORY:localRender?'universal_studio':productionMode||undefined,
+        ...(localRender?{offline:true}:{}),
         renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
@@ -529,32 +539,37 @@ export default function Studio() {
         {screen==='create' && <section className="panel workflow-section create-screen" aria-labelledby="create-heading">
           <h1 id="create-heading">Create a video</h1>
           <form className="create-form" onSubmit={prepare}>
+            <div className="creation-options">
+              <label htmlFor="production-mode">Production mode</label>
+              <select id="production-mode" value={productionMode} onChange={event=>setProductionMode(event.target.value)}>
+                <option value="">Automatic</option>
+                <option value={KIDS_STORY}>Kids Story</option>
+                <option value="universal_studio">Universal studio</option>
+                <option value="wildlife_youtube">Wildlife and nature</option>
+              </select>
+            </div>
             <label htmlFor="prompt">Video prompt</label>
             <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} required
-              placeholder="Show how to fold a paper airplane"/>
-            <p className="muted">Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.</p>
-            <fieldset className="format-picker">
+              placeholder={creatingKidsStory?'Pip and Luma help a thirsty seed grow in the woodland garden.':'Show how to fold a paper airplane'}/>
+            <p className="muted">{creatingKidsStory
+              ?'Create a 16:9 episode with Pip and Luma. Try counting lanterns, growing a seed, sharing berries, or putting away blocks.'
+              :'Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.'}</p>
+            {!creatingKidsStory&&<fieldset className="format-picker">
               <legend>Format</legend>
               <div className="format-options">{formats.map(([value,label,detail])=><label key={value}>
                 <input type="radio" name="video-format" value={value} checked={format===value} onChange={()=>setFormat(value)}/>
                 <span><strong>{label}</strong><small>{detail}</small></span>
               </label>)}</div>
-            </fieldset>
+            </fieldset>}
             <details className="project-sources create-more">
               <summary>Creation options</summary>
               <div className="creation-options">
-                <label htmlFor="production-mode">Production mode</label>
-                <select id="production-mode" value={productionMode} onChange={event=>setProductionMode(event.target.value)}>
-                  <option value="">Automatic</option>
-                  <option value="universal_studio">Universal studio</option>
-                  <option value="wildlife_youtube">Wildlife and nature</option>
-                </select>
-                <label htmlFor="media-treatment">Visuals and sound</label>
+                {!creatingKidsStory&&<><label htmlFor="media-treatment">Visuals and sound</label>
                 <select id="media-treatment" value={localRender?'illustrated':sourceMode} disabled={localRender} onChange={event=>setSourceMode(event.target.value)}>
                   <option value="auto">Auto</option>
                   <option value="illustrated">Original animation</option>
                   <option value="recorded">Real sources only</option>
-                </select>
+                </select></>}
                 {supportsOffline&&<label className="terms-check">
                   <input type="checkbox" checked={offline} onChange={event=>{setOffline(event.target.checked);if(event.target.checked)setAutoPrivate(false);}}/>
                   Use offline illustrations and Windows narration
@@ -583,13 +598,13 @@ export default function Studio() {
             </details>
             <button className="button-primary workflow-primary" disabled={busy || !prompt.trim() || !connected}>{busy?'Preparing project…':previewFirst?'Build preview':'Create video'}<ChevronRight size={17} aria-hidden="true"/></button>
           </form>
-          <details className="project-sources create-more"><summary>Prompt tools</summary>
+          {!creatingKidsStory&&<details className="project-sources create-more"><summary>Prompt tools</summary>
             <div className="enhance-row">
               <button type="button" className="text-button" disabled={!prompt.trim()} onClick={freeEnhance}><Sparkles size={15} aria-hidden="true"/>Copy prompt for ChatGPT <ArrowUpRight size={13} aria-hidden="true"/></button>
               <button type="button" className="text-button" disabled={busy||!prompt.trim()||!connected} onClick={apiEnhance}><Sparkles size={15} aria-hidden="true"/>{selectedEnhancer==='gemini'?'Refine with Gemini':freeEnhancers.length?'Enhance with free-tier engines':'Refine locally'}</button>
             </div>
             {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
-          </details>
+          </details>}
         </section>}
         {screen==='review' && <>
           <section className="panel workflow-section review-screen" aria-labelledby="review-heading">
@@ -624,8 +639,8 @@ export default function Studio() {
               {!project ? <button type="button" className="button-primary workflow-primary" onClick={newProject}>Create a project<ChevronRight size={17} aria-hidden="true"/></button> :
                 <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button>}
             </div>}
-            {(finished||hasPreview)&&assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
-            {canRender&&!project.offline&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
+            {!reviewingKidsStory&&(finished||hasPreview)&&assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
+            {canRender&&(!project.offline||reviewingKidsStory)&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
               onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}
           </section>

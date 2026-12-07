@@ -34,6 +34,16 @@ test('the Universal preview checks its authored opening shot instead of the firs
   ]);
 });
 
+test('Kids Story verifies an animated timeline and its real soundtrack without a stock-media search',()=>{
+  const project={subject:'A garden for Pip and Luma',productionMode:'kids_story'};
+  assert.throws(()=>previewMediaChecks(project,{mixUrl:'/cache/preview.m4a'}),/timeline is unavailable/);
+  const kidsTimeline={scenes:[{id:'seed'}],durationInFrames:1800};
+  assert.throws(()=>previewMediaChecks(project,{kidsTimeline}),/soundtrack is unavailable/);
+  assert.deepEqual(previewMediaChecks(project,{kidsTimeline,mixUrl:'/cache/preview.m4a'}),[
+    {path:'/cache/preview.m4a',kind:'soundtrack'},
+  ]);
+});
+
 test('a preview is only ready after both valid media responses; an HTML OK and empty audio both fail',async()=>{
   const checks=[{path:'/cache/coyote.jpg',kind:'visual'},{path:'/cache/preview.m4a',kind:'soundtrack'}];
   const seen=[];

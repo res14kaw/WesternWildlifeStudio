@@ -51,11 +51,22 @@ async function serveBundle() {
 }
 
 export function compositionId(project) {
+  if (project.productionMode==='kids_story') return 'KidsStory';
   if (project.productionMode==='universal_studio') return project.format==='short'?'UniversalShort':'UniversalVideo';
   return project.format==='short'?'WildlifeShort':'WildlifeLoop';
 }
 
 function renderingProps(project) {
+  if(project.productionMode==='kids_story') {
+    const timeline=project.assets.kidsTimeline;
+    const fps=framesPerSecond(project);
+    if(project.format!=='long'||!timeline?.title||!timeline.scenes?.length||timeline.format?.fps!==fps||
+      timeline.format?.width!==1920||timeline.format?.height!==1080||
+      timeline.durationInFrames!==Math.round(project.durationSeconds*fps)) {
+      throw new Error('Kids Story needs a prepared 1080p timeline before rendering.');
+    }
+    return {timeline};
+  }
   const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
     watermark,coverTitle,coverSide,frameRate}=project;
   const requiresSubjectVisuals=productionMode==='universal_studio'&&project.requiresSubjectVisuals===true;
@@ -84,7 +95,7 @@ function renderingProps(project) {
 
 async function verifiedRenderProps(project) {
   const props=renderingProps(project);
-  if(props.project.productionMode!=='universal_studio') return props;
+  if(project.productionMode!=='universal_studio') return props;
   const scenes=props.assets.generatedPlan?.scenes;
   if(!scenes?.length) throw new Error('The Universal Studio render requires a prepared scene plan.');
   const used=new Map();
@@ -144,7 +155,8 @@ function bindDesktopMedia(props,register) {
 }
 
 function revision(project,props=renderingProps(project)) {
-  const template=project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v4':
+  const template=project.productionMode==='kids_story'?'kids-story-art-v1':
+    project.productionMode==='universal_studio'?broadcastProfile(project)+'-chapter-cinema-v4':
     project.assets.generatedPlan?'2026-12-illustrated-v3':'2026-12-documentary-v2';
   return createHash('sha256').update(template).update(JSON.stringify(props)).digest('hex').slice(0,18);
 }
@@ -155,18 +167,21 @@ function options(inputProps) {
 
 export async function thumbnail(project,work) {
   const props=await verifiedRenderProps(project);
+  const kids=project.productionMode==='kids_story';
   const target=path.join(root,'public/cache',project.id,'thumbnail-'+revision(project,props)+'.png');
   await mkdir(path.dirname(target),{recursive:true});
   try{await access(target);return '/cache/'+project.id+'/'+path.basename(target);}
   catch{}
   const temp=path.join(work,'thumbnail.png');
   const serveUrl=await serveBundle();
-  await mediaScope(async register=>{
+  const renderCover=async register=>{
     const render=options(bindDesktopMedia(props,register));
-    const composition=await selectComposition({serveUrl,id:'WildlifeThumbnail',...render});
+    const composition=await selectComposition({serveUrl,id:kids?'KidsStoryCover':'WildlifeThumbnail',...render});
     if(composition.width!==1280||composition.height!==720) throw new Error('The thumbnail composition must be 1280×720.');
     await renderStill({serveUrl,composition,...render,imageFormat:'png',output:temp});
-  });
+  };
+  if(kids) await renderCover(null);
+  else await mediaScope(renderCover);
   await rename(temp,target);
   return '/cache/'+project.id+'/'+path.basename(target);
 }
@@ -221,8 +236,9 @@ function acceleratedArgs(args,encoder) {
 
 async function visualMaster(project,work,emit,register) {
   const file=path.join(work,'visual-'+revision(project)+'.mp4');
+  const kids=project.productionMode==='kids_story';
   const short=project.format==='short';
-  const expected=short?sceneWindow(project):VISUAL_LOOP_SECONDS;
+  const expected=kids?project.durationSeconds:short?sceneWindow(project):VISUAL_LOOP_SECONDS;
   const id=compositionId(project);
   const serveUrl=await serveBundle();
   const render=options(bindDesktopMedia(renderingProps(project),register));
@@ -242,6 +258,7 @@ async function visualMaster(project,work,emit,register) {
   }catch{}
   const temp=path.join(work,'visual-in-progress.mp4');
   const hardware=await workingEncoder(composition);
+  const label=kids?'the animated Kids Story':short?'the Short':'the 90-second visual master';
   const common={
     serveUrl,composition,...render,codec:'h264',hardwareAcceleration:'disable',
     outputLocation:temp,muted:true,pixelFormat:'yuv420p',imageFormat:'jpeg',jpegQuality:87,x264Preset:'fast',
@@ -251,7 +268,7 @@ async function visualMaster(project,work,emit,register) {
     ...(selected?{videoBitrate:short?'9M':'11M',binariesDirectory:selected.folder,
       ffmpegOverride:({args})=>acceleratedArgs(args,selected.encoder)}:{crf:18}),
     onProgress:({progress})=>emit(12+Math.round(progress*64),
-      'Rendering '+(short?'the Short':'the 90-second visual master')+(selected?' with '+selected.encoder:' with software H.264')),
+      'Rendering '+label+(selected?' with '+selected.encoder:' with software H.264')),
   });
   try{
     if(hardware){
@@ -377,6 +394,10 @@ async function renderBroadcast(project,work,emit,register) {
 }
 
 function folderName(project) {
+  if(project.productionMode==='kids_story') {
+    const title=project.assets.kidsTimeline.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g,' ').trim().slice(0,80);
+    return new Date().toISOString().replace(/[:.]/g,'')+'-'+title;
+  }
   if(project.productionMode==='universal_studio') {
     const timestamp=new Date().toISOString().replace(/[:.]/g,'');
     const slug=projectSubject(project).normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
@@ -389,16 +410,17 @@ function folderName(project) {
   return species+kind+' - '+date;
 }
 
-function folderFiles(directory,hasNarration,isBroadcast) {
+function folderFiles(directory,hasNarration,isBroadcast,hasDialogue) {
   const names={video:'video.mp4',thumbnail:'thumbnail.png',title:'title.txt',description:'description.txt',tags:'tags.txt',metadata:'YouTube upload copy.txt',receipt:'render receipt.json',
-    ...(hasNarration?{narration:'narration.wav'}:{}),...(isBroadcast?{review:'YouTube metadata and credits.md'}:{})};
+    ...(hasNarration?{narration:'narration.wav'}:{}),...(hasDialogue?{dialogue:'dialogue.wav'}:{}),
+    ...(isBroadcast?{review:'YouTube metadata and credits.md'}:{})};
   return {directory,...Object.fromEntries(Object.entries(names).map(([key,name])=>[key,path.join(directory,name)]))};
 }
 
-async function saveBundle(temporary,target,project,verification,narration) {
+async function saveBundle(temporary,target,project,verification,{narration,dialogue}={}) {
   const isBroadcast=project.productionMode==='universal_studio';
   const pending=await mkdtemp(path.join(target,'.export-'));
-  const drafts=folderFiles(pending,Boolean(narration),isBroadcast);
+  const drafts=folderFiles(pending,Boolean(narration),isBroadcast,Boolean(dialogue));
   let destination;
   try {
     const thumb=path.join(root,'public',normalizeCacheUrl(project.thumbnailUrl).slice(1));
@@ -412,6 +434,13 @@ async function saveBundle(temporary,target,project,verification,narration) {
         ...verification.generatedMedia.audio.voiceover,bytes,file:path.basename(drafts.narration),sha256:await fileDigest(drafts.narration),
       }};
     }
+    if(dialogue) {
+      await copyFile(dialogue.path,drafts.dialogue);
+      const {size:bytes}=await stat(/*turbopackIgnore: true*/ drafts.dialogue);
+      const sha256=await fileDigest(drafts.dialogue);
+      if(sha256!==dialogue.sha256) throw new Error('The Kids Story dialogue changed after preparation. Rebuild the story.');
+      verification.kidsAudio.voiceStem={file:path.basename(drafts.dialogue),bytes,sha256};
+    }
     await Promise.all([
       writeFile(drafts.title,project.seo.title+'\n','utf8'),
       writeFile(drafts.description,project.seo.description+'\n','utf8'),
@@ -422,7 +451,7 @@ async function saveBundle(temporary,target,project,verification,narration) {
     const base=folderName(project);
     destination=path.join(target,base);
     for(let n=2;existsSync(/*turbopackIgnore: true*/ destination);n++) destination=path.join(target,base+' ('+n+')');
-    const files=folderFiles(destination,Boolean(narration),isBroadcast);
+    const files=folderFiles(destination,Boolean(narration),isBroadcast,Boolean(dialogue));
     const result={...verification,files};
     await writeFile(drafts.receipt,JSON.stringify(result,null,2)+'\n','utf8');
     await rename(pending,destination);
@@ -472,14 +501,21 @@ export function openOutputFolder(files) {
 
 export async function exportProject(project,work,emit) {
   const start=Date.now();
+  const isKids=project.productionMode==='kids_story';
   const isBroadcast=project.productionMode==='universal_studio';
-  const rendered=await mediaScope(register=>isBroadcast?renderBroadcast(project,work,emit,register):visualMaster(project,work,emit,register));
+  const dialogue=isKids?project.assets.kidsAudio?.voiceStem:null;
+  if(isKids&&(!dialogue?.path||!/^[0-9a-f]{64}$/.test(dialogue.sha256)||await fileDigest(dialogue.path)!==dialogue.sha256)) {
+    throw new Error('Kids Story has no verified local dialogue. Rebuild the story before rendering.');
+  }
+  const rendered=isKids?await visualMaster(project,work,emit,null):await mediaScope(register=>{
+    return isBroadcast?renderBroadcast(project,work,emit,register):visualMaster(project,work,emit,register);
+  });
   const visual=isBroadcast?null:rendered;
   const broadcast=isBroadcast?rendered:null;
   const temp=broadcast?.output??path.join(work,'export.mp4');
   if(!isBroadcast){
     emit(79,'Combining the soundtrack and H.264 video');
-    const audio=path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
+    const audio=isKids||path.basename(project.mixPath)==='calibrated.flac'?project.mixPath:await balanceProgram(project.mixPath,work);
     await mux(visual,audio,temp,project,time=>emit(79+Math.round(Math.min(1,time/project.durationSeconds)*9),'Packaging the MP4'));
   }
   emit(90,'Checking every frame and measuring the encoded audio');
@@ -487,13 +523,16 @@ export async function exportProject(project,work,emit) {
   const universalExports=process.env.WWS_EXPORTS_DIR
     ?path.resolve(/*turbopackIgnore: true*/ process.env.WWS_EXPORTS_DIR)
     :path.join(root,'exports');
-  const target=isBroadcast?universalExports:
+  const target=isBroadcast||isKids?universalExports:
     path.join(await desktop(),'Western Wildlife Exports');
   await mkdir(target,{recursive:true});
   const verification={
     ...verified,compositionId:compositionId(project),
     ...(isBroadcast?{renderProfile:broadcastProfile(project),narrationVerification:1,visualReviewVersion:2,
       visualCuts:broadcast.visualCuts,videoCrf:18,audioTargetKbps:192}:{visualMaster:visual}),
+    ...(isKids?{kidsStoryVerification:1,kidsTimeline:project.assets.kidsTimeline,kidsAudio:{
+      voiceEngine:project.assets.kidsAudio.voiceEngine,lipSync:project.assets.kidsAudio.lipSync,
+    }}:{}),
     ...(broadcast?.chunks.length?{
       renderChunks:broadcast.chunks.map(({start,end,chapter,title})=>({startFrame:start,endFrameExclusive:end,chapter,title})),
       renderResume:broadcast.checkpoint.resume,
@@ -503,13 +542,13 @@ export async function exportProject(project,work,emit) {
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast?broadcast.plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
-    sources:[...project.assets.photos,...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
+    sources:[...(project.assets.photos??[]),...(project.assets.clips??[]),project.assets.call,project.assets.ambience,project.assets.background]
       .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})=>
         ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',
   };
   const narration=isBroadcast&&project.assets.generatedAudio?.voiceover?path.join(work,'narration-track.wav'):null;
-  const saved=await saveBundle(temp,target,project,verification,narration);
+  const saved=await saveBundle(temp,target,project,verification,{narration,dialogue});
   if(broadcast?.checkpoint) Object.defineProperty(saved,'clearRenderCheckpoints',{value:broadcast.checkpoint.clear});
   return saved;
 }

@@ -10,6 +10,14 @@ If this Windows profile already has a Studio library under `%USERPROFILE%\Wester
 
 Choose **Create offline** in the desktop app for local illustrations and Windows narration. To reuse previously verified photos, clips, and audio offline, render an already prepared project with its cached files present. Online media searches and YouTube transfers require internet. Remotion uses a temporary local media listener during rendering. Google sign-in uses a separate temporary loopback callback.
 
+## Kids Story
+
+In Create, choose **Kids Story** and describe an episode with Pip and Luma. Try **Pip and Luma help a thirsty seed grow in the woodland garden** or **Pip and Luma count three lanterns**. The initial cast and sets support counting from one to five with lanterns, stones, stars, or berries, plus stories about growing a seed, sharing berries, and putting away blocks.
+
+The mode builds a widescreen animated story with an original score. Kokoro makes dialogue and Rhubarb times the characters’ mouths on the PC. If a local Ollama model is available, it can polish a closing line. The story can run with the supported on-device scripts and timing even when that model is unavailable. Preview and listen before using **Render final MP4**. The export includes a media verification receipt and stays local.
+
+On the configured PC, the voice and lip-sync runtime lives in `%LOCALAPPDATA%\WesternWildlifeStudio\kids-runtime`. Set `WWS_KIDS_RUNTIME` to use a provisioned runtime in another folder. On a new Windows computer, the installed app includes `resources\app\scripts\Setup-KidsRuntime.ps1`. Run it once with Python 3.12 and pip available for the initial download and verification. Kids Story reports a missing setup before creating a project.
+
 Universal Studio defaults to a two-minute landscape export at 1080p30 when you omit the duration. Use “short,” “Reels,” or “TikTok” for portrait, or request “1080p60” for 60 fps landscape. It renders longer programs in chapters and joins them into one MP4. Wildlife Shorts and long listening sessions retain their channel-specific formats and soundtrack workflow.
 
 The studio verifies commercial reuse terms, media and source credits before using assets. In Auto, prompts such as **Create a 42-second Coyote Short in California** use the wildlife pipeline. A named wildlife Short or a brief asking for recorded animal calls requires a matching recording. The app pauses if it cannot verify one. Wildlife videos may pair visuals with a separately sourced recording. General prompts use a separate visual and sound search. Illustrative imagery is labeled. Review the final picture and sound before release.

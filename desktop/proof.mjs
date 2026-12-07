@@ -4,6 +4,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {verifyReviewWorkspace} from './review-proof.mjs';
 import {verifyCalendarWorkspace,verifyRenderResume} from './production-proof.mjs';
 import {verifyCoyoteWorkspace} from './coyote-proof.mjs';
+import {verifyKidsStory} from './kids-story-proof.mjs';
 
 export async function saveDesktopProof(file,proof) {
   await mkdir(path.dirname(file),{recursive:true});
@@ -24,6 +25,11 @@ export async function runDesktopProof(window,mode,details,proofFile) {
   }
   const before=await call('studio');
   const proof={...details,ui:window.webContents.getURL(),health,projects:before.projects.length};
+  if(['kids-story','kids-story-review','kids-story-resume'].includes(mode)) {
+    await mkdir(path.dirname(proofFile),{recursive:true});
+    const story=await verifyKidsStory({evaluate,call,projects:before.projects,proofMode:mode,proofFile});
+    return {...proof,story,passed:true};
+  }
   if(['coyote','coyote-preview','coyote-review'].includes(mode)) {
     await mkdir(path.dirname(proofFile),{recursive:true});
     const coyote=await verifyCoyoteWorkspace({evaluate,call,projects:before.projects,mode,proofFile});

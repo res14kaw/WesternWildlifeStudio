@@ -24,6 +24,9 @@ import {parseOpenIntent} from './universal-intent.mjs';
 import {classifyLearnerFailure,createLearnerAgent} from './learner-agent.mjs';
 import {auditFailure,auditRenderedMedia,automaticUploadRequest,MEDIA_AUDIT_POLICY,verifyUploadFile} from './upload-workflow.mjs';
 import {broadcastVisualShots,isVerifiedLocalVisual,replaceBroadcastVisual} from '../video/subject-media.mjs';
+import {KIDS_STORY,isKidsStoryRequest} from './kids-story-mode.mjs';
+import {planKidsStory} from './kids-story-plan.mjs';
+import {kidsStoryAudioStatus,prepareKidsAudio} from './kids-story-audio.mjs';
 
 const root = process.cwd();
 const storage = path.join(root,'data');
@@ -153,11 +156,12 @@ function publicAssets(assets) {
     ambience:show(assets.ambience), background:show(assets.background), discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
     generatedPlan:assets.generatedPlan,generatedAudio:assets.generatedAudio,sourceGap:assets.sourceGap,
     visualOverrides:assets.visualOverrides,
+    kidsTimeline:assets.kidsTimeline,
   };
 }
 
 function publicProject(project) {
-  const {mixPath:_mixPath,...item} = project;
+  const {mixPath:_mixPath,kidsStory:_kidsStory,...item} = project;
   return {...item,assets:publicAssets(project.assets)};
 }
 
@@ -219,17 +223,22 @@ function replacePreparedVisual(project, input) {
 }
 
 export async function createProject(input) {
-  const offline=input.offline===true;
-  const requestedMode=requestedProductionMode(input.productionMode);
-  if(offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(input.prompt,input.sourceMode)==='recorded')) {
+  const kids=isKidsStoryRequest(input.prompt,input.productionMode);
+  const offline=kids||input.offline===true;
+  const requestedMode=kids?KIDS_STORY:requestedProductionMode(input.productionMode);
+  if(!kids&&offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(input.prompt,input.sourceMode)==='recorded')) {
     throw new Error('Offline creation uses local illustrations. Choose a prepared project to render an existing recording offline.');
   }
   if(offline&&input.automaticUpload?.mode==='private') throw new Error('Save the offline export locally before starting a YouTube transfer.');
+  if(kids) {
+    const status=await kidsStoryAudioStatus();
+    if(!status.ready) throw new Error(status.message);
+  }
   const sourceMode=offline?'illustrated':input.sourceMode??'auto';
-  const modeChoice=offline?UNIVERSAL_STUDIO:requestedMode;
+  const modeChoice=kids?KIDS_STORY:offline?UNIVERSAL_STUDIO:requestedMode;
   const plan=await resolveProductionPrompt(input.prompt,input.format,sourceMode,modeChoice);
   const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
-  const project={...plan,formatChoice:input.format ?? 'auto',trend:trends(),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
+  const project={...plan,formatChoice:kids?'long':input.format ?? 'auto',...(kids?{}:{trend:trends()}),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
     sourceMode,modeChoice,automaticUpload,...(offline?{offline:true}:{}),
     renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   memory.projects.unshift(project);
@@ -306,6 +315,7 @@ export async function projectAction(id, action, input={}) {
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
   if (action === 'swap') {
+    if(project.productionMode===KIDS_STORY) throw new Error('Kids Story uses its animated cast and sets. Rebuild the preview to prepare the story again.');
     if(project.status!=='ready'||project.youtubeUpload?.receipt?.videoId) {
       throw new Error('Choose a prepared project that has not been uploaded to replace a source.');
     }
@@ -489,6 +499,7 @@ async function recordLearning(project,evidence) {
 }
 
 async function resolveProductionPrompt(prompt,format,sourceMode,modeChoice='auto') {
+  if(modeChoice===KIDS_STORY) return planKidsStory(prompt);
   const intent=parseOpenIntent(prompt,format,modeChoice);
   const treatment=productionChoice(intent.prompt,sourceMode);
   if (modeChoice!==WILDLIFE_YOUTUBE&&(intent.productionMode===UNIVERSAL_STUDIO||treatment==='illustrated')) {
@@ -523,6 +534,11 @@ async function prepareProduction(project, work, job, emit, evidence) {
   if (job.reparse || job.refreshAssets || !project.productionMode) {
     const plan=await resolveProductionPrompt(project.prompt,project.formatChoice,project.sourceMode,project.modeChoice);
     Object.assign(project,{species:null,...plan});
+  }
+  if(project.productionMode===KIDS_STORY) {
+    const {timeline,mix,voiceEngine,lipSync,voiceStem}=await prepareKidsAudio(project.kidsStory,work,emit);
+    project.durationSeconds=timeline.seconds;
+    return {assets:{photos:[],clips:[],alternates:[],kidsTimeline:timeline,kidsAudio:{voiceEngine,lipSync,voiceStem}},mix};
   }
   project.trend=trends();
   const suggestion=await learner.recommend(project).catch(()=>null);
@@ -697,7 +713,7 @@ async function processJobs() {
         }
         project.status = job.action === 'render' ? 'finished' : 'ready';
         emit(100,job.action==='render'?
-          (project.productionMode===UNIVERSAL_STUDIO?'Exported and verified locally':'Exported and verified on Desktop'):
+          (project.productionMode===WILDLIFE_YOUTUBE?'Exported and verified on Desktop':'Exported and verified locally'):
           'Preview prepared. Play it in Review, then render the final MP4.');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();

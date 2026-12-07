@@ -5,10 +5,16 @@ import {Player} from '@remotion/player';
 import {durationInFramesFor, isLandscape, WildlifePreview} from './compositions.jsx';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {hasGeneratedScenes} from './generated.jsx';
-import {colors, sans} from './visuals.jsx';
+import {colors, publicUrl, sans} from './visuals.jsx';
 import {displayPeaks,waveformDurationFor} from './waveform.mjs';
 import {verifiedSubject} from '../lib/wildlife.mjs';
 import {inspectPreviewMedia,previewMediaChecks} from './preview-media.mjs';
+import {KIDS_STORY} from '../lib/kids-story-mode.mjs';
+import {KidsStory} from './kids/KidsStory.jsx';
+
+function KidsStoryPreview({assets}) {
+  return <KidsStory timeline={assets.kidsTimeline} audioSrc={publicUrl(assets.mixUrl)}/>;
+}
 
 function clock(frame, fps) {
   const seconds = Math.floor(frame / fps);
@@ -93,7 +99,8 @@ function PreviewPlayer({inputProps,onFrameChange,seekRef,onRetry}) {
   const [playback,setPlayback]=useState('ready');
   const [nativeError,setNativeError]=useState('');
   const landscape = isLandscape(project);
-  const durationInFrames = durationInFramesFor(project);
+  const kids=project.productionMode===KIDS_STORY;
+  const durationInFrames = kids?assets.kidsTimeline.durationInFrames:durationInFramesFor(project);
   const fps = framesPerSecond(project);
   const waveform = assets?.waveform;
   const waveformSeconds = waveformDurationFor(assets,project,durationInFrames/fps);
@@ -139,12 +146,14 @@ function PreviewPlayer({inputProps,onFrameChange,seekRef,onRetry}) {
     });
     player?.pause();
     setPlayback('error');
-    setNativeError(soundtrack?'The prepared soundtrack could not play. Check it in Source preview or prepare the project again.':
+    setNativeError(soundtrack?(kids?'The prepared dialogue and music could not play. Rebuild the preview.':
+      'The prepared soundtrack could not play. Check it in Source preview or prepare the project again.'):
       'A cached video clip could not play. Check it in Source preview or prepare the project again.');
   }
 
   const generated = hasGeneratedScenes(assets);
-  const audioLabel = generated ? (assets.generatedAudio?.narration ? 'NARRATION AND SCORE' : 'ORIGINAL SCORE') : 'FIELD AUDIO';
+  const audioLabel = kids?'DIALOGUE AND SCORE':generated?
+    (assets.generatedAudio?.narration?'NARRATION AND SCORE':'ORIGINAL SCORE'):'FIELD AUDIO';
   return (
     <div className="wildlife-player" data-testid="remotion-preview" data-preview-state={playback}
       onErrorCapture={checkNativePlayback}
@@ -152,7 +161,7 @@ function PreviewPlayer({inputProps,onFrameChange,seekRef,onRetry}) {
       {nativeError?<PreviewError message={nativeError} onRetry={onRetry}/>:<>
         <Player
           ref={setPlayer}
-          component={WildlifePreview}
+          component={kids?KidsStoryPreview:WildlifePreview}
           inputProps={inputProps}
           durationInFrames={durationInFrames}
           fps={fps}
@@ -174,7 +183,7 @@ function PreviewPlayer({inputProps,onFrameChange,seekRef,onRetry}) {
 
 export default function PlayerPreview({project,assets,onFrameChange,seekRef}) {
   const inputProps=useMemo(()=>({
-    project:!project||project.species?project:{...project,subject:verifiedSubject(project,assets)},assets,
+    project:!project||project.species||project.productionMode===KIDS_STORY?project:{...project,subject:verifiedSubject(project,assets)},assets,
   }),[project,assets]);
   const manifest=useMemo(()=>{
     try { return {checks:previewMediaChecks(inputProps.project,inputProps.assets)}; }

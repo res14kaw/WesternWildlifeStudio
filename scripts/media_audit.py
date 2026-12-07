@@ -22,6 +22,7 @@ COMPOSITIONS = {
     "WildlifeLoop": ("long", "wildlife_youtube", 1920, 1080),
     "UniversalShort": ("short", "universal_studio", 1080, 1920),
     "UniversalVideo": ("long", "universal_studio", 1920, 1080),
+    "KidsStory": ("long", "kids_story", 1920, 1080),
 }
 FRAME_RATE = 30
 BROADCAST_FRAME_RATE = 60
@@ -371,6 +372,128 @@ def verify_encoded_narration(
     return len(scores), min(scores)
 
 
+def kids_dialogue_cues(proof: dict[str, Any], frames: int, fps: int) -> list[tuple[float, float]]:
+    timeline = proof["kidsTimeline"]
+    scenes = timeline["scenes"]
+    if (
+        type(proof.get("kidsStoryVerification")) is not int
+        or proof["kidsStoryVerification"] != 1
+        or timeline["durationInFrames"] != frames
+        or timeline["format"] != {"width": 1920, "height": 1080, "fps": fps}
+        or not isinstance(scenes, list)
+        or not 1 <= len(scenes) <= 80
+    ):
+        raise ValueError("The Kids Story animation timeline does not match the Remotion export.")
+    cues = []
+    speakers = set()
+    scene_ids = set()
+    end_frame = 0
+    for scene in scenes:
+        start = scene["startFrame"]
+        duration = scene["durationInFrames"]
+        identifier = scene["id"]
+        lines = scene["lines"]
+        if (
+            type(start) is not int
+            or start != end_frame
+            or type(duration) is not int
+            or not 0 < duration <= frames - start
+            or not isinstance(identifier, str)
+            or not identifier
+            or identifier in scene_ids
+            or not isinstance(lines, list)
+            or not 1 <= len(lines) <= 18
+        ):
+            raise ValueError("The Kids Story timeline has overlapping or missing scenes.")
+        scene_ids.add(identifier)
+        end_frame = start + duration
+        prior_dialogue_end = 0
+        for line in lines:
+            speaker = line["speaker"]
+            offset = line["fromFrame"]
+            spoken = line["spokenFrames"]
+            seconds = positive_duration(line["durationSeconds"])
+            mouth = line["mouthCues"]
+            if (
+                speaker not in {"pip", "luma"}
+                or not isinstance(line["text"], str)
+                or not line["text"].strip()
+                or type(spoken) is not int
+                or spoken != math.ceil(seconds * fps)
+                or type(offset) is not int
+                or offset < prior_dialogue_end
+                or offset + spoken > duration
+                or not isinstance(mouth, list)
+                or not 2 <= len(mouth) <= 500
+            ):
+                raise ValueError("A Kids Story dialogue line is missing or outside its scene.")
+            cue_end = 0.0
+            visible_motion = False
+            for cue in mouth:
+                opens = float(cue["start"])
+                closes = positive_duration(cue["end"])
+                mouth_shape = cue["value"]
+                if (
+                    not isinstance(mouth_shape, str)
+                    or mouth_shape not in {"A", "B", "C", "D", "E", "F", "G", "H", "X"}
+                    or not math.isclose(opens, cue_end, abs_tol=0.02)
+                    or not opens < closes <= seconds + 0.04
+                ):
+                    raise ValueError("A Kids Story lip-sync cue is outside the spoken line.")
+                visible_motion |= mouth_shape != "X"
+                cue_end = closes
+            if not visible_motion or not math.isclose(cue_end, seconds, abs_tol=0.06):
+                raise ValueError("A Kids Story dialogue line has no usable animated mouth cues.")
+            cues.append(((start + offset) * 1000 / fps, seconds * 1000))
+            prior_dialogue_end = offset + spoken
+            speakers.add(speaker)
+    if end_frame != frames or speakers != {"pip", "luma"}:
+        raise ValueError("Kids Story must cover the complete video with both characters' dialogue.")
+    return cues
+
+
+def verify_kids_dialogue(
+    ffmpeg: str, video: Path, receipt: Path, proof: dict[str, Any], frames: int, fps: int
+) -> tuple[int, float]:
+    cues = kids_dialogue_cues(proof, frames, fps)
+    details = proof["kidsAudio"]
+    voice = details["voiceEngine"]
+    lip_sync = details["lipSync"]
+    stem_record = details["voiceStem"]
+    if (
+        voice["name"] != "Kokoro-82M (kokoro-onnx)"
+        or not lip_sync["engine"].lower().startswith("rhubarb")
+        or lip_sync["recognizer"] != "pocketSphinx"
+        or any(
+            not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in [
+                voice["modelSha256"],
+                voice["voicesSha256"],
+                lip_sync["binarySha256"],
+                stem_record["sha256"],
+            ]
+        )
+        or stem_record["file"] != "dialogue.wav"
+    ):
+        raise ValueError("Kids Story needs verified local Kokoro voices and Rhubarb mouth timing.")
+    directory = receipt.resolve(strict=True).parent
+    stem = (directory / "dialogue.wav").resolve(strict=True)
+    if (
+        stem.parent != directory
+        or stem == video
+        or not 10_000 < stem.stat().st_size == stem_record["bytes"] <= 350 * 1024 * 1024
+        or not hmac.compare_digest(sha256(stem), stem_record["sha256"])
+    ):
+        raise ValueError("The Kids Story dialogue stem does not match its render receipt.")
+    reference = speech_pcm(ffmpeg, stem, "wav")
+    encoded = speech_pcm(ffmpeg, video, "mov")
+    if abs(len(reference) - frames * SPEECH_RATE / fps) > SPEECH_RATE / fps:
+        raise ValueError("The Kids Story dialogue stem does not cover its exact timeline.")
+    return len(cues), min(
+        spoken_cue_score(reference, encoded, start, length) for start, length in cues
+    )
+
+
 def inspect_streams(
     ffprobe: str,
     video: Path,
@@ -381,6 +504,7 @@ def inspect_streams(
     fps: int,
     *,
     broadcast: bool = False,
+    kids: bool = False,
 ) -> tuple[int, int, float]:
     result = run_media(
         [
@@ -418,12 +542,16 @@ def inspect_streams(
     sound_length = positive_duration(sound.get("duration"))
     picture_length = positive_duration(picture.get("duration"))
     container_tolerance = 1024 / 48000 + 0.001 if broadcast else 0.001
+    # FFprobe reports full-range 4:2:0 from the Kids Story JPEG path as yuvj420p.
+    expected_color = picture.get("pix_fmt") == "yuv420p" or (
+        kids and picture.get("pix_fmt") == "yuvj420p"
+    )
     if (
         picture.get("codec_name") != "h264"
         or sound.get("codec_name") != "aac"
         or (picture.get("width"), picture.get("height")) != (width, height)
         or Fraction(picture.get("avg_frame_rate", "0")) != fps
-        or (broadcast and picture.get("pix_fmt") != "yuv420p")
+        or (broadcast and not expected_color)
         or int(picture.get("nb_frames", 0)) != frames
         or not math.isclose(actual_duration, length, rel_tol=0, abs_tol=container_tolerance)
         or not math.isclose(picture_length, length, rel_tol=0, abs_tol=0.001)
@@ -532,6 +660,7 @@ def audit_media(
     check("Remotion receipt", True, "Known composition and matching MP4 SHA-256.")
 
     universal = identity.startswith("Universal")
+    kids = identity == "KidsStory"
     visual_version = proof.get("visualReviewVersion")
     strict_visuals = (
         universal and type(visual_version) is int and visual_version in VISUAL_REVIEW_VERSIONS
@@ -567,7 +696,8 @@ def audit_media(
             frames,
             duration,
             fps,
-            broadcast=proof.get("renderProfile") in UNIVERSAL_PROFILES,
+            broadcast=kids or proof.get("renderProfile") in UNIVERSAL_PROFILES,
+            kids=kids,
         )
     except (
         AttributeError,
@@ -591,7 +721,7 @@ def audit_media(
             video,
             video_index,
             audio_index,
-            black_hold_seconds=0 if strict_visuals else BLACK_HOLD_SECONDS,
+            black_hold_seconds=0 if strict_visuals or kids else BLACK_HOLD_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired, ValueError):
         check("Full decode", False, "The complete picture and soundtrack could not be decoded.")
@@ -617,7 +747,7 @@ def audit_media(
         if math.isfinite(peak):
             result["truePeakDbtp"] = peak
     longest_black = max(black_holds, default=0.0)
-    if strict_visuals:
+    if strict_visuals or kids:
         check(
             "Black frames",
             not black_holds,
@@ -634,6 +764,35 @@ def audit_media(
             else f"A sustained near-black hold lasted {longest_black:.2f} seconds.",
         )
     narration_version = proof.get("narrationVerification")
+    if kids:
+        try:
+            speech_cues, correlation = verify_kids_dialogue(
+                ffmpeg, video, receipt, proof, frames, fps
+            )
+        except (
+            AttributeError,
+            KeyError,
+            OSError,
+            OverflowError,
+            TypeError,
+            ValueError,
+            subprocess.TimeoutExpired,
+        ) as error:
+            detail = (
+                str(error)
+                if isinstance(error, ValueError)
+                else "The exact Kids Story dialogue and mouth timing could not be verified."
+            )
+            check("Encoded dialogue and lip sync", False, detail)
+        else:
+            check(
+                "Encoded dialogue and lip sync",
+                correlation >= 0.58,
+                f"Compared {speech_cues} timed spoken lines against the encoded mix (minimum match {correlation:.2f}).",
+            )
+            result["kidsStoryVerification"] = 1
+            result["verifiedSpeechCues"] = speech_cues
+            result["minimumSpeechMatch"] = round(correlation, 4)
     if (
         universal
         and visual_version == 2

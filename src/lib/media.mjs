@@ -210,7 +210,7 @@ export async function createMix(project, assets, cacheDir) {
 }
 
 export async function mux(visual, mixed, output, project, onProgress) {
-  const loops = project.format === 'long' ? ['-stream_loop','-1'] : [];
+  const loops = project.format === 'long'&&project.productionMode!=='kids_story' ? ['-stream_loop','-1'] : [];
   const frameLimit = ['-frames:v',String(project.durationSeconds * 30)];
   await run(binaries().ffmpeg,[...ffargs,'-v','error','-nostats','-progress','pipe:1',...loops,'-i',visual,'-i',mixed,'-map','0:v:0','-map','1:a:0','-c:v','copy',...frameLimit,'-c:a','aac','-b:a','256k','-ar','48000','-t',String(project.durationSeconds),'-movflags','+faststart',output],{onProgress});
 }
@@ -221,14 +221,17 @@ export async function mediaReceipt(file, project) {
   const audio = reports.streams.find(stream => stream.codec_type === 'audio');
   const [width,height] = project.format === 'short' ? [1080,1920] : [1920,1080];
   const frameRate=framesPerSecond(project);
-  const broadcast=project.productionMode==='universal_studio';
+  const kids=project.productionMode==='kids_story';
+  const broadcast=project.productionMode==='universal_studio'||kids;
+  // FFprobe describes the full-range Remotion JPEG composition as yuvj420p.
+  const expectedColor=video?.pix_fmt==='yuv420p'||(kids&&video?.pix_fmt==='yuvj420p');
   const containerDuration=Number(reports.format.duration);
   const actualDuration=broadcast?Number(video?.duration):containerDuration;
   // AAC is encoded in 1024-sample packets. Allow padding in the container without changing the picture timeline.
   const containerTolerance=broadcast?1024/48000+.001:.001;
   if (!video || video.width !== width || video.height !== height || video.codec_name !== 'h264' || video.r_frame_rate !== frameRate+'/1'
     || Number(video.nb_frames) !== Math.round(project.durationSeconds*frameRate) || audio?.codec_name !== 'aac' || audio?.channels !== 2
-    || (broadcast && video.pix_fmt!=='yuv420p')
+    || (broadcast && !expectedColor)
     || !Number.isFinite(actualDuration) || Math.abs(actualDuration-project.durationSeconds)>.001
     || !Number.isFinite(containerDuration) || Math.abs(containerDuration-project.durationSeconds)>containerTolerance) {
     throw new Error('The final MP4 failed format, duration or stream verification.');

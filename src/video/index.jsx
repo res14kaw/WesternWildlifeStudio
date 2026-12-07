@@ -1,6 +1,7 @@
 import {Composition, registerRoot, Still} from 'remotion';
 import {BROADCAST_FPS, durationInFramesFor, FPS, LOOP_SECONDS, UniversalBroadcast, WildlifeLoop, WildlifeShort, WildlifeThumbnail} from './compositions.jsx';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
+import {KidsStory,KidsStoryCover} from './kids/KidsStory.jsx';
 
 function universalMetadata(project,format) {
   const timeline={...project,format,productionMode:'universal_studio'};
@@ -55,6 +56,23 @@ function WildlifeStudioRoot() {
         width={1280}
         height={720}
         defaultProps={{project: {}, assets: {photos: []}}}
+      />
+      <Composition
+        id="KidsStory"
+        component={KidsStory}
+        durationInFrames={FPS}
+        calculateMetadata={({props}) => ({durationInFrames: props.timeline?.durationInFrames??FPS})}
+        fps={FPS}
+        width={1920}
+        height={1080}
+        defaultProps={{timeline:{title:'Pip & Luma',scenes:[]}}}
+      />
+      <Still
+        id="KidsStoryCover"
+        component={KidsStoryCover}
+        width={1280}
+        height={720}
+        defaultProps={{timeline:{title:'Pip & Luma',scenes:[]}}}
       />
     </>
   );

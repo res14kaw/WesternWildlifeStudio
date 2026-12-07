@@ -2,6 +2,7 @@ import {habitatFocus,requestedLocationMatch,termPattern} from './geography.mjs';
 import {matchScore,normalizedName,resolveTaxon} from './taxon.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {UNIVERSAL_STUDIO,withoutFieldAudioSuffix} from './production-mode.mjs';
+import {KIDS_STORY} from './kids-story-mode.mjs';
 
 export const roster = [
   ['Bald Eagle','Haliaeetus leucocephalus','Rivers, coasts and open water','bald eagles|bald eagle|american eagle|eagle|eagles','Along a river or shoreline, scan exposed perches and the air above open water.','North American waterways'],
@@ -179,6 +180,17 @@ function titleFor(project,assets) {
 }
 
 export function seoFor(project,assets) {
+  if(project.productionMode===KIDS_STORY) {
+    const title=project.title.replace(/[<>]/g,'').slice(0,100);
+    const lesson=assets.kidsTimeline.lesson;
+    const description=[
+      project.metadataEdits?.intro,
+      title+'.',
+      lesson,
+      'An original animated story with Pip and Luma, locally generated character voices, and an original score.',
+    ].filter(Boolean).join('\n\n');
+    return {title:project.metadataEdits?.title||title,description,tags:['Pip and Luma','animated story','preschool story'],chapters:''};
+  }
   if (assets.generatedPlan) {
     const plan=assets.generatedPlan;
     if(project.productionMode===UNIVERSAL_STUDIO) {

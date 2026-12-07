@@ -1,4 +1,5 @@
 import {normalizeCacheUrl} from '../lib/cache-media.mjs';
+import {KIDS_STORY} from '../lib/kids-story-mode.mjs';
 import {broadcastVisualShots,clipWindow} from './subject-media.mjs';
 
 const cachePath=/^\/cache\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:jpe?g|png|webp|avif|mp4|webm|ogv|m4a|wav|flac|mp3|ogg|opus)$/i;
@@ -22,7 +23,11 @@ export function previewMediaChecks(project,assets) {
   const firstPhoto=assets?.photos?.[0];
   const firstClip=assets?.clips?.find(clip=>clipWindow(clip).seconds>=2);
   let visuals=[firstPhoto,firstClip].filter(Boolean);
-  if(project.productionMode==='universal_studio') {
+  if(project.productionMode===KIDS_STORY) {
+    if(!assets?.kidsTimeline?.scenes?.length||!Number.isInteger(assets.kidsTimeline.durationInFrames)||
+      assets.kidsTimeline.durationInFrames<1) throw new Error('The Kids Story timeline is unavailable. Rebuild the preview.');
+    visuals=[];
+  } else if(project.productionMode==='universal_studio') {
     if(!hasScenes) throw new Error('This preview does not have a prepared visual plan. Prepare the project again.');
     const opening=scenes.every(scene=>scene.subjectVisual)?scenes[0].subjectVisual:broadcastVisualShots(project,assets)[0];
     if(opening?.asset) visuals=[opening.asset];
