@@ -259,6 +259,7 @@ function ProjectPlan({project,onTrends}) {
   const mood = typeof vibe === 'string' ? (vibeLabels[vibe] || vibe.replace(/[-_]/g,' ')) : vibe?.label;
   const primaryVisual = assets?.clips?.[0] || assets?.photos?.[0];
   const audio=assets?.generatedAudio;
+  const usedGemini=assets?.generatedPlan?.provider==='gemini';
   const planningFallback=assets?.generatedPlan?.planningFallback;
   const voice=audio?.narration?(narrationProviders[audio.voiceProvider]??'Studio narration'):null;
   const media=[...(assets?.clips??[]),...(assets?.photos??[])];
@@ -278,6 +279,7 @@ function ProjectPlan({project,onTrends}) {
     <dl className="plan-tags">{tags.map(([Icon,label,value])=><div className="plan-tag" key={label}><Icon size={16} aria-hidden="true"/><div><dt>{label}</dt><dd>{value}</dd></div></div>)}</dl>
     {illustrated && <div className="generation-note">
       <strong>{[voice,audio?.music?.profile==='soft-underscore'?'Soft underscore':project.mixSettings?.musicAssetId?'Imported music':'Original score'].filter(Boolean).join(' · ')}</strong>
+      {usedGemini&&<p>Storyboard by Gemini</p>}
       {assets.sourceGap && <p>{assets.sourceGap}</p>}
       {Boolean(planningFallback?.length)&&<details>
         <summary>Local storyboard used after a provider issue</summary>
@@ -486,6 +488,7 @@ export default function Studio() {
   const [brandPresetId,setBrandPresetId] = useState('');
   const [sourceMode,setSourceMode] = useState('auto');
   const [productionMode,setProductionMode] = useState('');
+  const [storyPlanner,setStoryPlanner] = useState('auto');
   const [offline,setOffline] = useState(false);
   const [autoPrivate,setAutoPrivate] = useState(false);
   const [autoAudience,setAutoAudience] = useState('');
@@ -510,6 +513,7 @@ export default function Studio() {
   const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&!creatingKidsStory&&productionMode!=='wildlife_youtube';
   const desktopStudio=typeof window!=='undefined'&&Boolean(window.studio?.request);
   const localRender=supportsOffline&&offline;
+  const canChooseStoryPlanner=!creatingKidsStory&&productionMode!=='wildlife_youtube'&&!localRender;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
   const needsRebuild=project?.needsWildlifeReprepare||project?.needsBriefReprepare;
@@ -582,6 +586,7 @@ export default function Studio() {
     setFormat('auto');
     setSourceMode('auto');
     setProductionMode('');
+    setStoryPlanner('auto');
     setOffline(false);
     setAutoPrivate(false);
     setAutoAudience('');
@@ -600,6 +605,7 @@ export default function Studio() {
       const item=await api('projects',{prompt,format:creatingKidsStory?'long':format,
         sourceMode:creatingKidsStory||localRender?'illustrated':sourceMode,
         productionMode:creatingKidsStory?KIDS_STORY:localRender?'universal_studio':productionMode||undefined,
+        ...(canChooseStoryPlanner&&storyPlanner==='gemini'?{storyPlanner}:{}),
         ...(localRender?{offline:true}:{}),
         renderAfterPrepare:!previewOnly,openOutput:false,automaticUpload,brandPresetId});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
@@ -736,6 +742,13 @@ export default function Studio() {
                   <input type="checkbox" checked={offline} onChange={event=>{setOffline(event.target.checked);if(event.target.checked)setAutoPrivate(false);}}/>
                   Use offline illustrations and on-device narration
                 </label>}
+                {canChooseStoryPlanner&&snapshot.settings?.gemini&&<>
+                  <label htmlFor="story-planner">Story planner</label>
+                  <select id="story-planner" value={storyPlanner} onChange={event=>setStoryPlanner(event.target.value)}>
+                    <option value="auto">Automatic</option>
+                    <option value="gemini">Gemini</option>
+                  </select>
+                </>}
                 {productionMode==='universal_studio'&&!localRender && <>
                   <label className="terms-check">
                      <input type="checkbox" checked={autoPrivate} onChange={event=>setAutoPrivate(event.target.checked)}/>

@@ -181,17 +181,24 @@ def main() -> int:
             )
         )
         print(json.dumps(words))
-    except (
-        EdgeTTSException,
-        aiohttp.ClientError,
-        TimeoutError,
-        OSError,
-        IndexError,
-        KeyError,
-        TypeError,
-        ValueError,
-    ):
-        print("Edge narration unavailable. The Studio can use its local voice.", file=sys.stderr)
+    except aiohttp.ClientResponseError as error:
+        # Keep response headers and request data out of the Windows UI and project logs.
+        print(f"Edge narration service returned HTTP {error.status}.", file=sys.stderr)
+        return 1
+    except TimeoutError:
+        print("Edge narration timed out.", file=sys.stderr)
+        return 1
+    except aiohttp.ClientError:
+        print("Edge narration could not connect to the speech service.", file=sys.stderr)
+        return 1
+    except EdgeTTSException:
+        print("Edge narration service returned invalid or empty audio.", file=sys.stderr)
+        return 1
+    except OSError:
+        print("Edge narration could not read its manifest or write its audio.", file=sys.stderr)
+        return 1
+    except (IndexError, KeyError, TypeError, ValueError):
+        print("Edge narration rejected the speech manifest or timing data.", file=sys.stderr)
         return 1
     return 0
 

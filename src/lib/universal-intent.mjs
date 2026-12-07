@@ -1,6 +1,8 @@
 import {requestedLocationMatch} from './geography.mjs';
 import {inferProductionMode,isAnimalSubject,maleDeerSubjectName,productionChoice,requestedProductionMode,requiresSynchronizedWildlife,UNIVERSAL_STUDIO,wantsAnimalRecording,WILDLIFE_YOUTUBE,withoutFieldAudioSuffix} from './production-mode.mjs';
 import {normalizeVideoBrief} from './video-brief.mjs';
+import {authoredLayout,authoredRuntime} from './authored-storyboard.mjs';
+import {withoutTimedBreakDirections} from './timed-breaks.mjs';
 
 const wordNumbers=new Map(Object.entries({
   ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,
@@ -90,14 +92,14 @@ function requestedRuntime(value) {
   return null;
 }
 
-function durationAndStyle(raw, requestedFormat) {
+function durationAndStyle(raw, requestedFormat, storyboardSeconds) {
   const normalized=raw.toLowerCase();
   const hasShort=Boolean(normalized.match(shortFormat));
   const hasLong=Boolean(normalized.match(longFormat));
   if(requestedFormat==='auto' && hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
   const duration=requestedRuntime(clearFormats);
-  const stated=duration?.seconds??null;
+  const stated=duration?.seconds??storyboardSeconds;
   const cuesLong=stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
   const explicitFormat=requestedFormat==='auto'?(hasShort?'short':hasLong?'long':null):requestedFormat;
   const untimed=duration?clearFormats.slice(0,duration.start)+' '+clearFormats.slice(duration.end):clearFormats;
@@ -221,7 +223,9 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const raw=normalizeVideoBrief(prompt);
   if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
   const mode=requestedProductionMode(requestedMode);
-  const timing=durationAndStyle(normalizeSpelling(raw.replace(/[–—]/gu,'-')),requestedFormat);
+  const layout=authoredLayout(raw);
+  const header=withoutTimedBreakDirections(layout?.opening.trim()||raw);
+  const timing=durationAndStyle(normalizeSpelling(header.replace(/[–—]/gu,'-')),requestedFormat,authoredRuntime(layout));
   const titled=raw.match(/\b(?:called|titled|(?:cartoon|film|story|episode|animation|documentary|video)\s*:)\s*["“]([^"”\r\n]{2,120})["”]/iu);
   const namedSubject=titled?tidy(titled[1]):null;
   const recordedWildlife=requiresSynchronizedWildlife(raw)?getLocation(timing.text):null;
@@ -254,7 +258,7 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
     primarySubject,setting,location,
     season:season?.startsWith('snow')?'winter':season,style,audioKind,audioContext,
   };
-  const productionMode=mode==='auto'?inferProductionMode(intent):mode;
+  const productionMode=mode==='auto'?(layout?UNIVERSAL_STUDIO:inferProductionMode(intent)):mode;
   if(productionMode===WILDLIFE_YOUTUBE&&(wantsAnimalRecording(raw,primarySubject)||requiresSynchronizedWildlife(raw,primarySubject))) {
     intent.primarySubject=withoutFieldAudioSuffix(primarySubject)||primarySubject;
   }

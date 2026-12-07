@@ -59,6 +59,29 @@ export function localNarrationRuntime() {
   return files.every(file=>existsSync(file))?{python,modelHome}:null;
 }
 
+function neuralSpeechFailure(error,edge,runtime) {
+  if(error.code==='ENOENT') return 'Python speech helper is unavailable.';
+  if(error.code===78) return 'Local neural voice is not installed.';
+  if(error.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'Speech timing data exceeded the response limit.';
+  if(error.killed||error.code==='ETIMEDOUT') return 'The speech helper timed out.';
+  if(error instanceof SyntaxError) return 'The speech helper returned invalid timing data.';
+  if(edge) {
+    const detail=String(error.stderr??'').trim().split(/\r?\n/u).at(-1);
+    if(/^Edge narration service returned HTTP [1-5]\d{2}\.$/u.test(detail)) return detail;
+    if([
+      'Edge narration timed out.',
+      'Edge narration could not connect to the speech service.',
+      'Edge narration service returned invalid or empty audio.',
+      'Edge narration could not read its manifest or write its audio.',
+      'Edge narration rejected the speech manifest or timing data.',
+    ].includes(detail)) return detail;
+    if(/^ModuleNotFoundError: No module named '(?:edge_tts|aiohttp)'$/u.test(detail)) {
+      return 'The Python runtime is missing its bundled Edge speech dependencies.';
+    }
+  }
+  return runtime?'The local neural runtime or model did not pass its speech check.':'Speech synthesis did not complete.';
+}
+
 async function neuralSpeech(cues,work,preset,provider,runtime) {
   const edge=provider==='edge-tts';
   const name=edge?'edge':'kokoro';
@@ -106,9 +129,7 @@ async function neuralSpeech(cues,work,preset,provider,runtime) {
     return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
       timingSource:edge?'edge-word-boundary':runtime?'estimated':'kokoro-token-alignment'};
   } catch(error) {
-    return {problem:error.code==='ENOENT'?'Python speech helper is unavailable':
-      error.code===78?'Local neural voice is not installed.':
-        runtime?'The local neural runtime or model did not pass its speech check.':'Speech synthesis did not complete.'};
+    return {problem:neuralSpeechFailure(error,edge,runtime)};
   }
 }
 

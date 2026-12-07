@@ -166,9 +166,15 @@ async function start() {
     if(!frame||!mainFrame||event.sender!==window.webContents||frame.routingId!==mainFrame.routingId||
       frame.processId!==mainFrame.processId||!isStudioDocument(frame.url)) throw new Error('Invalid Studio request origin.');
     const {path:route,body}=request??{};
-    if(typeof route!=='string'||route.length>160||!/^[-a-z0-9]+(?:\/[-a-z0-9]+)*$/i.test(route)||
-      (body!==undefined&&(typeof body!=='object'||body===null||Array.isArray(body)||JSON.stringify(body).length>65536))) {
-      throw new Error('Invalid Studio request.');
+    if(typeof route!=='string'||route.length>160||!/^[-a-z0-9]+(?:\/[-a-z0-9]+)*$/i.test(route)) {
+      throw new Error('Invalid Studio request route.');
+    }
+    if(body!==undefined) {
+      if(!body||typeof body!=='object'||Array.isArray(body)) throw new Error('Expected a Studio request object.');
+      let size;
+      try {size=JSON.stringify(body).length;}
+      catch {throw new Error('The Studio request contains data that cannot be sent as JSON.');}
+      if(size>65536) throw new Error('The Studio request is too large. Save fewer storyboard edits at once.');
     }
     if(route==='owned-media/import') {
       const selected=await dialog.showOpenDialog(window,{title:'Import your media',properties:['openFile','multiSelections'],

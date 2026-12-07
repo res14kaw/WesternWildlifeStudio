@@ -543,7 +543,7 @@ function authoredEpisodePlan(project,story,avoidThemes) {
   const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
   const chapters=[];
   const scenes=story.segments.flatMap((segment,segmentIndex)=>{
-    const {startSeconds,endSeconds,direction,openingMusic}=segment;
+    const {startSeconds,endSeconds,direction,openingMusic,narration}=segment;
     const current=chapters.at(-1);
     const newAct=!current||!story.chapterLength||startSeconds-current.startSeconds>=story.chapterLength;
     const chapterTitle=newAct?(story.chapterLength?'Act '+(chapters.length+1):text(initial(direction),52)):current.title;
@@ -551,14 +551,15 @@ function authoredEpisodePlan(project,story,avoidThemes) {
     if(newAct) chapters.push({chapterId,title:chapterTitle,startSeconds,durationSeconds:0});
     chapters.at(-1).durationSeconds=endSeconds-chapters.at(-1).startSeconds;
     const seconds=endSeconds-startSeconds;
-    const count=Math.min(seconds,Math.max(Math.ceil(seconds/8),Math.ceil(wordsIn(direction).length/12)));
-    const phrases=openingMusic?[]:sentenceCuts(initial(direction),count);
+    const speech=narration??initial(direction);
+    const count=Math.min(seconds,Math.max(Math.ceil(seconds/8),Math.ceil(wordsIn(speech).length/12)));
+    const phrases=openingMusic?[]:sentenceCuts(speech,count);
     return Array.from({length:count},(_,shot)=>{
       const startFrame=Math.round((startSeconds+shot*seconds/count)*fps);
       const endFrame=Math.round((startSeconds+(shot+1)*seconds/count)*fps);
       const caption=phrases[Math.floor(shot*phrases.length/count)]??'';
       const narrate=shot===0||Math.floor((shot-1)*phrases.length/count)!==Math.floor(shot*phrases.length/count);
-      const muteScene=openingMusic||/\b(?:no (?:voiceover|narration|speech)|without (?:a )?(?:voiceover|narration)|silent scene)\b/iu.test(direction);
+      const muteScene=openingMusic||narration===undefined&&/\b(?:no (?:voiceover|narration|speech)|without (?:a )?(?:voiceover|narration)|silent scene)\b/iu.test(direction);
       const spoken=narrate&&!muteScene?caption:'';
       const cameraMotion=cameras[shot%cameras.length];
       const heading=openingMusic?story.title:text(initial(direction),52);
@@ -710,14 +711,18 @@ export async function createCreativePlan(project, {
   fetchImpl=globalThis.fetch,researchFetch=fetchImpl,transition,avoidThemes,
 } = {}) {
   const universal=project.productionMode==='universal_studio';
+  const explicitGemini=project.storyPlanner==='gemini';
   const finalize=plan=>broadcastPlan(project,plan,transition,avoidThemes);
   const authored=universal?authoredStoryboard(project):null;
-  if(authored) return authoredEpisodePlan(project,authored,avoidThemes);
-  if(universal && project.requiresSubjectVisuals && isMaleDeerSubject(project.prompt)) {
+  if(authored) {
+    if(explicitGemini) throw new Error('Choose Auto planning to use your written scene timings and directions.');
+    return authoredEpisodePlan(project,authored,avoidThemes);
+  }
+  if(!explicitGemini&&universal && project.requiresSubjectVisuals && isMaleDeerSubject(project.prompt)) {
     return finalize(maleDeerGuide());
   }
   // Keep these fixed explanations synchronized with the matching diagrams.
-  if(universal && !userSteps(project.prompt).length){
+  if(!explicitGemini&&universal && !userSteps(project.prompt).length){
     if(standardAirplaneGuide.test(project.subject ?? '')) return finalize(airplaneGuide());
     if(explanation.test(project.prompt) && paperAirplaneFlight.test(project.prompt) && asksAboutFlight.test(project.prompt)){
       return finalize(airplaneGlide(project.durationSeconds));
@@ -729,7 +734,7 @@ export async function createCreativePlan(project, {
   }
 
   const baseline = localPlan(project);
-  if(universal&&!baseline.fictional&&!userSteps(project.prompt).length) {
+  if(!explicitGemini&&universal&&!baseline.fictional&&!userSteps(project.prompt).length) {
     const guide=referenceGuide(project.prompt);
     const needsResearch=guide||!instructional.test(project.prompt)&&!comparison.test(project.prompt)&&!rankedList.test(project.prompt);
     const article=useResearch&&needsResearch?await researchStory(project,guide,researchFetch):null;
@@ -746,6 +751,7 @@ export async function createCreativePlan(project, {
   const settings=useGemini&&geminiKey?{...providerSettings,gemini:geminiKey,geminiFreeTier:true}:providerSettings;
   const attempts=[];
   const plan=await freeStoryboard({instruction:scriptInstruction,input:brief,schema:resultSchema,settings,
+    ...(explicitGemini?{preferredProvider:'gemini'}:{}),
     useOllama,fetchImpl,maxTokens:universal?2400:1000,attempts,
     accept:(candidate,provider)=>validatedPlan(candidate,baseline,provider,project.prompt,universal),
   });

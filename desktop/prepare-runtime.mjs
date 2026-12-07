@@ -22,6 +22,10 @@ const buildPython = process.env.WWS_BUILD_PYTHON || (existsSync(buildVenv) ? bui
 const requirements = path.join(root, 'requirements.txt');
 const processOptions = {windowsHide: true, cwd: root, timeout: 180_000};
 const pythonPaths = 'python312.zip\n.\nLib/site-packages\n../../app/scripts\n../../scripts\n';
+const pythonWheelTarget = ['--platform', 'win_amd64', '--implementation', 'cp',
+  '--python-version', '3.12', '--abi', 'cp312'];
+const pythonImports = ['-I', '-B', '-c',
+  'import sys, aiohttp, edge_tts, ssl, sqlite3; assert sys.version_info[:2] == (3, 12) and sys.maxsize > 2**32'];
 
 await mkdir(staging, {recursive: true});
 const stagingReal = await realpath(staging);
@@ -59,10 +63,14 @@ async function preparePython() {
     .update(await readFile(requirements))
     .update(await readFile(path.join(sourcePython, 'python312.dll')))
     .update(pythonPaths)
+    .update(JSON.stringify(pythonWheelTarget))
     .digest('hex');
   const {directory: target} = await currentStagedDirectory('python');
   const marker = path.join(target, 'studio-runtime.sha256');
-  if (await readFile(marker, 'utf8').catch(() => null) !== stamp) {
+  const python = path.join(target, 'python.exe');
+  const isCurrent = (await readFile(marker, 'utf8').catch(() => null)) === stamp &&
+    await run(python, pythonImports, processOptions).then(() => true, () => false);
+  if (!isCurrent) {
     await replaceStagedDirectory('python');
     const files = await readdir(sourcePython, {withFileTypes: true});
     await Promise.all(files.filter(entry => entry.isFile() &&
@@ -70,13 +78,17 @@ async function preparePython() {
       .map(({name}) => copyFile(path.join(sourcePython, name), path.join(target, name))));
     await writeFile(path.join(target, 'python312._pth'), pythonPaths, 'utf8');
     await run(buildPython, ['-I', '-m', 'pip', '--isolated', 'install', '--disable-pip-version-check', '--no-compile',
-      '--only-binary=:all:', '--target', path.join(target, 'Lib', 'site-packages'), '--requirement', requirements],
+      '--only-binary=:all:', ...pythonWheelTarget, '--target', path.join(target, 'Lib', 'site-packages'),
+      '--requirement', requirements],
     processOptions).catch(error => {
       throw new Error('Unable to stage the pinned Windows Python speech runtime. ' + (error.stderr || error.message).trim());
     });
+    await run(python, pythonImports, processOptions).catch(error => {
+      throw new Error('The staged x64 Python 3.12 runtime could not load its pinned speech dependencies. ' +
+        (error.stderr || error.message).trim());
+    });
     await writeFile(marker, stamp, 'ascii');
   }
-  await run(path.join(target, 'python.exe'), ['-c', 'import edge_tts, ssl, sqlite3'], processOptions);
 }
 
 async function prepareFfmpeg() {

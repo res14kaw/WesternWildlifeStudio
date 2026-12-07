@@ -1,5 +1,6 @@
 const authentic = /\b(?:authentic|actual|genuine|real|unedited)\b.{0,28}\b(?:sounds?|calls?|audio|recordings?|footage|photos?|photographs?)\b|\bfield recordings?\b|\bno (?:synthesi[sz]ed|synthetic|generated|ai[ -]generated)\b/i;
-const creative = /\b(?:animat(?:e|ed|ion)|cartoon|motion graphics?|animated explainer|fiction(?:al)?|imagin(?:e|ary)|storybook|illustrat(?:e|ed|ion)|fantasy|how to|tutorial|explainer|step[ -]by[ -]step)\b/i;
+const excludedSource = /\b(?:claims?\s+(?:about|of)\s+|(?:no|without|avoid|never\s+use)\s+)(?:any\s+)?(?:authentic|actual|genuine|real|unedited)\s+(?:audio|footage|photos?|photographs?|sounds?|calls?|recordings?)\b/gi;
+const creative = /\b(?:animat(?:e|ed|ion)|cartoon|motion graphics?|animated explainer|fiction(?:al)?|imagin(?:e|ary)|storybook|illustrat(?:e|ed|ions?)|fantasy|how to|tutorial|explainer|step[ -]by[ -]step)\b/i;
 const scripted = /\b(?:stories|story|storyline|screenplays?|comedy|comedies|comedic|stand[ -]up|jokes?|skits?|parody|satire|funny|humorous|explain(?:s|ed|ing)?|why|how|what (?:is|are)|walkthrough|history of|lessons?|recipes?|product demos?|reviews?|interviews?|news reports?|football|basketball|baseball|hockey|fighter (?:jets?|planes?)|sports? teams?|business presentations?|compare|comparison|versus|vs\.?|analysis|case studies|case study|narrat(?:e|ed|ion)|voice[ -]?over|top[ -]?(?:\d+|three|five|ten|fifteen|twenty)|ranked|countdown|facts? (?:about|on)|(?:\d+|three|five|ten) facts|rock band|live concert|music video)\b/i;
 const people = /\b(?:babies|infants?|newborns?|toddlers?|children|people|humans?|baby (?:laughing|giggling|cooing|clapping|crying))\b/i;
 const animalNames = String.raw`(?:bald |golden )?eagles?|(?:red[- ]tailed )?hawks?|(?:great horned |barred |barn )?owls?|(?:common )?loons?|birds?|songbirds?|hummingbirds?|robins?|jays?|woodpeckers?|chickadees?|nuthatch(?:es)?|titmice|titmouse|gorillas?|coyotes?|(?:(?:gray|grey) )?(?:wolves|wolf)|(?:red )?fox(?:es)?|(?:grizzly |brown |black )?bears?|(?:mule |white[- ]tailed )?deer|(?:American )?bison|elk|moose|pronghorns?|bighorn sheep|mountain lions?|cougars?|(?:peregrine )?falcons?|lions?|otters?|whales?|dolphins?|butterfl(?:y|ies)|beetles?|jellyfish`;
@@ -100,7 +101,8 @@ export function productionChoice(prompt, choice = 'auto') {
   if (!['auto', 'recorded', 'illustrated'].includes(choice)) {
     throw new Error('Choose Auto, Real sources only, or Illustrated.');
   }
-  if (authentic.test(prompt) || explicitlyRequestsAnimalRecording(prompt,prompt) || requiresSynchronizedWildlife(prompt)) return 'recorded';
+  const sourceBrief=prompt.replace(excludedSource,' ');
+  if (authentic.test(sourceBrief) || explicitlyRequestsAnimalRecording(sourceBrief,sourceBrief) || requiresSynchronizedWildlife(sourceBrief)) return 'recorded';
   if (choice !== 'auto') return choice;
   return creative.test(prompt) ? 'illustrated' : 'auto';
 }

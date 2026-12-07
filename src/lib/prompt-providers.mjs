@@ -2,10 +2,10 @@ import {enhancementPrompt, resolvePrompt} from './wildlife.mjs';
 import {parseOpenIntent} from './universal-intent.mjs';
 import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {maximumVideoBriefLength,normalizeVideoBrief} from './video-brief.mjs';
+import {generateGeminiText,geminiModel} from './gemini-provider.mjs';
 
 const endpoints={ollama:'http://127.0.0.1:11434/api/chat',groq:'https://api.groq.com/openai/v1/chat/completions',
-  openRouter:'https://openrouter.ai/api/v1/chat/completions',
-  gemini:'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'};
+  openRouter:'https://openrouter.ai/api/v1/chat/completions'};
 const zeroPriceRouter={max_price:{prompt:0,completion:0,request:0}};
 const standardOrder=['ollama','openRouter','groq','gemini'];
 
@@ -29,7 +29,7 @@ async function compatible(endpoint,key,model,input,options={}) {
 
 function freeProjectConfirmed(settings,provider) {
   const flag='WWS_'+provider.toUpperCase()+'_FREE_TIER';
-  return settings?.[provider+'FreeTier']===true||process.env[flag]==='1';
+  return (settings?.[provider+'FreeTier']??(process.env[flag]==='1'))===true;
 }
 
 function localModel() {
@@ -39,11 +39,6 @@ function localModel() {
 
 function assistantText(answer) {
   return answer.choices?.[0]?.message?.content;
-}
-
-function geminiText(answer) {
-  return answer.candidates?.[0]?.content?.parts?.filter(part=>!part.thought&&typeof part.text==='string')
-    .map(part=>part.text).join('');
 }
 
 async function ollamaText(messages,{schema,maxTokens,fetchImpl}={}) {
@@ -61,12 +56,7 @@ const provider = {
   groq:(key,input)=>compatible(endpoints.groq,key,'openai/gpt-oss-20b',input,
     {reasoning_effort:'low',max_tokens:320}),
   openRouter:(key,input)=>compatible(endpoints.openRouter,key,'openrouter/free',input,{provider:zeroPriceRouter}),
-  async gemini(key,input) {
-    const result=await post(endpoints.gemini,{'x-goog-api-key':key},{
-      contents:[{parts:[{text:input}]}],generationConfig:{maxOutputTokens:260,temperature:0.2,thinkingConfig:{thinkingLevel:'MINIMAL'}},
-    },20000);
-    return geminiText(result);
-  },
+  gemini:generateGeminiText,
   async pollinations(key,input) {
     const response=await fetch('https://gen.pollinations.ai/v1/models',{signal:AbortSignal.timeout(4000)});
     if (!response.ok) throw new Error('Pollinations model list unavailable.');
@@ -84,7 +74,13 @@ const provider = {
 };
 
 export async function freeStoryboard({instruction,input,schema,accept,settings={},fetchImpl=globalThis.fetch,
-  useOllama=true,maxTokens=2400,attempts=[]}) {
+  useOllama=true,maxTokens=2400,attempts=[],preferredProvider='auto'}) {
+  if(!['auto','gemini'].includes(preferredProvider)) throw new Error('Unknown storyboard planner.');
+  const geminiSelected=preferredProvider==='gemini';
+  if(geminiSelected&&!settings.gemini) throw new Error('Gemini storyboard planning needs an API key. Configure Google Gemini in Studio’s provider settings.');
+  if(geminiSelected&&!freeProjectConfirmed(settings,'gemini')) {
+    throw new Error('Confirm your Google project has free-tier access, then set WWS_GEMINI_FREE_TIER=1 in the Studio workspace .env or environment.');
+  }
   const messages=[{role:'system',content:instruction},{role:'user',content:input}];
   const json={type:'json_object'};
   const candidates={
@@ -95,12 +91,9 @@ export async function freeStoryboard({instruction,input,schema,accept,settings={
     groq:async()=>assistantText(await post(endpoints.groq,{Authorization:'Bearer '+settings.groq},{
       model:'openai/gpt-oss-20b',messages,response_format:json,reasoning_effort:'low',max_completion_tokens:maxTokens,temperature:.28,stream:false,
     },16000,fetchImpl)),
-    gemini:async()=>geminiText(await post(endpoints.gemini,{'x-goog-api-key':settings.gemini},{
-      systemInstruction:{parts:[{text:instruction}]},contents:[{parts:[{text:input}]}],generationConfig:{maxOutputTokens:maxTokens,
-        temperature:.28,responseMimeType:'application/json',responseJsonSchema:schema,thinkingConfig:{thinkingLevel:'MINIMAL'}},
-    },20000,fetchImpl)),
+    gemini:()=>generateGeminiText(settings.gemini,input,{instruction,schema,maxTokens,fetchImpl}),
   };
-  for(const name of standardOrder) {
+  for(const name of geminiSelected?['gemini']:standardOrder) {
     if(name==='ollama'?!useOllama:!settings[name]||(['groq','gemini'].includes(name)&&!freeProjectConfirmed(settings,name))) continue;
     let raw;
     try {raw=await candidates[name]();} catch(error) {attempts.push(providerFailure(name,error));continue;}
@@ -117,6 +110,11 @@ export async function freeStoryboard({instruction,input,schema,accept,settings={
     if(plan) return plan;
     attempts.push({provider:name,code:'storyboard-rejected',detail:'The storyboard failed its content or format checks.'});
   }
+  if(geminiSelected) {
+    const failure=attempts.at(-1);
+    const status=failure?.httpStatus?' (HTTP '+failure.httpStatus+')':'';
+    throw new Error('Gemini storyboard planning failed for '+geminiModel+status+'. '+failure.detail);
+  }
   return null;
 }
 
@@ -130,11 +128,15 @@ function makeLocalBrief(project) {
 }
 
 function providerFailure(name,error) {
+  if(name==='gemini'&&error?.geminiCode) return {provider:name,code:error.geminiCode,detail:error.message};
   const status=Number(error?.status);
   if(Number.isInteger(status) && status>=400 && status<=599){
-    const detail=status===429?'Provider rate or project quota limit.':status===401||status===403
+    const wait=Number.isFinite(error?.retryAfterMs)?' Retry after '+Math.ceil(error.retryAfterMs/1000)+' seconds.':'';
+    const detail=error?.schemaTooComplex?'Google rejected the storyboard schema because its constraints are too complex.':
+      status===429?'Provider rate or project quota limit.'+wait:status===401||status===403||error?.badKey
       ?'Provider rejected the key or project permissions.':status===404?'Provider model or endpoint not available for this project.'
-        :'Provider rejected the request.';
+        :status===400?'Provider rejected the request parameters.':status>=500?'Provider service is temporarily unavailable.'+wait
+          :'Provider rejected the request.';
     return {provider:name,code:'provider-http',httpStatus:status,detail};
   }
   if(error?.name==='AbortError' || error?.name==='TimeoutError') return {provider:name,code:'timeout',detail:'Provider timed out.'};

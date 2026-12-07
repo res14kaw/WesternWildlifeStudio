@@ -39,10 +39,12 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
     '--media',proof.files.video,'--receipt',proof.files.receipt,
     '--ffmpeg',ffmpeg,'--ffprobe',ffprobe];
   let stdout;
+  let processFailure;
   try {
     ({stdout}=await execute(python,args,{windowsHide:true,timeout:720000,maxBuffer:256*1024}));
   } catch (error) {
-    stdout=error.stdout;
+    ({stdout}=error);
+    processFailure=error;
   }
   try {
     const audit=JSON.parse(stdout);
@@ -58,7 +60,11 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
     }
     return audit;
   } catch {
-    return {passed:false,checks:[{name:'Media auditor',passed:false,detail:'The media auditor did not return a valid result.'}]};
+    let detail='The media auditor did not return a valid result.';
+    if(processFailure?.code==='ENOENT') detail='The Python media auditor executable could not be started.';
+    else if(processFailure?.code==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER') detail='The media audit exceeded its report size limit.';
+    else if(processFailure?.killed||processFailure?.code==='ETIMEDOUT') detail='The media audit exceeded its 12-minute timeout.';
+    return {passed:false,checks:[{name:'Media auditor',passed:false,detail}]};
   }
 }
 

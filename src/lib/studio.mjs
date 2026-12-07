@@ -273,9 +273,17 @@ function replacePreparedVisual(project, input) {
 
 export async function createProject(input) {
   const prompt=normalizeVideoBrief(input.prompt);
+  const storyPlanner=input.storyPlanner??'auto';
+  if(!['auto','gemini'].includes(storyPlanner)) throw new Error('Choose Automatic or Gemini for story planning.');
   const kids=isKidsStoryRequest(prompt,input.productionMode);
   const offline=kids||input.offline===true;
   const requestedMode=kids?KIDS_STORY:requestedProductionMode(input.productionMode);
+  if(storyPlanner==='gemini') {
+    if(offline||requestedMode===WILDLIFE_YOUTUBE) throw new Error('Gemini story planning requires an online Universal Studio project.');
+    if(hasAuthoredStoryboard(prompt)) {
+      throw new Error('Choose Automatic for numbered or timed scenes. Studio uses those directions as the storyboard.');
+    }
+  }
   if(!kids&&offline&&(requestedMode===WILDLIFE_YOUTUBE||productionChoice(prompt,input.sourceMode)==='recorded')) {
     throw new Error('Offline creation uses local illustrations. Choose a prepared project to render an existing recording offline.');
   }
@@ -285,11 +293,11 @@ export async function createProject(input) {
     if(!status.ready) throw new Error(status.message);
   }
   const sourceMode=offline?'illustrated':input.sourceMode??'auto';
-  const modeChoice=kids?KIDS_STORY:offline?UNIVERSAL_STUDIO:requestedMode;
+  const modeChoice=kids?KIDS_STORY:offline||storyPlanner==='gemini'?UNIVERSAL_STUDIO:requestedMode;
   const plan=await resolveProductionPrompt(prompt,input.format,sourceMode,modeChoice);
   const automaticUpload=automaticUploadRequest(input.automaticUpload,plan.productionMode);
   const project={...plan,formatChoice:kids?'long':input.format ?? 'auto',...(kids?{}:{trend:trends()}),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
-    sourceMode,modeChoice,automaticUpload,...(offline?{offline:true}:{}),
+    sourceMode,modeChoice,automaticUpload,...(storyPlanner==='gemini'?{storyPlanner}:{}),...(offline?{offline:true}:{}),
     renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
   const preset=await ownedMedia.resolvePreset(input.brandPresetId);
   if(preset) {

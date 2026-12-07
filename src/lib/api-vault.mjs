@@ -1,6 +1,7 @@
 import {closeSync,fstatSync,lstatSync,openSync,readSync} from 'node:fs';
 import path from 'node:path';
 import * as util from 'node:util';
+import {geminiModel,geminiModelEndpoint} from './gemini-provider.mjs';
 
 const studioAgent='WesternWildlifeStudio/2.0 (local provider availability checks; commercial reuse and attribution)';
 const bearer=key=>({Authorization:'Bearer '+key});
@@ -86,10 +87,11 @@ const catalog=[
       check:key=>probe('https://api.groq.com/openai/v1/models',arrayAt('data'),bearer(key)),
     }),
   providerRecord('gemini','Google Gemini','assistant','optional-key','https://ai.google.dev/gemini-api/docs/models',
-    'Optional Studio text inference on a confirmed free-tier project. Set WWS_GEMINI_FREE_TIER=1 only for an unbilled project.',{
-      env:['GEMINI_API_KEY','GOOGLE_GEMINI_API_KEY'],
+    'Optional storyboard planning on '+geminiModel+' for a confirmed free-tier project. Set WWS_GEMINI_FREE_TIER=1 only for an unbilled project.',{
+      env:['GEMINI_API_KEY','GOOGLE_GEMINI_API_KEY','GOOGLE_API_KEY'],
       signupUrl:'https://aistudio.google.com/app/apikey',
-      check:key=>probe(url('https://generativelanguage.googleapis.com/v1beta/models',{pageSize:'1'}),arrayAt('models'),{'x-goog-api-key':key}),
+      check:key=>probe(geminiModelEndpoint,value=>value?.name==='models/'+geminiModel&&
+        value.supportedGenerationMethods?.includes('generateContent'),{'x-goog-api-key':key}),
     }),
   providerRecord('openRouter','OpenRouter','assistant','optional-key','https://openrouter.ai/openrouter/free',
     'Refinement and story planning use OpenRouter’s Free Models Router with a zero-price cap.',{
@@ -200,6 +202,9 @@ function resolvedSettings(saved,{root=process.cwd(),env=process.env}={}) {
     }
   }
   for(const flag of providerPermissionFlags) settings[flag]=saved?.[flag]===true;
+  for(const [provider,flag] of [['gemini','WWS_GEMINI_FREE_TIER'],['groq','WWS_GROQ_FREE_TIER']]) {
+    settings[provider+'FreeTier']=(env[flag]?.trim()??dotEnv[flag]?.trim())==='1';
+  }
   return {settings,sources};
 }
 
@@ -210,7 +215,8 @@ export function mergeProviderSettings(saved={},options) {
 export function providerSettingsStatus(saved={},options) {
   const {settings,sources}=resolvedSettings(saved,options);
   const configured=Object.fromEntries(credentialKeys.map(id=>[id,Boolean(settings[id])]));
-  return {configured,sources,freesoundCommercial:settings.freesoundCommercial,jamendoCommercial:settings.jamendoCommercial};
+  return {configured,sources,freesoundCommercial:settings.freesoundCommercial,jamendoCommercial:settings.jamendoCommercial,
+    geminiFreeTier:settings.geminiFreeTier,groqFreeTier:settings.groqFreeTier};
 }
 
 async function checkProvider(item,settings,fetchImpl) {
