@@ -7,9 +7,9 @@ const schema={type:'object',required:['frames'],properties:{
 const singleSchema={type:'object',required:['art'],properties:{art:string}};
 const canvasSize=1000;
 const batchSize=3;
+const minimumLayers=10;
 const maximumLayers=72;
 const hexColor=/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu;
-const natural=/^(?:0|[1-9]\d{0,3})$/u;
 const drawingCommand=/^[relpqb](?:[ \t]+\d{1,4}){2,64}$/iu;
 
 function artworkError(message,cause) {
@@ -19,7 +19,6 @@ function artworkError(message,cause) {
 function shapeMarkup(command,palette) {
   if(typeof command!=='string'||command.length>240) throw new Error('Invalid drawing layer.');
   const [kind,...tokens]=command.trim().toLowerCase().split(/\s+/u);
-  if(tokens.some(token=>!natural.test(token))) throw new Error('Drawing layers must use whole numbers.');
   const [swatch,...coordinates]=tokens.map(Number);
   const color=palette[swatch];
   if(!color) throw new Error('Drawing layer refers to a missing palette color.');
@@ -47,13 +46,13 @@ function shapeMarkup(command,palette) {
 }
 
 function drawingLayers(frame,width,height) {
-  if(typeof frame.art!=='string'||frame.art.length>14000) throw new Error('The scene artwork format was invalid.');
+  if(typeof frame?.art!=='string'||frame.art.length>14000) throw new Error('The scene artwork format was invalid.');
   const source=frame.art.includes('\n')?frame.art:frame.art.replace(/\\r\\n|\\n/gu,'\n');
   const [colors,...draw]=source.split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
   const palette=(colors??'').replace(/^palette[ \t]*:[ \t]*/iu,'').split(/[,\s]+/u);
   if(palette.length<4||palette.length>20||!palette.every(color=>hexColor.test(color))||
-    draw.length<14||draw.length>maximumLayers) {
-    throw new Error('Each illustration needs a valid palette and 14 to 72 drawing layers.');
+    draw.length<minimumLayers||draw.length>maximumLayers) {
+    throw new Error('Each illustration needs a valid palette and '+minimumLayers+' to '+maximumLayers+' drawing layers.');
   }
   const layers=[];
   let invalid=0;
@@ -62,8 +61,8 @@ function drawingLayers(frame,width,height) {
     try {layers.push(shapeMarkup(command,palette));}
     catch {invalid++;}
   }
-  if(invalid>Math.min(2,Math.floor(draw.length/10))||new Set(layers).size<14) {
-    throw new Error('The illustration contains invalid or repeated drawing layers.');
+  if(invalid>Math.min(4,Math.floor(draw.length/5))||new Set(layers).size<minimumLayers) {
+    throw new Error('The illustration contains '+invalid+' invalid layers and '+new Set(layers).size+' distinct usable layers.');
   }
   // Palette entries are verified hex literals. Model strings never reach SVG markup.
   return '<rect width="'+width+'" height="'+height+'" fill="'+palette[0]+'"/>'+layers.join('');
@@ -97,7 +96,7 @@ const instruction=[
   'Use depth, shadows, silhouettes, and a focused composition. Do not use labels, text, icons, logos, boxes, or abstract patterns.',
   'Plan 24 to 45 unique ordered drawing layers per frame, beginning with broad background shapes and ending with small details.',
   'Each JSON frame contains id and art. On the first line of art, list at least 4 hex colors #rrggbb separated by spaces without a label.',
-  'Color 0 is the background, and all paint arguments are 0-based palette indexes.',
+  'Color 0 is the background. With N palette colors, only paint indexes 0 through N minus 1 are valid.',
   'After the palette, write one drawing command per line of art, using space-separated integers and no punctuation or negative numbers.',
   'Commands: r color x y width height radius; e color centerX centerY radiusX radiusY;',
   'p color x1 y1 x2 y2 x3 y3 ... for a closed filled polygon; l color strokeWidth x1 y1 x2 y2 ... for a round line;',
@@ -139,7 +138,7 @@ async function requestDrawings(project,batch,settings,canvas,fetchImpl) {
   const requestInstruction=single?instruction+' There is exactly one drawing. Return one object with only the art string.':instruction;
   try {
     const raw=await generateGeminiText(settings.gemini,input,{instruction:requestInstruction,schema:single?singleSchema:schema,
-      maxTokens:batch.length*1050+512,fetchImpl});
+      maxTokens:single?2200:batch.length*1050+512,fetchImpl});
     if(raw.length>120000) throw new Error('Oversized response.');
     const parsed=JSON.parse(raw);
     if(single&&typeof parsed?.art==='string') return [{id:batch[0].id,art:parsed.art}];
@@ -177,16 +176,25 @@ export async function generateGeminiSceneArtwork(project,scenes,settings,{fetchI
     onBatch?.({total:groups.length,complete:offset,count:batch.length});
     const frames=await requestDrawings(project,batch,settings,canvas,fetchImpl);
     for(const group of batch) {
+      let layers;
+      const validate=frame=>{
+        const drawing=drawingLayers(frame,viewWidth,viewHeight);
+        if(knownDrawings.has(drawing)) throw new Error('The scene repeats a previous drawing.');
+        return drawing;
+      };
       try {
-        const frame=frames.find(item=>item?.id===group.id);
-        if(!frame) throw new Error('The response skipped this scene.');
-        const layers=drawingLayers(frame,viewWidth,viewHeight);
-        if(knownDrawings.has(layers)) throw new Error('The scene repeats a previous drawing.');
-        knownDrawings.add(layers);
-        for(const [id,art] of renderArtwork(group,layers,width,height,viewWidth,viewHeight)) result.set(id,art);
-      } catch(error) {
-        throw artworkError('Gemini artwork for '+group.id+' could not be used. '+error.message,error);
+        layers=validate(frames.find(item=>item?.id===group.id));
+      } catch {
+        // A malformed drawing should not discard the other scenes in its batch.
+        try {
+          const [replacement]=await requestDrawings(project,[group],settings,canvas,fetchImpl);
+          layers=validate(replacement);
+        } catch(error) {
+          throw artworkError('Gemini artwork for '+group.id+' could not be used after one retry. '+error.message,error);
+        }
       }
+      knownDrawings.add(layers);
+      for(const [id,art] of renderArtwork(group,layers,width,height,viewWidth,viewHeight)) result.set(id,art);
     }
   }
   return result;
