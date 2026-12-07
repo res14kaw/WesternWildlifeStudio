@@ -7,7 +7,7 @@ import {refineBrief} from './prompt-providers.mjs';
 import {credentialKeys,mergeProviderSettings,providerPermissionFlags,providerRegistry,providerSettingsStatus,testProviderHealth} from './api-vault.mjs';
 import {dryRunYoutubeUpload,readYoutubeUpload,uploadYoutube,youtubeStatus} from './youtube.mjs';
 import {refreshTrends,startTrendWatch,trendSnapshot} from './trends.mjs';
-import {prepareAssets} from './asset-engine.mjs';
+import {isNoncommercialBaldEagleTrack,prepareAssets} from './asset-engine.mjs';
 import {describeVisualSearchFailure} from './universal-visuals.mjs';
 import {binaries,createMix} from './media.mjs';
 import {desktop,exportDraft,exportProject,exportVariant,openOutputFolder,thumbnail} from './renderer.mjs';
@@ -143,6 +143,7 @@ export async function projectDownload(id,kind,expectedSha) {
 
 function publicAssets(assets) {
   if (!assets) return null;
+  const sourceOnly=assets.fieldShort?.mode==='source-only';
   const show = (asset) => {
     if(!asset) return null;
     const {url,credit,license,licenseUrl,source,location,width,height,kind,focusX,focusY,label,shareAlike,duration,durationSeconds,
@@ -154,10 +155,11 @@ function publicAssets(assets) {
   };
   return {
     photos:assets.photos.map(show), alternates:(assets.alternates || []).map(show), clips:(assets.clips || []).map(show), call:show(assets.call),
-    ambience:show(assets.ambience), background:show(assets.background), discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
+    ambience:sourceOnly?null:show(assets.ambience), background:sourceOnly?null:show(assets.background),
+    discovery:assets.discovery, mixUrl:assets.mixUrl, waveform:assets.waveform,waveformDurationSeconds:assets.waveformDurationSeconds,
     generatedPlan:assets.generatedPlan,generatedAudio:assets.generatedAudio,sourceGap:assets.sourceGap,
     visualOverrides:assets.visualOverrides,
-    kidsTimeline:assets.kidsTimeline,
+    kidsTimeline:assets.kidsTimeline, fieldShort:assets.fieldShort,
   };
 }
 
@@ -472,6 +474,7 @@ export async function refreshYoutubeUpload(id) {
 
 async function uploadGate(project) {
   const saved=project.export;
+  verifyKnownSourceRights(project);
   const entries=await Promise.all(['video','thumbnail','receipt'].filter(kind=>saved.files[kind]).map(async kind=>
     [kind,await projectDownload(project.id,kind,saved.sha256)]));
   if(project.export!==saved||project.status!=='finished') throw new Error('The export changed during upload preparation.');
@@ -484,6 +487,13 @@ async function uploadGate(project) {
   if(!project.mediaQa.passed) throw new Error('Upload paused after media QA: '+auditFailure(project.mediaQa)+'.');
   await verifyUploadFile(proof);
   return proof;
+}
+
+function verifyKnownSourceRights(project) {
+  const {call,ambience,background}=project.assets??{};
+  if([call,ambience,background,...(project.export?.sources??[])].some(isNoncommercialBaldEagleTrack)) {
+    throw new Error('This edit uses the Peale Island Bald Eagle recording, which is licensed for noncommercial use. Choose a commercially reusable recording before rendering or sending this edit to YouTube.');
+  }
 }
 
 function uploadInput(project,audience,proof) {
@@ -684,7 +694,8 @@ async function prepareProduction(project, work, job, emit, evidence) {
   if (project.productionMode===WILDLIFE_YOUTUBE) {
     const assets=await search();
     emit(52,'Mixing and checking the source audio');
-    return {assets,mix:await createMix(project,assets,work)};
+    const mix=await createMix(project,assets,work);
+    return {assets:{...assets,fieldShort:mix.fieldShort},mix};
   }
   if(project.requiresSubjectAudio) {
     throw sourceMatchError('This brief requires a verified animal recording. Choose Wildlife YouTube to make a field-recording video with matching visuals. Universal Studio does not currently combine narration with a required animal recording.');
@@ -774,6 +785,7 @@ function generatedAudioRecord(mix) {
   }
   if(mix.ownedNarrationSources?.length) generatedAudio.ownedNarrationSources=mix.ownedNarrationSources;
   if(mix.voiceFallbacks?.length) generatedAudio.voiceFallbacks=mix.voiceFallbacks;
+  if(mix.narrationTake) generatedAudio.narrationTake=mix.narrationTake;
   return generatedAudio;
 }
 
@@ -841,6 +853,7 @@ async function prepareEditedProject(project,work,emit,signal) {
       assets={...assets,generatedAudio:generatedAudioRecord(mix),narrationPath:mix.voiceover?.file};
     } else {
       mix=await createMix(candidate,assets,editWork,options);
+      assets.fieldShort=mix.fieldShort;
     }
     signal.throwIfAborted();
     const preview='preview-'+revision+'.m4a';
@@ -912,6 +925,7 @@ async function processJobs() {
           await recordLearning(project,{...evidence,status:'prepared',qa:{status:'pending'}});
           signal.throwIfAborted();
           Object.assign(project,revised,{progress:project.progress});
+          delete project.draft;
         } else if (job.action === 'swap') {
           emit(25,'Replacing the selected visual');
           const assets=replacePreparedVisual(project,project.pendingSourceReplacement??{});
@@ -919,10 +933,13 @@ async function processJobs() {
           const thumbnailUrl=await thumbnail({...project,assets,seo},work);
           signal.throwIfAborted();
           Object.assign(project,{assets,seo,thumbnailUrl});
+          delete project.draft;
           delete project.pendingSourceReplacement;
         } else if(job.action==='draft') {
+          verifyKnownSourceRights(project);
           project.draft=await exportDraft(project,emit,signal);
         } else if(job.action==='variant') {
+          verifyKnownSourceRights(project);
           const file=await projectDownload(project.id,'video',project.export.sha256);
           project.variant=await exportVariant(project,file,emit,signal);
         } else if(['storyboard','mix'].includes(job.action)) {
@@ -932,6 +949,7 @@ async function processJobs() {
           if(project.automaticUpload?.state==='queued') project.automaticUpload=null;
           delete project.pendingEdit;
         } else {
+          verifyKnownSourceRights(project);
           if(project.productionMode===WILDLIFE_YOUTUBE && project.assets.generatedPlan && project.assets.sourceGap) {
             throw new Error('This older project has no verified source footage or field recording. Prepare it again before rendering.');
           }

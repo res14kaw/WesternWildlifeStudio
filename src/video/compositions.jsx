@@ -6,6 +6,7 @@ import {
 } from './visuals.jsx';
 import {GeneratedVideo, hasGeneratedScenes} from './generated.jsx';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,UNIVERSAL_FPS,VISUAL_LOOP_SECONDS} from '../lib/scene-timing.mjs';
+import {fieldShortCuts} from '../lib/field-short.mjs';
 
 export const FPS = STUDIO_FPS;
 export const BROADCAST_FPS = UNIVERSAL_FPS;
@@ -211,6 +212,7 @@ function ShortCopy({project, assets, visual, frame, durationInFrames, fps}) {
 }
 
 export function WildlifeShort({project, assets, playAudio = true}) {
+  if (assets?.fieldShort?.version===1) return <SoundFirstShort project={project} assets={assets} playAudio={playAudio}/>;
   if (!hasGeneratedScenes(assets)) return <FieldShort project={project} assets={assets} playAudio={playAudio} />;
   return (
     <>
@@ -218,6 +220,48 @@ export function WildlifeShort({project, assets, playAudio = true}) {
       {playAudio && assets?.mixUrl && <Html5Audio src={publicUrl(assets.mixUrl)} />}
     </>
   );
+}
+
+function SoundFirstShort({project,assets,playAudio}) {
+  const frame=useCurrentFrame();
+  const {fps,durationInFrames}=useVideoConfig();
+  const seconds=frame/fps;
+  const timing=assets.fieldShort;
+  const reel=useMemo(()=>visualReel(assets),[assets]);
+  const cuts=fieldShortCuts(durationInFrames/fps,timing);
+  const index=Math.max(0,cuts.findIndex(cut=>cut>seconds)-1);
+  const span=cuts[index+1]-cuts[index];
+  const preferred=reel[index%reel.length];
+  const visual=preferred?.isClip&&clipWindow(preferred.asset).seconds<span+.12
+    ? reel.find(({isClip})=>!isClip)??preferred
+    : preferred;
+  const source=clipWindow(visual?.asset);
+  const sourceRate=visual?.isClip?Math.min(1,(source.seconds-.08)/span):1;
+  const phase=Math.max(0,Math.min(1,(seconds-cuts[index])/span));
+  const title=project.species?.common??project.subject;
+  const showClue=seconds>=timing.callDurationSeconds+.18&&seconds<cuts[1]+2.4;
+  const showTitle=seconds<timing.callDurationSeconds+.2;
+  const showReplay=timing.replayAtSeconds!==null&&seconds>=timing.replayAtSeconds&&seconds<timing.replayAtSeconds+2.4;
+  const picturePlace=locationName(visual?.asset?.location);
+  const recordingPlace=locationName(assets.call?.location);
+  const channel=project.watermark||'Wild Calls of North America';
+  return <AbsoluteFill style={{backgroundColor:colors.deep,overflow:'hidden'}}>
+    {visual&&<CinematicMedia key={index} {...visual} startFrame={Math.round(cuts[index]*fps)} playbackRate={sourceRate}
+      scale={visual.isClip?1.015:1.035+.055*phase} trimBefore={Math.floor(fps*source.start)} portrait/>}
+    <AbsoluteFill style={{background:'linear-gradient(180deg,#11231aaa 0,transparent 17%,transparent 62%,#07150eed 100%)'}}/>
+    <div style={{position:'absolute',left:76,top:115}}><BrandMark size={40} name={channel} initial={channel[0]}/></div>
+    <div style={{position:'absolute',left:76,right:165,bottom:282,fontFamily:sans,color:colors.cream}}>
+      {showTitle&&<><Eyebrow fontSize={22}>Field recording</Eyebrow>
+        <div style={{fontSize:title.length>22?76:92,lineHeight:.96,fontWeight:780,letterSpacing:'-.045em',textWrap:'balance',marginTop:16}}>{title}</div></>}
+      {showClue&&<div style={{fontSize:52,lineHeight:1.11,fontWeight:650,maxWidth:630,textWrap:'balance'}}>{timing.clue}</div>}
+      {showReplay&&<Eyebrow fontSize={25}>Hear that call again</Eyebrow>}
+    </div>
+    <div style={{position:'absolute',left:76,right:172,bottom:171,color:colors.soft,fontFamily:sans,fontSize:30,lineHeight:1.22}}>
+      <div>{recordingPlace?`Field audio · ${recordingPlace}`:'Field audio · Location unlisted'}</div>
+      {visual&&<div>{visual.isClip?'Separate footage':'Separate photograph'}{picturePlace?' · '+picturePlace:''}</div>}
+    </div>
+    {playAudio&&assets.mixUrl&&<Html5Audio src={publicUrl(assets.mixUrl)}/>}
+  </AbsoluteFill>;
 }
 
 function FieldShort({project, assets, playAudio}) {

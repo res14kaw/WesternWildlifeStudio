@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {isMaleDeerSubject} from './production-mode.mjs';
 import {freeStoryboard} from './prompt-providers.mjs';
+import {framesPerSecond} from './scene-timing.mjs';
 import {referenceGuide,researchStory,storyChapters} from './story-research.mjs';
 
 const styles = ['editorial', 'explanatory', 'cinematic', 'archival'];
@@ -97,27 +98,35 @@ function airplaneGuide() {
 }
 
 function airplaneGlide(seconds) {
-  const concise=seconds<=18;
   const compact=seconds>=16&&seconds<=24;
-  const launch=scene('Same paper, different flight','Same paper, same height. Why does one glide?',
-    'Paper plane and loose flat sheet released side by side from the same height','opening');
+  const withPayoff=seconds>=22&&seconds<=24;
+  const concise=seconds<22;
+  const launch=scene('Same paper, different flight',concise?'Same paper. One drops. One glides.':
+    'Same paper, same height. Watch which one stays up.',
+    'Simultaneous release of a loose flat sheet and a folded paper plane in split view','opening');
   const airflow=scene('Air moves past the wings','Give it a gentle toss. Air rushes past the wings.',
     'Paper airplane tracked in close profile, with airflow bending below its wings','diagram',['Airflow']);
-  const lift=scene('Lift and weight',concise?'The wings push air down. The air lifts them.':
-    'The wings push air down. The air pushes back up, lifting the plane.',
-    'Airplane profile with lift arrow up and weight arrow down','diagram',['Lift','Weight']);
-  const descent=scene('A shallow descent',concise?'Gravity pulls it down as it moves forward.':
-    'Look at its path. It drops a little as it moves forward.',
-    'Paper plane descending gradually along a curved flight path','timeline');
+  const lift=scene('Lift and weight',concise?'The wings push air down. The air pushes up.':
+    'Look at the wings. They push air down, and the air pushes back up.',
+    'Tight profile of a folded wing, with bent airflow and the opposing lift and weight arrows','diagram',['Lift','Weight']);
+  const descent=scene('A shallow descent',concise?'It keeps moving forward as it drops.':
+    'It’s still falling, just slowly enough to travel across the room.',
+    'Paper plane in a tracked side view leaving a shallow curved flight path','timeline');
   const compare=scene('Try two tosses','Try one gentle, level toss, then tilt the nose up and see what changes.',
     'Two trajectories from the same release point, a level toss and a steep toss','comparison',['Level','Steep']);
-  const landing=scene('Try a level toss',concise?'Try a gentle, level toss. Watch how slowly it drops.':
-    'Give yours a gentle, level toss. See how far it goes before landing.',
-    'The paper airplane comes to rest after a gentle, level toss and a smooth glide','summary');
-  const actions=compact?{launch,lift,descent,landing}:{launch,airflow,lift,descent,compare,landing};
-  const camera={launch:'hold',airflow:'push-in',lift:'hold',descent:'pan-right',compare:'hold',landing:'pull-back'};
+  const landing=scene('Try a level toss',concise?'Try a gentle, level toss. See where yours lands.':
+    withPayoff?'Give yours a gentle, level toss. Watch its nose dip as it slows.':
+      'Give yours a gentle, level toss. See how far it goes before landing.',
+    'Wide view of the paper airplane settling and coming to rest over the floor','summary');
+  const payoff=scene('Check where it landed','Mark where you let go, then where it stops. How far did yours go?',
+    'Overhead view of a landed paper glider and a line between the release and landing marks','summary');
+  const actions=withPayoff?{launch,lift,descent,landing,payoff}:compact?{launch,lift,descent,landing}:
+    {launch,airflow,lift,descent,compare,landing};
+  const camera={launch:'hold',airflow:'push-in',lift:'hold',descent:'pan-right',compare:'hold',landing:'pull-back',payoff:'hold'};
+  const holds=withPayoff?{launch:3.5,lift:5.5,descent:4.1,landing:5.4,payoff:5.5}:{launch:3.2,lift:4.3,descent:3.3,landing:5.2};
   return {title:'How a Paper Airplane Glides',style:'explanatory',fictional:false,provider:'local',sequenceStyle:'paper-glide',
     scenes:Object.entries(actions).map(([visualAction,shot])=>({...shot,visualAction,cameraMotion:camera[visualAction],
+      ...(compact?{actionHold:holds[visualAction]}:{}),
       transitionType:'cut',sfxCue:'none',musicMood:'warm'}))};
 }
 
@@ -460,12 +469,14 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
   const legacyDeer=isMaleDeerSubject(project.prompt)&&seconds===42;
   const shortHunt=dense45SecondCut&&seconds===45;
   const maxSceneSeconds=shortHunt?5:6;
-  const compactPaperGuide=plan.sequenceStyle==='paper-glide'&&seconds>=16&&seconds<=24;
-  const authoredCuts=plan.researchChapters?0:compactPaperGuide?plan.scenes.length:Math.min(plan.scenes.length,Math.round(seconds/5));
+  const actionLed=!plan.fictional&&!researchChapters&&seconds>=12&&seconds<=60&&plan.scenes.length>=3&&
+    plan.scenes.every(scene=>Number.isFinite(scene.actionHold)&&scene.actionHold>0);
+  const authoredCuts=plan.researchChapters?0:Math.min(plan.scenes.length,Math.round(seconds/5));
   const minCuts=Math.ceil(seconds/maxSceneSeconds);
   const maxCuts=Math.min(400,Math.floor(seconds/4));
-  if(minCuts>maxCuts) throw new Error(`Choose a duration that fits 4–${maxSceneSeconds} second scenes.`);
-  const count=Math.max(minCuts,Math.min(maxCuts,Math.max(authoredCuts,Math.round(seconds/(shortHunt?4.5:legacyDeer?4.4:5.8)))));
+  if(!actionLed&&minCuts>maxCuts) throw new Error(`Choose a duration that fits 4–${maxSceneSeconds} second scenes.`);
+  const count=actionLed?plan.scenes.length:
+    Math.max(minCuts,Math.min(maxCuts,Math.max(authoredCuts,Math.round(seconds/(shortHunt?4.5:legacyDeer?4.4:5.8)))));
   const genre=projectGenre(project,plan);
   const seed=createHash('sha256').update(project.id||project.prompt).digest().readUInt32LE();
   const subject=text(project.primarySubject||project.subject||plan.title,78);
@@ -480,9 +491,14 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
     return scenes;
   });
   const chapterPlan=[];
+  const fps=framesPerSecond(project);
+  const actionTotal=actionLed?sections.reduce((total,anchor)=>total+anchor.actionHold,0):0;
+  let elapsedWeight=0;
   const scenes=sections.map((anchor,index)=>{
-    const startSeconds=Math.round(index*seconds/count);
-    const durationSeconds=Math.round((index+1)*seconds/count)-startSeconds;
+    const startSeconds=actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round(index*seconds/count);
+    if(actionLed) elapsedWeight+=anchor.actionHold;
+    const endSeconds=actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round((index+1)*seconds/count);
+    const durationSeconds=endSeconds-startSeconds;
     const chapterStart=anchor.chapterId!==sections[index-1]?.chapterId;
     if(chapterStart) chapterPlan.push({chapterId:anchor.chapterId,title:anchor.chapterTitle,startSeconds,durationSeconds:0});
     chapterPlan.at(-1).durationSeconds+=durationSeconds;
@@ -513,7 +529,7 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes) {
     };
   });
   return {...visiblePlan,genre,theme:projectLook(genre,seed,avoidThemes),chapters:chapterPlan,scenes,
-    pacing:{minSceneSeconds:4,maxSceneSeconds,hookSceneId:scenes[0].sceneId},
+    pacing:{...(actionLed?{mode:'action'}:{minSceneSeconds:4,maxSceneSeconds}),hookSceneId:scenes[0].sceneId},
   };
 }
 

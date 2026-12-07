@@ -337,25 +337,29 @@ function ProjectProgress({project,busy,onRetry,onAction}) {
 
 function ReviewExports({project,busy,canRender,finished,onAction}) {
   const [startSeconds,setStartSeconds]=useState('0');
-  return <div className="project-sources preview-exports">
-    {canRender&&<button className="subbutton" type="button" disabled={busy} onClick={()=>onAction('draft')}>Render 540p draft</button>}
+  return <section className="project-sources preview-exports" aria-label={canRender?'Rough cut':'Alternate formats'}>
+    {canRender&&<>
+      <h2>Rough cut</h2>
+      <p className="muted">Play the opening with sound. Check that the first shot draws you in and the picture matches what you hear.</p>
+      {!project.draft&&<button className="subbutton" type="button" disabled={busy} onClick={()=>onAction('draft')}>Render 540p draft</button>}
+    </>}
     {finished&&<form className="creation-options" onSubmit={event=>{event.preventDefault();onAction('variant',{startSeconds:Number(startSeconds)});}}>
       {project.format==='long'&&<label>Portrait excerpt starts at (seconds)
         <input type="number" required min="0" max={Math.max(0,project.durationSeconds-1)} step="0.1" value={startSeconds} onChange={event=>setStartSeconds(event.target.value)}/>
       </label>}
       <button className="subbutton" type="submit" disabled={busy}>{project.format==='long'?'Create 9:16 excerpt':'Create 16:9 edition'}</button>
     </form>}
-    {[['draft','Draft'],['variant','Alternate format']].map(([key,label])=>{
+    {(finished?[['draft','Draft'],['variant','Alternate format']]:[['draft','Draft']]).map(([key,label])=>{
       const media=project[key];
       if(!media) return null;
-      return <details key={media.sha256}>
+      return <details key={media.sha256} open={canRender||undefined}>
         <summary>{label} · {formatClock(media.seconds)} · {media.width}×{media.height}</summary>
         <video controls playsInline preload="metadata" src={media.url} aria-label={label}/>
         <a className="subbutton" href={media.url} download={key+'.mp4'}>Save MP4</a>
         {media.subtitlesUrl&&<a className="subbutton" href={media.subtitlesUrl} download="subtitles.srt">Save subtitles</a>}
       </details>;
     })}
-  </div>;
+  </section>;
 }
 
 function SceneNarration({project,library,busy,onSave}) {
@@ -702,8 +706,8 @@ export default function Studio() {
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
             <ProjectProgress project={project} busy={busy} onAction={action} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
+            {canRender&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
             {canRender && <div className="workflow-actions">
-              <p className="muted" role="status">Preview ready. Play the picture and sound below, then render the final MP4.</p>
               <button type="button" className="button-primary workflow-primary" data-testid="render-final" disabled={busy}
                 onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final MP4</button>
             </div>}
@@ -736,7 +740,7 @@ export default function Studio() {
             {canRender&&<ProjectMix project={project} library={snapshot.ownedMedia} busy={busy} onSave={data=>action('mix',data)}/>}
             {canRender&&<SceneNarration key={project.id+':'+project.storyboard?.revision} project={project} library={snapshot.ownedMedia} busy={busy}
               onSave={data=>action('owned-narration',data)}/>}
-            {(canRender||finished)&&<ReviewExports key={project.id} project={project} busy={busy} canRender={canRender} finished={finished} onAction={action}/>}
+            {finished&&<ReviewExports key={project.id} project={project} busy={busy} finished onAction={action}/>}
             {canRender&&(!project.offline||reviewingKidsStory)&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
               onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}

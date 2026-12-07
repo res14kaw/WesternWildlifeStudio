@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {directedNarrationCuts,planNarrationTimeline} from '../src/lib/broadcast-timing.mjs';
 import {createCreativePlan} from '../src/lib/creative-plan.mjs';
 import {parsePrompt} from '../src/lib/wildlife.mjs';
 import {parseOpenIntent} from '../src/lib/universal-intent.mjs';
@@ -54,14 +55,32 @@ test('16- and 24-second flight explainers leave real time to show each spoken po
     const project=parseOpenIntent(`Make a ${seconds}-second 1080p 30fps landscape explainer on how a paper airplane glides`);
     const plan=await createCreativePlan({...project,sourceMode:'illustrated'},{useOllama:false,useResearch:false});
     assert.equal(plan.sequenceStyle,'paper-glide');
-    assert.deepEqual(plan.scenes.map(scene=>scene.visualAction),['launch','lift','descent','landing']);
-    assert.deepEqual(plan.scenes.map(scene=>scene.durationSeconds),Array(4).fill(seconds/4));
-    assert.ok(plan.scenes.every(scene=>scene.narrationText.split(/\s+/u).length<=seconds*0.64&&
+    assert.equal(plan.pacing.mode,'action');
+    assert.deepEqual(plan.scenes.map(scene=>scene.visualAction),seconds===16?['launch','lift','descent','landing']:
+      ['launch','lift','descent','landing','payoff']);
+    const fallback=planNarrationTimeline(project,plan.scenes,30,null,plan.pacing);
+    assert.deepEqual(fallback.slots.map(({startFrame,endFrame})=>endFrame-startFrame),
+      seconds===16?[96,129,99,156]:[105,165,123,162,165]);
+    assert.ok(plan.scenes.every(scene=>scene.narrationText.split(/\s+/u).length<=scene.durationSeconds*3&&
       scene.sfxCue==='none'&&scene.transitionType==='cut'));
-    assert.match(plan.scenes[0].narrationText,/why does one glide\?/i);
-    assert.match(plan.scenes[1].narrationText,/wings push air down/i);
-    assert.match(plan.scenes.at(-1).narrationText,/gentle.+toss/i);
+    assert.match(plan.scenes[0].visual,/simultaneous release.+split view/i);
+    assert.match(plan.scenes[1].narrationText,/push air down/i);
+    assert.match(plan.scenes.find(scene=>scene.visualAction==='landing').narrationText,/gentle.+toss.+watch|gentle.+toss.+see/i);
+    if(seconds===24) assert.match(plan.scenes.at(-1).visual,/overhead.+release and landing marks/i);
   }
+});
+
+test('action cuts follow measured speech without dropping or extending frames',async()=>{
+  const project=parseOpenIntent('Make a 24-second 1080p 30fps landscape explainer on how a paper airplane glides');
+  const plan=await createCreativePlan(project,{useOllama:false,useResearch:false});
+  const timings=[{voiceStartMs:150,voiceDurationMs:2500},{voiceStartMs:3000,voiceDurationMs:3800},
+    {voiceStartMs:7100,voiceDurationMs:4140},{voiceStartMs:11400,voiceDurationMs:4000},{voiceStartMs:16000,voiceDurationMs:4300}];
+  assert.deepEqual(directedNarrationCuts(project,plan,timings),[
+    {startFrame:0,endFrame:86},{startFrame:86,endFrame:209},{startFrame:209,endFrame:338},{startFrame:338,endFrame:476},
+    {startFrame:476,endFrame:720},
+  ]);
+  assert.throws(()=>directedNarrationCuts(project,plan,[{...timings[0],voiceDurationMs:3200},...timings.slice(1)]),/measured narration/i);
+  assert.throws(()=>directedNarrationCuts(project,plan,[...timings.slice(0,-1),{...timings.at(-1),voiceDurationMs:13000}]),/measured narration/i);
 });
 
 test('the fallback preserves the actual premise and sequences supplied steps', async () => {
@@ -153,8 +172,8 @@ test('microbeat plans cover the entire short and landscape timeline with a disti
       assert.ok(plan.scenes.some(scene=>scene.narrationText===''),'the editor preserves deliberate visual beats');
     }
     if(prompt.includes('airplane')){
-      assert.match(plan.scenes[0].visual,/plane and loose flat sheet/);
-      assert.match(plan.scenes.find(scene=>scene.heading==='Lift and weight').visual,/lift arrow up and weight arrow down/);
+      assert.match(plan.scenes[0].visual,/release.+loose flat sheet.+folded paper plane/i);
+      assert.match(plan.scenes.find(scene=>scene.heading==='Lift and weight').visual,/opposing lift and weight arrows/i);
       assert.doesNotMatch(plan.scenes.at(-1).visual,/folding|center crease/i);
     }
   }

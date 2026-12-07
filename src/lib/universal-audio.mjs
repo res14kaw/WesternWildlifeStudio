@@ -62,11 +62,8 @@ export function localNarrationRuntime() {
 async function neuralSpeech(cues,work,preset,provider,runtime) {
   const edge=provider==='edge-tts';
   const name=edge?'edge':'kokoro';
-  const learned=preset.provider===provider&&
-    (edge?/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/:/^[ab][fm]_[a-z]+$/).test(preset.voiceName);
-  const voice=edge
-    ?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge)
-    :process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
+  const learned=edge&&preset.provider===provider&&/^[a-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z]+Neural$/.test(preset.voiceName);
+  const voice=edge?process.env.WWS_EDGE_VOICE||(learned?preset.voiceName:preset.edge):kokoroVoice(preset);
   const manifest=path.join(work,name+'-narration.json');
   const chapters=edge&&cues.some(cue=>cue.chapterId)?cues.map(cue=>cue.chapterId??null):undefined;
   await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,
@@ -112,6 +109,48 @@ async function neuralSpeech(cues,work,preset,provider,runtime) {
     return {problem:error.code==='ENOENT'?'Python speech helper is unavailable':
       error.code===78?'Local neural voice is not installed.':
         runtime?'The local neural runtime or model did not pass its speech check.':'Speech synthesis did not complete.'};
+  }
+}
+
+function kokoroVoice(preset) {
+  const learned=preset.provider==='kokoro'&&/^[ab][fm]_[a-z]+$/.test(preset.voiceName);
+  return process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
+}
+
+export async function synthesizeDirectedNarration(cues,work,preset,budgetMs) {
+  const runtime=localNarrationRuntime();
+  if(!runtime) return {reason:'The local Kokoro ONNX voice runtime was unavailable.'};
+  const voice=kokoroVoice(preset);
+  const manifest=path.join(work,'kokoro-take.json');
+  const take={index:'directed',destination:path.join(work,'kokoro-take.wav')};
+  try {
+    await rm(take.destination,{force:true});
+    await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,modelHome:runtime.modelHome,
+      scenes:cues.map(({text})=>text),directedBudgetMs:Math.floor(budgetMs)}),'utf8');
+    const {stdout}=await execute(runtime.python,[programFile('scripts','kokoro_narration.py'),manifest],{
+      windowsHide:true,timeout:65000,maxBuffer:128*1024,
+    });
+    const {sampleRate,samples,spans}=JSON.parse(stdout);
+    if(sampleRate!==24000||!Number.isSafeInteger(samples)||samples<=0||samples*1000>budgetMs*sampleRate||
+       !Array.isArray(spans)||spans.length!==cues.length) {
+      return {reason:'The timed take did not match its audio or script.'};
+    }
+    await normalizedSpeech(take,work);
+    const pcm=await readFile(take.pcm);
+    const bytesPerModelSample=speechRate/sampleRate*2;
+    if(pcm.length!==samples*bytesPerModelSample) return {reason:'The take length changed during audio verification.'};
+    let previousEnd=0;
+    for(const {startSample,endSample} of spans) {
+      if(!Number.isSafeInteger(startSample)||!Number.isSafeInteger(endSample)||startSample<previousEnd||
+         endSample<=startSample||endSample>samples) return {reason:'The voice scene timings overlapped or were incomplete.'};
+      inspectSpeechPcm(pcm.subarray(startSample*bytesPerModelSample,endSample*bytesPerModelSample));
+      previousEnd=endSample;
+    }
+    return {take,spans,sampleRate,voiceProvider:'kokoro',voiceName:voice,rate:preset.rate,pitch:0};
+  } catch(error) {
+    return {reason:error.code===79?'The whole narration take exceeded the selected runtime at its intended rate.':
+      error.code===80?'The local voice runtime could not confirm the take’s scene boundaries.':
+        'The local directed take could not pass the speech and timing checks.'};
   }
 }
 
@@ -420,7 +459,6 @@ const soundCues = [
 ];
 const babyAudioPage = 'https://commons.wikimedia.org/wiki/File:Gabbling_baby_2_months_old.ogg';
 const gorillaPaper = 'https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0144197';
-const eagleLibrary = 'https://www.nps.gov/yell/learn/photosmultimedia/';
 const subjectRecordings = [
   {
     matches:(subject)=>infant.test(subject) && infantCoo.test(subject) && !otherAnimal.test(subject),
@@ -453,15 +491,6 @@ const subjectRecordings = [
     matches:(subject)=>eagle.test(subject), subject:eagle, sound:featuredSound,
     query:'eagle call field recording', alternate:'eagle vocalizations',
     reject:/\b(?:hawk|red-tailed|imitation|mimic)\b/i,
-    referenceExcluded:/\b(?:golden|harpy|steppe|martial|verreaux|booted|crowned|philippine|white[ -]tailed|stellers?)\b/i,
-    reference:{
-      ...nps(eagleLibrary+'sounds-goldeneagle.htm',
-        'https://www.nps.gov/nps-audiovideo/legacy/mp3/imr/avElement/yell-YELLBAEA20160912T07ms.mp3',
-        'Bald eagle calls in rain', 'Peale Island, Yellowstone National Park',
-        'Jennifer Jerrett / National Park Service and MSU Acoustic Atlas'),
-      licenseUrl:eagleLibrary+'soundlibrary.htm',
-      expectedHash:'048bac8d4534bed4dc7111e2a9a266bce5f6e7cce7cfaf1afba9ae83c32aad2e',
-    },
   },
 ];
 

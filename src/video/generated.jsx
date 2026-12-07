@@ -380,9 +380,9 @@ function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,t
   const paperGlide=usesPaperGlide(scene,asset);
   const motionPhase=Array.isArray(scene.actionProgress)&&scene.actionProgress.length===2
     ?interpolate(phase,[0,1],scene.actionProgress):phase;
-  const heading=thumbnail?project.coverTitle||title:chapterCard?chapterTitle:null;
+  const heading=thumbnail?project.coverTitle||title:chapterCard&&!paperGlide?chapterTitle:null;
   const coverInset=project.coverSide==='right'?'27% 5% 10% 57%':'29% 42% 10% 5%';
-  const photoNote=paperGlide?(chapterCard?'Illustrated demonstration':null):
+  const photoNote=paperGlide?null:
     contextual||asset?.generatedProvider||chapterCard?shotLabel(shot):null;
   const safe=portrait?76:thumbnail?64:105;
   const fact=contextual||scene.calloutBadge?'':String(scene.factCallout??scene.fact??'').trim().slice(0,110);

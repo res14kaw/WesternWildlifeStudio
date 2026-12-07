@@ -20,6 +20,14 @@ MODEL_HASH = "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c"
 VOICES_HASH = "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
 
 
+class DirectedTakeUnavailable(ValueError):
+    """The runtime did not provide exact, verifiable scene offsets."""
+
+
+class DirectedTakeTooLong(ValueError):
+    """The complete take did not fit at its natural rate."""
+
+
 def validate_script(voice: str, scenes: list[str], rate: int) -> None:
     if not re.fullmatch(r"[ab][fm]_[a-z]+", voice):
         raise ValueError("Invalid Kokoro voice.")
@@ -39,8 +47,66 @@ def verify_model(path: Path, expected: str) -> Path:
     return file
 
 
-def synthesize_onnx(directory: Path, voice: str, scenes: list[str], rate: int, model_home: Path):
+def write_onnx_audio(file: Path, audio, sample_rate: int) -> None:
     import numpy as np
+
+    if (
+        sample_rate != SAMPLE_RATE
+        or len(audio) < SAMPLE_RATE * 0.15
+        or not np.isfinite(audio).all()
+    ):
+        raise ValueError("Kokoro returned invalid spoken audio.")
+    with wave.open(str(file), "wb") as output:
+        output.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+        output.writeframes(np.round(audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+
+
+def synthesize_directed(
+    engine, directory: Path, voice: str, scenes: list[str], rate: int, language: str, budget: int
+) -> dict:
+    if type(budget) is not int or not 1200 <= budget <= 60_000 or not 2 <= len(scenes) <= 8:
+        raise DirectedTakeUnavailable("Invalid directed narration window.")
+    if not engine.has_timings:
+        raise DirectedTakeUnavailable("Kokoro did not expose a duration output.")
+    # Keep a checked mapping to scene text without resynthesizing or cutting the waveform.
+    # The ONNX pass receives every phoneme, including the punctuation and pauses, together.
+    parts = [engine.tokenizer.phonemize(text, language) for text in scenes]
+    joined = " ".join(parts)
+    if any(not part for part in parts) or len(joined) > 1200:
+        raise DirectedTakeUnavailable("The directed script cannot be mapped to timed phonemes.")
+    try:
+        audio, sample_rate, timed = engine.create_timed(
+            joined, voice=voice, speed=1 + rate / 100, is_phonemes=True, continuous=True
+        )
+    except ValueError as error:
+        raise DirectedTakeUnavailable("The local engine could not provide a timed take.") from error
+    if len(timed) != len(joined) or "".join(item.phoneme for item in timed) != joined:
+        raise DirectedTakeUnavailable("The ONNX timing tokens do not match the spoken plan.")
+    if len(audio) * 1000 > budget * SAMPLE_RATE:
+        raise DirectedTakeTooLong("The complete take exceeds its natural-speed budget.")
+    spans = []
+    cursor = 0
+    previous_end = 0
+    for part in parts:
+        start = round(timed[cursor].start * SAMPLE_RATE)
+        end = round(timed[cursor + len(part) - 1].end * SAMPLE_RATE)
+        if not previous_end <= start < end <= len(audio):
+            raise DirectedTakeUnavailable("The ONNX scene timings do not match the rendered PCM.")
+        spans.append({"startSample": start, "endSample": end})
+        previous_end = end
+        cursor += len(part) + 1
+    write_onnx_audio(directory / "kokoro-take.wav", audio, sample_rate)
+    return {"sampleRate": sample_rate, "samples": len(audio), "spans": spans}
+
+
+def synthesize_onnx(
+    directory: Path,
+    voice: str,
+    scenes: list[str],
+    rate: int,
+    model_home: Path,
+    directed_budget_ms: int | None = None,
+):
     import onnxruntime as ort
     from kokoro_onnx import Kokoro
 
@@ -54,6 +120,10 @@ def synthesize_onnx(directory: Path, voice: str, scenes: list[str], rate: int, m
     )
     engine = Kokoro.from_session(session, voices_path=str(voices))
     language = "en-gb" if voice.startswith("b") else "en-us"
+    if directed_budget_ms is not None:
+        return synthesize_directed(
+            engine, directory, voice, scenes, rate, language, directed_budget_ms
+        )
     for index, phrase in enumerate(scenes):
         audio, sample_rate = engine.create(
             phrase,
@@ -63,15 +133,7 @@ def synthesize_onnx(directory: Path, voice: str, scenes: list[str], rate: int, m
             sentence_pause=0.19,
             clause_pause=0.09,
         )
-        if (
-            sample_rate != SAMPLE_RATE
-            or len(audio) < SAMPLE_RATE * 0.15
-            or not np.isfinite(audio).all()
-        ):
-            raise ValueError("Kokoro returned invalid spoken audio.")
-        with wave.open(str(directory / f"kokoro-{index}.wav"), "wb") as output:
-            output.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-            output.writeframes(np.round(audio.clip(-1, 1) * 32767).astype("<i2").tobytes())
+        write_onnx_audio(directory / f"kokoro-{index}.wav", audio, sample_rate)
     # The ONNX model reports phonemes. Let Studio label word timing as estimated unless its
     # optional local aligner confirms the words.
     return [[] for _ in scenes]
@@ -132,7 +194,12 @@ def main() -> int:
         with redirect_stdout(sys.stderr):
             if config.get("modelHome"):
                 words = synthesize_onnx(
-                    manifest.parent, voice, scenes, rate, Path(config["modelHome"])
+                    manifest.parent,
+                    voice,
+                    scenes,
+                    rate,
+                    Path(config["modelHome"]),
+                    config.get("directedBudgetMs"),
                 )
             else:
                 # Misaki may fetch a pronunciation model when one is missing.
@@ -140,6 +207,10 @@ def main() -> int:
                     if importlib.util.find_spec(package) is None:
                         return 78
                 words = synthesize(manifest.parent, voice, scenes, rate)
+    except DirectedTakeTooLong:
+        return 79
+    except DirectedTakeUnavailable:
+        return 80
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, IndexError):
         print("Cached Kokoro narration unavailable.", file=sys.stderr)
         return 1

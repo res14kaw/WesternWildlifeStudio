@@ -93,12 +93,13 @@ function editorialShapes(scene,project,palette,seed) {
   return `${art}${text(555,710,phrase,{size:30,fill:palette.soft})}`;
 }
 
-const paperGlideActions=new Set(['launch','airflow','lift','descent','compare','landing']);
+const paperGlideActions=new Set(['launch','airflow','lift','descent','compare','landing','payoff']);
 
 function paperGlider(project,scene) {
   if(!paperGlideActions.has(scene.visualAction)) return null;
   const width=1920,height=1080;
-  const tone={launch:'#fff6df',airflow:'#ebf6ed',lift:'#f7efe0',descent:'#f7f3dd',compare:'#edf3e1',landing:'#fff3da'}[scene.visualAction];
+  const tone={launch:'#fff6df',airflow:'#ebf6ed',lift:'#f7efe0',descent:'#f7f3dd',compare:'#edf3e1',landing:'#fff3da',
+    payoff:'#faf2d9'}[scene.visualAction];
   const crease=createHash('sha256').update(String(scene.sceneId)).digest().readUInt16LE()/65535;
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 800 460" preserveAspectRatio="none">
     <path d="M58 206L747 48L480 406L368 287L276 353L283 263Z" fill="${tone}" stroke="#8b8773" stroke-width="5" stroke-linejoin="round"/>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {discoverUniversalAudio} from '../src/lib/universal-audio.mjs';
+import {isNoncommercialBaldEagleTrack} from '../src/lib/asset-engine.mjs';
 
 test('universal production bypasses recorded sound searches and ambient fallbacks', async()=>{
   const result=await discoverUniversalAudio({productionMode:'universal_studio',prompt:'funny babies laughing'}, {}, {
@@ -26,11 +27,10 @@ function discovery({responses = {}, validate = candidates => candidates.slice(0,
   };
 }
 
-test('baby cooing, gorillas and eagles can resolve verified recordings outside the local roster', async () => {
+test('baby cooing and gorillas can resolve verified recordings outside the local roster', async () => {
   for (const [prompt, subject, provider, description] of [
     ['Make a short of cooing human babies', 'Cooing Human Babies', 'Wikimedia Commons / PDSounds', /infant gabbling/i],
     ['Make a short of gorillas', 'Gorillas', 'PLOS One', /western lowland gorilla singing/i],
-    ['A video short with eagles.', 'Eagles', 'National Park Service', /bald eagle calls in rain/i],
   ]) {
     const {helpers, queries} = discovery();
     const outcome = await discoverUniversalAudio({prompt, subject, primarySubject: subject}, {}, helpers);
@@ -41,6 +41,18 @@ test('baby cooing, gorillas and eagles can resolve verified recordings outside t
     assert.equal(outcome.call, null);
     assert.ok(queries.some(([,query]) => /field recording/.test(query.gsrsearch ?? '')));
   }
+});
+
+test('a broad eagle prompt needs an independently cleared sound instead of the noncommercial Peale Island recording', async()=>{
+  const {helpers}=discovery();
+  const generic=await discoverUniversalAudio({prompt:'A video short with eagles.',subject:'Eagles',primarySubject:'Eagles'}, {}, helpers);
+  assert.equal(generic.call,null);
+  assert.notEqual(generic.ambience.audioRole,'featured');
+  assert.equal(isNoncommercialBaldEagleTrack(generic.ambience),false);
+  await assert.rejects(discoverUniversalAudio({prompt:'A video with real bald eagle calls',subject:'Bald Eagle'}, {}, helpers), /matched the sound/);
+  assert.equal(isNoncommercialBaldEagleTrack({license:'Public domain',sha256:'048bac8d4534bed4dc7111e2a9a266bce5f6e7cce7cfaf1afba9ae83c32aad2e'}),true);
+  assert.equal(isNoncommercialBaldEagleTrack({mediaUrl:'https://upload.wikimedia.org/Yellowstone_sound_library_-_Bald_Eagle_-_002.mp3'}),true);
+  assert.equal(isNoncommercialBaldEagleTrack({license:'CC0 1.0',sha256:'74fac803646982dffbe6e4543c96f25972d06a02beb88e7d508ce96aa996495d'}),false);
 });
 
 test('golden eagle and gorilla chest-beating requests never substitute the references for other calls', async () => {

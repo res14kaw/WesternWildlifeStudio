@@ -32,12 +32,12 @@ function publicDomain(source, mediaUrl, credit, location, extra = {}) {
   return {provider: 'National Park Service', source, mediaUrl, credit, location, license: 'Public domain', licenseUrl: npsRights, ...extra};
 }
 
-const eagleCall = publicDomain(yellowstone + 'sounds-goldeneagle.htm',
-  npsMedia + 'imr/avElement/yell-YELLBAEA20160912T07ms.mp3',
-  'Jennifer Jerrett / NPS & MSU Acoustic Atlas', 'Peale Island, Yellowstone National Park', {
-    offset: 4.08, excerptDuration: 4.8, label: 'Bald eagle calls in rain',
-    expectedHash: '048bac8d4534bed4dc7111e2a9a266bce5f6e7cce7cfaf1afba9ae83c32aad2e',
-  });
+const noncommercialBaldEagleHash = '048bac8d4534bed4dc7111e2a9a266bce5f6e7cce7cfaf1afba9ae83c32aad2e';
+// The Yellowstone page does not list the track license. Its source catalog identifies it as CC BY-NC 4.0.
+export function isNoncommercialBaldEagleTrack(asset) {
+  return [asset?.sha256,asset?.expectedHash].includes(noncommercialBaldEagleHash)||
+    /(?:YELLBAEA20160912T07ms|Yellowstone[_ ]sound[_ ]library[_ ]-[_ ]Bald[_ ]Eagle[_ ]-[_ ]002)\.mp3(?:\?|$)/i.test(asset?.mediaUrl??'');
+}
 const eaglePhotoPage = 'https://www.fws.gov/media/bald-eagle';
 const eaglePhoto = publicDomain(eaglePhotoPage,
   'https://www.fws.gov/sites/default/files/2021-07/Peter%20Pearsall%20%2810%29.jpg',
@@ -117,7 +117,6 @@ const forestWind = {
 
 
 const curatedCalls = new Map([
-  ['haliaeetus leucocephalus', eagleCall],
   [hummingbird, hummingbirdCall],
   ['ursus arctos horribilis', yellowstoneCall('grizzlysounds.htm', 'yell-YELLgrizzlyC20160626SM303143.mp3',
     'Jennifer Jerrett / NPS & MSU Acoustic Atlas', 'Grizzly bear roars near a carcass')],
@@ -770,11 +769,8 @@ async function maybeSeed(source) {
   // Reuse the creator's existing verified source when the original working archive is available.
   const archivePath = process.env.WWS_VERIFIED_MEDIA_DIR;
   if (!archivePath) return null;
-  const asset = source.expectedHash === eaglePhoto.expectedHash ? 'bald-eagle-original.jpg'
-    : source.expectedHash === eagleCall.expectedHash ? 'bald-eagle-original.mp3'
-    : '';
-  if (!asset) return null;
-  const bytes = await readFile(join(archivePath, asset)).catch(() => null);
+  if (source.expectedHash !== eaglePhoto.expectedHash) return null;
+  const bytes = await readFile(join(archivePath, 'bald-eagle-original.jpg')).catch(() => null);
   return bytes && sha256(bytes) === source.expectedHash ? bytes : null;
 }
 
@@ -786,7 +782,7 @@ async function buildAsset(source, kind, context, id) {
     if (!new RegExp('^' + id + '\\.(?:jpg|png|webp|mp3|ogg|flac|wav|m4a|mp4|webm|ogv)$').test(saved.file)) throw new Error('Invalid cache name');
     const info = await stat(path);
     const geometryIsCurrent=!context.broadcast||!broadcastVisualRejection(saved.width,saved.height,context.archivalVisual);
-    if (geometryIsCurrent && info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes &&
+    if (!isNoncommercialBaldEagleTrack(saved) && geometryIsCurrent && info.size >= (context.minimumVisualBytes??0) && info.size === saved.bytes &&
         sha256(await readFile(path)) === saved.sha256) {
       return {...saved,...source,...(context.broadcast?{
         width:saved.width,height:saved.height,duration:saved.duration,bytes:saved.bytes,
@@ -801,6 +797,7 @@ async function buildAsset(source, kind, context, id) {
     context.archiveVisual?maxArchiveVisualBytes:maxMediaBytes);
   if(bytes.length < (context.minimumVisualBytes??0)) throw new Error('The downloaded subject asset is smaller than 20 KB.');
   const digest = sha256(bytes);
+  if (isNoncommercialBaldEagleTrack({sha256:digest})) throw new Error('The Peale Island Bald Eagle recording carries a noncommercial license.');
   if (source.expectedHash && digest !== source.expectedHash) throw new Error('Curated asset no longer matches its verified checksum');
   const file = id + fileExtension(bytes, kind);
   const path = join(context.directory, file);
@@ -834,7 +831,7 @@ async function cacheAsset(source, kind, context) {
 
 async function validateCandidates(candidates, kind, context, wanted) {
   const results = [];
-  const checked = uniqueCandidates(candidates);
+  const checked = uniqueCandidates(candidates.filter(item=>!isNoncommercialBaldEagleTrack(item)));
   for (let index = 0; index < checked.length && results.length < wanted; index += 3) {
     const group = checked.slice(index, index + 3);
     const settled = await Promise.allSettled(group.map((item) => cacheAsset(item, kind, context)));

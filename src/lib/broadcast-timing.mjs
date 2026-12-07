@@ -1,4 +1,4 @@
-import {buildSceneTimings,narrationBudgetMs,sceneWindow,STUDIO_FPS} from './scene-timing.mjs';
+import {buildSceneTimings,framesPerSecond,narrationBudgetMs,sceneWindow,STUDIO_FPS} from './scene-timing.mjs';
 import {isMaleDeerSubject} from './production-mode.mjs';
 
 const voiceLeadMs=75;
@@ -38,6 +38,33 @@ function narrationSlots(seconds,slots,fps) {
   }};
 }
 
+export function directedNarrationCuts(project,plan,timings) {
+  const fps=framesPerSecond(project);
+  const frameCount=Math.round(sceneWindow(project)*fps);
+  if(plan.pacing?.mode!=='action'||timings.length!==plan.scenes.length||timings.length<2||
+    timings.some(({voiceStartMs,voiceDurationMs})=>!Number.isFinite(voiceStartMs)||voiceStartMs<0||
+       !Number.isFinite(voiceDurationMs)||voiceDurationMs<=0)) {
+    throw new RangeError('Action cuts require one measured spoken range per scene.');
+  }
+  const atFrame=milliseconds=>milliseconds*fps/1000;
+  let startFrame=0;
+  return timings.map(({voiceStartMs,voiceDurationMs},index)=>{
+    const speechEnd=voiceStartMs+voiceDurationMs;
+    const next=timings[index+1];
+    // With a sub-frame pause, round both marks consistently. Longer pauses allow the new picture to lead the next line.
+    const afterSpeech=Math.round(atFrame(speechEnd));
+    const nextOnset=next?Math.round(atFrame(next.voiceStartMs)):frameCount;
+    const preferred=next?Math.round(atFrame(next.voiceStartMs-140)):frameCount;
+    const endFrame=Math.max(afterSpeech,Math.min(nextOnset,preferred));
+    if((next&&speechEnd>next.voiceStartMs)||afterSpeech>nextOnset||endFrame<=startFrame||endFrame>frameCount) {
+      throw new RangeError(`The measured narration cannot fit action cut ${index+1} at the requested duration.`);
+    }
+    const cut={startFrame,endFrame};
+    startFrame=endFrame;
+    return cut;
+  });
+}
+
 export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
   const seconds=sceneWindow(project);
   if(project.productionMode==='universal_studio'&&scenes.some(scene=>scene.editorDurationFrames!==undefined)) {
@@ -61,8 +88,9 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
     }};
   }
   const legacyDeer=seconds===42&&isMaleDeerSubject(project.prompt);
-  const minimum=pacing?.minSceneSeconds===4?4:scenes.some(scene=>scene.chapterId)&&!legacyDeer?4:3;
-  const maximum=[5,6].includes(pacing?.maxSceneSeconds)?pacing.maxSceneSeconds:minimum===4?7:5;
+  const actionLed=pacing?.mode==='action';
+  const minimum=actionLed?2:pacing?.minSceneSeconds===4?4:scenes.some(scene=>scene.chapterId)&&!legacyDeer?4:3;
+  const maximum=actionLed?20:[5,6].includes(pacing?.maxSceneSeconds)?pacing.maxSceneSeconds:minimum===4?7:5;
   if(!declared.every(duration=>Number.isFinite(duration)&&duration>=minimum&&duration<=maximum)||
       Math.abs(declared.reduce((sum,duration)=>sum+duration,0)-seconds)>.5/fps) {
     throw new Error(`Narrated scenes must cover the program in ${minimum}–${maximum} second cuts.`);

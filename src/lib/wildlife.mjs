@@ -246,9 +246,10 @@ function baseSeoFor(project,assets) {
   }
   const name=projectSubject(project), location=project.location;
   const call=assets.call;
+  const field=assets.fieldShort;
   const isSpeciesRecording=project.species && call;
   const featured=call || (assets.ambience?.audioRole==='featured' ? assets.ambience : null);
-  const intro=isSpeciesRecording
+  const intro=field?`Hear ${name} in a field recording${call.location?' from '+call.location:''}. ${field.clue}`:isSpeciesRecording
     ? (project.format==='short'?'Hear a real '+name.toLowerCase()+' recording and learn one field clue.':
       'A '+formatClock(project.durationSeconds)+' listening session with real '+name.toLowerCase()+' field audio, layered natural ambience and repeating field notes.')
     : featured ? name+' with separately sourced recorded sound. Listen for '+featured.label.toLowerCase()+'.'
@@ -256,13 +257,13 @@ function baseSeoFor(project,assets) {
       (project.species ? ' This soundtrack uses environmental sound.' : '');
   const assetGroups=[
     [project.species&&call?'Species recording':'Featured sound',[featured].filter(Boolean)],
-    [assets.ambience?.audioRole==='music'?'Music':'Ambience',[assets.ambience,assets.background].filter(asset=>asset && asset!==featured)],
+    [assets.ambience?.audioRole==='music'?'Music':'Ambience',field?.mode==='source-only'?[]:[assets.ambience,assets.background].filter(asset=>asset && asset!==featured)],
     ['Photographs and footage',[...assets.photos,...(assets.clips??[])]],
   ];
   const all=assetGroups.flatMap(([,records])=>records);
   const credits=assetGroups.filter(([,records])=>records.length).map(([heading,records])=>heading+'\n'+
     [...new Map(records.map(record=>[record.source,record])).values()].map(sourceLine).join('\n')).join('\n\n');
-  const chapters=project.chapters.map(({seconds,label})=>formatClock(seconds)+' '+label).join('\n');
+  const chapters=field?'':project.chapters.map(({seconds,label})=>formatClock(seconds)+' '+label).join('\n');
   const locationText=location?.requested?'\n\n'+(project.species?'Habitat focus: ':'Requested setting: ')+location.label+
     (call?'. Recording location: '+(call.location || 'unspecified by the source')+'.':'.'):'';
   const shareAlike=all.some(asset=>asset.shareAlike)?'\n\nAdaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
@@ -277,6 +278,7 @@ function baseSeoFor(project,assets) {
   const topicTag=name.replace(/[^\p{L}\p{N}]/gu,'').slice(0,55);
   const description=intro+(isSpeciesRecording && project.species.note?'\n\n'+project.species.note:'')+locationText+visualLine
     +'\n\nPicture and sound were sourced separately. Media was cropped, animated, excerpted or mixed as applicable.'
+    +(field?'\n\nListening clue: '+field.clueSource:'')
     +(chapters?'\n\n'+chapters:'')+'\n\nSource credits\n'+credits+shareAlike+government+
     (topicTag?'\n\n#'+topicTag:'\n\n')+' #'+(project.species?'WildlifeSounds':'Soundscape')+' #QuietInterval';
   const tags=[...new Set([name,name+' sound',project.species?.scientific,project.species?'wildlife sounds':project.primarySubject,

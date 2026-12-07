@@ -7,6 +7,7 @@ import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
 import {framesPerSecond} from './scene-timing.mjs';
 import {audioMixInputs} from './project-mix.mjs';
+import {fieldShortCue,fieldShortProof,planFieldShort} from './field-short.mjs';
 
 export function binaries() {
   return {
@@ -160,6 +161,8 @@ export async function createMix(project, assets, cacheDir, options={}) {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The audio mix requires a positive duration.');
   await mkdir(cacheDir, {recursive:true});
   const mixer=audioMixInputs(options);
+  const cue=fieldShortCue(project,assets.call);
+  if(cue&&!mixer.music&&!mixer.ambience) return createFieldShortMix(assets.call,cue,duration,cacheDir,mixer.voiceDb);
   const musicBed=assets.ambience.audioRole==='music';
   const replacement=musicBed?mixer.music:mixer.ambience;
   const bed = await bedLoop(replacement?{...replacement,audioRole:musicBed?'music':'ambience'}:assets.ambience,cacheDir);
@@ -204,6 +207,48 @@ export async function createMix(project, assets, cacheDir, options={}) {
   graph.push(labels.join('')+combine+'alimiter=limit=0.85:attack=5:release=75:level=disabled[out]');
   const raw=path.join(cacheDir,'unnormalized.flac');
   await run(binaries().ffmpeg,[...ffargs,'-xerror','-abort_on','empty_output',...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
+  return {...await finishWildlifeMix(raw,duration,cacheDir),callOffset:start};
+}
+
+async function createFieldShortMix(call,cue,duration,cacheDir,voiceDb) {
+  const hash=createHash('sha256');
+  for await(const chunk of createReadStream(call.path)) hash.update(chunk);
+  if(hash.digest('hex')!==cue.sourceSha256) throw new Error('The annotated wildlife recording has changed. Recheck the source before mixing.');
+  const info=await probe(call.path);
+  if(!info.streams.some(stream=>stream.codec_type==='audio')) throw new Error('The annotated field recording has no audio track.');
+  const plan=planFieldShort(cue,Number(info.format?.duration),duration);
+  const {copies,overlap,segmentSeconds,callOnsetSeconds}=plan;
+  const names=Array.from({length:copies},(_,index)=>'[segment'+index+']');
+  const format='aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB';
+  const graph=names.map((name,index)=>'['+index+':a]'+format+name);
+  const inputs=names.flatMap(()=>['-ss',seconds(cue.startSeconds),'-t',seconds(segmentSeconds),'-i',call.path]);
+  let previous=names[0];
+  for(let index=1;index<copies;index++) {
+    const join='[join'+index+']';
+    graph.push(previous+names[index]+'acrossfade=d='+seconds(overlap)+':c1=tri:c2=tri'+join);
+    previous=join;
+  }
+  const {frequency,q,gainDb}=cue.equalizer??{};
+  const eq=Number.isFinite(frequency)&&frequency>=1000&&frequency<=12000&&Number.isFinite(q)&&q>=1&&q<=8&&Number.isFinite(gainDb)&&gainDb<=0&&gainDb>=-9
+    ? ',equalizer=f='+frequency+':t=q:w='+q+':g='+gainDb : '';
+  graph.push(previous+'atrim=duration='+duration+eq+',volume='+voiceDb+'dB,afade=t=in:d=0.012,afade=t=out:st='+seconds(duration-.07)+':d=0.07[out]');
+  const raw=path.join(cacheDir,'unnormalized.flac');
+  await run(binaries().ffmpeg,[...ffargs,'-xerror','-abort_on','empty_output',...inputs,
+    '-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-c:a','flac',raw]);
+  if(Math.abs(Number((await probe(raw)).format?.duration)-duration)>.045) {
+    throw new Error('The source-only field mix does not match the Short duration.');
+  }
+  // The source annotation identifies the call. This read checks the cut still has signal in that window.
+  const opening=await run(binaries().ffmpeg,[...ffargs,'-v','error','-ss',seconds(callOnsetSeconds),'-i',raw,
+    '-t',seconds(Math.min(.7,cue.durationSeconds-callOnsetSeconds)),'-ar','8000','-ac','1','-f','s16le','pipe:1']);
+  const {stdout}=opening;
+  let energy=0;
+  for(let index=0;index+1<stdout.length;index+=2) energy+=stdout.readInt16LE(index)**2;
+  if(!stdout.length||Math.sqrt(energy/(stdout.length/2))<10) throw new Error('The annotated opening call has no usable signal in the cut.');
+  return {...await finishWildlifeMix(raw,duration,cacheDir),callOffset:cue.startSeconds,fieldShort:fieldShortProof(cue,plan)};
+}
+
+async function finishWildlifeMix(raw,duration,cacheDir) {
   const measured = await measure(raw);
   if (!Number.isFinite(Number(measured.input_i))) throw new Error('The combined audio has no measurable program loudness.');
   const filter = 'loudnorm=I=-14:TP=-2:LRA=11:linear=true:measured_I=' + measured.input_i
@@ -222,7 +267,7 @@ export async function createMix(project, assets, cacheDir, options={}) {
     for (let index = Math.floor(i * total / 224); index < Math.floor((i+1) * total / 224); index++) peak = Math.max(peak,Math.abs(stdout.readInt16LE(index * 2)) / 32768);
     return Number(peak.toFixed(4));
   });
-  return {mixed,preview,waveform,waveformDurationSeconds:duration,callOffset:start};
+  return {mixed,preview,waveform,waveformDurationSeconds:duration};
 }
 
 export async function mux(visual, mixed, output, project, onProgress) {

@@ -93,7 +93,7 @@ function renderingProps(project) {
   return {brandStyle:project.brandStyle,project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
     watermark,coverTitle,coverSide,...(productionMode==='universal_studio'&&frameRate?{frameRate}:{}),
     ...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
-    assets:{photos,clips,call,ambience,waveform:project.assets.waveform,...generated}};
+    assets:{photos,clips,call,ambience,waveform:project.assets.waveform,fieldShort:project.assets.fieldShort,...generated}};
 }
 
 async function verifiedRenderProps(project) {
@@ -626,6 +626,7 @@ export async function exportProject(project,work,emit,signal) {
   emit(90,'Checking every frame and measuring the encoded audio');
   const verified=await mediaReceipt(temp,project);
   signal?.throwIfAborted();
+  const sourceOnly=project.assets.fieldShort?.mode==='source-only';
   const universalExports=process.env.WWS_EXPORTS_DIR
     ?path.resolve(/*turbopackIgnore: true*/ process.env.WWS_EXPORTS_DIR)
     :path.join(root,'exports');
@@ -645,12 +646,13 @@ export async function exportProject(project,work,emit,signal) {
     }:{}),
     elapsedSeconds:Math.round((Date.now()-start)/1000),renderedAt:new Date().toISOString(),
     format:project.format,productionMode:project.productionMode??'wildlife_youtube',title:project.seo.title,requestedLocation:project.location??null,
+    ...(project.assets.fieldShort?{fieldShort:project.assets.fieldShort}:{}),
     subject:projectSubject(project),searchQueries:project.queries??[],
     ...(project.assets.generatedPlan?{generatedMedia:{plan:isBroadcast?broadcast.plan:project.assets.generatedPlan,
       audio:project.assets.generatedAudio,sourceGap:project.assets.sourceGap}}:{}),
     sources:[...(project.assets.photos??[]),...(project.assets.clips??[]),...(project.assets.ownedAudioSources??[]),
       ...(project.assets.generatedAudio?.ownedNarrationSources??[]),
-      project.assets.call,project.assets.ambience,project.assets.background]
+      project.assets.call,...(sourceOnly?[]:[project.assets.ambience,project.assets.background])]
       .filter(Boolean).map(({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})=>
         ({source,credit,license,licenseUrl,location,kind,label,audioRole,visualMatch,visualNote,sha256,width,height,sceneIds,contextSceneIds,missionIdentity})),
     perceptualReview:'Pending. Technical checks cover codec, duration, complete decode and audio levels.',

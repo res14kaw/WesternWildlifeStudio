@@ -4,9 +4,9 @@ import {mkdir, open, readFile, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {balanceProgram, binaries, importedBedInput, measure, run} from './media.mjs';
-import {captionWords,planNarrationTimeline} from './broadcast-timing.mjs';
+import {captionWords,directedNarrationCuts,planNarrationTimeline} from './broadcast-timing.mjs';
 import {framesPerSecond} from './scene-timing.mjs';
-import {decodeOwnedNarration,normalizedSpeech,processCues,speechPython,synthesizeNarration} from './universal-audio.mjs';
+import {decodeOwnedNarration,normalizedSpeech,processCues,speechPython,synthesizeDirectedNarration,synthesizeNarration} from './universal-audio.mjs';
 import {programFile} from './studio-runtime.mjs';
 import {audioMixInputs} from './project-mix.mjs';
 
@@ -166,6 +166,31 @@ async function alignLocalSpeech(cues,work) {
   }
 }
 
+async function prepareDirectedTake(project,plan,work,preset,cues) {
+  const headMs=160;
+  const directed=await synthesizeDirectedNarration(cues,work,preset,project.durationSeconds*1000-headMs-100);
+  if(!directed.take) return {narrationTake:{mode:'scene-by-scene',reason:directed.reason}};
+  const {take,spans,sampleRate,voiceProvider,voiceName,rate,pitch}=directed;
+  const ms=sample=>Math.round(sample*1000/sampleRate);
+  const timings=spans.map(({startSample,endSample},index)=>{
+    const text=cues[index].text;
+    const voiceDurationMs=ms(endSample)-ms(startSample);
+    return {text,voiceStartMs:headMs+ms(startSample),voiceDurationMs,
+      words:captionWords(text,[],voiceDurationMs).words,timingSource:'estimated'};
+  });
+  let cuts;
+  try {cuts=directedNarrationCuts(project,plan,timings);}
+  catch(error) {
+    if(!(error instanceof RangeError)) throw error;
+    return {narrationTake:{mode:'scene-by-scene',reason:error.message}};
+  }
+  const fps=framesPerSecond(project);
+  plan.scenes=plan.scenes.map((scene,index)=>({...scene,durationSeconds:(cuts[index].endFrame-cuts[index].startFrame)/fps}));
+  return {voiceProvider,voiceName,rate,pitch,tempo:1,cues,programCues:[{...take,offset:headMs}],
+    sceneTimings:timings.map((timing,index)=>({...timing,...cuts[index]})),
+    narrationTake:{mode:'continuous',sceneTiming:'Kokoro phoneme durations',wordTiming:'estimated',durationMs:take.durationMs}};
+}
+
 async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider}) {
   const drafts=plan.scenes.map((scene,index)=>({index,chapterId:scene.chapterId,
     sceneId:scene.sceneId,
@@ -180,6 +205,13 @@ async function createNarration(project,plan,work,timeline,{voice={},ownedNarrati
   if(muted) return empty;
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
 
+  const preset=voicePreset(project,plan,voice);
+  const useDirected=project.productionMode==='universal_studio'&&plan.pacing?.mode==='action'&&!plan.fictional&&
+    !entries.length&&cues.length===drafts.length&&cues.length>=2&&cues.length<=8&&project.durationSeconds<=60&&
+    !plan.scenes.some(scene=>scene.editorDurationFrames!==undefined);
+  const directed=useDirected?await prepareDirectedTake(project,plan,work,preset,cues):null;
+  if(directed?.programCues) return {...empty,...directed};
+
   const recorded=[];
   for(const [id,asset] of entries) {
     const cue=drafts.find(draft=>draft.sceneId===id);
@@ -190,7 +222,6 @@ async function createNarration(project,plan,work,timeline,{voice={},ownedNarrati
   }
 
   const generated=cues.filter(cue=>!cue.ownedAsset);
-  const preset=voicePreset(project,plan,voice);
   const provider=generated.length?await synthesizeNarration(generated,work,preset,{
     offline:project.offline||undefined,cacheDir:narrationCacheDir,preferredProvider:preferredNarrationProvider,
   }):{voiceName:'Imported narration',voiceProvider:'owner-recording'};
@@ -232,7 +263,8 @@ async function createNarration(project,plan,work,timeline,{voice={},ownedNarrati
     const {id,sha256,label,credit,license,url}=cue.ownedAsset;
     return {id,sha256,label,credit,license,url,kind:'audio',sceneId:cue.sceneId,timingSource:cue.timingSource};
   });
-  return {...empty,...provider,cues,sceneTimings,ownedNarrationSources,tempo:Math.max(...cues.map(cue=>cue.tempo))};
+  return {...empty,...provider,cues,sceneTimings,ownedNarrationSources,tempo:Math.max(...cues.map(cue=>cue.tempo)),
+    narrationTake:directed?.narrationTake};
 }
 
 async function writePcmTrack(filename,duration,events) {
@@ -348,7 +380,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   const narration=await createNarration(project,plan,work,timeline,options);
   const hasNarration=narration.cues.length>0;
   const voiceTrack=hasNarration
-    ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.cues) : null;
+    ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.programCues??narration.cues) : null;
   const voiceover=voiceTrack?{file:voiceTrack,bytes:(await stat(voiceTrack)).size,
     verifiedCues:narration.cues.length,provider:narration.voiceProvider}:null;
   if(voiceover&&voiceover.bytes<=10000) throw new Error('The verified voiceover file is undersized.');
@@ -379,6 +411,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,ownedNarrationSources:narration.ownedNarrationSources,
     voiceFallbacks:narration.voiceFallbacks??[],
+    narrationTake:narration.narrationTake,
     cachedNarrationCues:narration.cachedCues,
     music:{...ducking,bedGainDb,ducking:hasNarration,profile:mixer.music?'imported':soft?'soft-underscore':'original-score',
       originalSfx:effects.length,sfxCues:[...new Set(effects.map(cue=>cue.kind))],

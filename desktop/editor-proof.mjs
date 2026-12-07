@@ -11,7 +11,7 @@ export function verifiedOfflineNarration(audio) {
   return audio?.narration===true&&(expected?audio.voiceProvider===expected:['kokoro','windows-sapi'].includes(audio.voiceProvider));
 }
 
-async function editorPage(phase,params) {
+export async function editorPage(phase,params) {
   const button=(name,area=document)=>[...area.querySelectorAll('button')].find(item=>!item.disabled&&item.textContent.trim()===name);
   const find=async(description,read)=>{
     for(let attempt=0;attempt<200;attempt++) {
@@ -96,7 +96,7 @@ async function editorPage(phase,params) {
     decodedVideoFrames:video.getVideoPlaybackQuality().totalVideoFrames,seekSeconds:start,litFraction};
 }
 
-async function waitForProject(call,id,label,ready,checkUI) {
+export async function waitForProject(call,id,label,ready,checkUI) {
   const deadline=Date.now()+7*60_000;
   while(Date.now()<deadline) {
     const current=(await call('studio')).projects.find(item=>item.id===id);
