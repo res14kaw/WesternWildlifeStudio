@@ -666,6 +666,25 @@ function sanitizeError(error) {
   return (error?.message || 'Unexpected project error.').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').slice(0,950);
 }
 
+function sanitizeFailureText(value,limit=12000) {
+  return String(value??'')
+    .replace(/Bearer\s+[^\s,;]+/gi,'Bearer [REDACTED]')
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g,'[REDACTED_API_KEY]')
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g,'[REDACTED_API_KEY]')
+    .replace(/\bGOCSPX-[A-Za-z0-9_-]{12,}\b/g,'[REDACTED_CLIENT_SECRET]')
+    .slice(0,limit);
+}
+
+function savedFailureDetails(error,stage,project,action) {
+  return {
+    timestamp:new Date().toISOString(),stage,
+    route:`projects/${project?.id??'unknown'}/${action??'pipeline'}`,method:'BACKGROUND',
+    name:sanitizeFailureText(error?.name??'Error',120),message:sanitizeFailureText(error?.message??String(error??'Unexpected pipeline failure.'),950),
+    stack:sanitizeFailureText(error?.stack??'',12000),statusCode:error?.statusCode??error?.status??error?.response?.status??null,
+    code:sanitizeFailureText(error?.code??'',100)||null,
+  };
+}
+
 function reportPipelineFailure(stage,error,project,action,source='background pipeline') {
   try {
     globalThis.__WWS_REPORT_DIAGNOSTIC__?.({
@@ -729,7 +748,8 @@ function mergeVisuals(first,second) {
 
 async function prepareProduction(project, work, job, emit, evidence) {
   if (job.reparse || job.refreshAssets || !project.productionMode) {
-    const plan=await resolveProductionPrompt(project.prompt,project.formatChoice,project.sourceMode,project.modeChoice);
+    // Projects saved by earlier builds may not have the newer routing fields.
+    const plan=await resolveProductionPrompt(project.prompt,project.formatChoice??'auto',project.sourceMode??'auto',project.modeChoice??'auto');
     Object.assign(project,{species:null,...plan});
   }
   if(project.productionMode===KIDS_STORY) {
@@ -987,6 +1007,8 @@ async function processJobs() {
       const {signal}=controller;
       memory.current={job,controller};
       delete project.queuedJob;
+      delete project.error;
+      delete project.failureDetails;
       memory.jobs.forEach((queued,position)=>{queued.position=position;});
       project.status = status;
       save();
@@ -1088,15 +1110,19 @@ async function processJobs() {
           project.status=job.previousStatus;
           project.message='The requested change could not be completed. Your last verified cut is available.';
           project.error=sanitizeError(error);
-          reportPipelineFailure(job.action==='mix'?'Audio / SFX synthesis':'Video generation / project edit',error,project,job.action);
+          const stage=job.action==='mix'?'Audio / SFX synthesis':'Video generation / project edit';
+          project.failureDetails=savedFailureDetails(error,stage,project,job.action);
+          reportPipelineFailure(stage,error,project,job.action);
           save();
           continue;
         }
         project.status = 'failed';
         project.error = sanitizeError(error);
         project.message = 'Project paused after an error';
-        reportPipelineFailure(job.action==='render'?'Remotion / FFmpeg render':
-          job.action==='mix'?'Audio / SFX synthesis':'Video / audio generation',error,project,job.action);
+        const stage=job.action==='render'?'Remotion / FFmpeg render':
+          job.action==='mix'?'Audio / SFX synthesis':'Video / audio generation';
+        project.failureDetails=savedFailureDetails(error,stage,project,job.action);
+        reportPipelineFailure(stage,error,project,job.action);
         await recordLearning(project,{...evidence,status:'failed',failures:[...evidence.failures,classifyLearnerFailure(error)]});
         console.error('[Western Wildlife Studio]',project.id,project.error);
       }

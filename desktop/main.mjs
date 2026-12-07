@@ -140,20 +140,26 @@ function startWorker() {
 
 const observedFailures=new Set();
 function observeFailedResult(task,data) {
-  const recordFailure=(identity,stage,error,requestPayload,route)=>{
-    const message=String(error??'The pipeline returned a failed state.');
+  const recordFailure=(identity,stage,error,requestPayload,route,metadata={})=>{
+    const message=String(metadata.error?.message??error??'The pipeline returned a failed state.');
     const key=identity+'\n'+message;
     if(observedFailures.has(key)) return;
     observedFailures.add(key);
     if(observedFailures.size>300) observedFailures.delete(observedFailures.values().next().value);
-    void recordDiagnostic({stage,route,method:task.method,requestPayload,error:new Error(message),source:'pipeline reported failure'});
+    void recordDiagnostic({stage:metadata.stage??stage,route:metadata.route??route,method:metadata.method??task.method,
+      requestPayload,error:metadata.error??new Error(message),source:metadata.source??'pipeline reported failure'});
   };
   if(task.route==='studio'&&Array.isArray(data?.projects)) {
     for(const project of data.projects) {
       if(project?.status==='failed') {
       const route=`projects/${project.id}/${project.lastAction??''}`;
+      const details=project.failureDetails;
       recordFailure('project:'+project.id,diagnosticStageForRoute(route),project.error??project.message,
-        {projectId:project.id,prompt:project.prompt,action:project.lastAction},route);
+        {projectId:project.id,prompt:project.prompt,action:project.lastAction},route,details?{
+          stage:details.stage,route:details.route,method:details.method,source:'persisted pipeline failure',
+          error:{name:details.name,message:details.message,stack:details.stack,statusCode:details.statusCode,
+            code:details.code,rawResponse:null},
+        }:{});
       } else if(project?.status==='finished'&&!project.export?.files?.video) {
         const route=`projects/${project.id}/render`;
         recordFailure('empty-export:'+project.id,'File export / empty media',

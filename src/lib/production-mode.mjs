@@ -11,6 +11,7 @@ const natureSubject = /^(?:(?:open|quiet|misty|summer|winter|snowy|tropical|gent
 const scenicTime = /\s+(?:at|during)\s+(?:the\s+)?(?:dusk|dawn|sunrise|sunset|night|twilight|golden hour|blue hour)$/i;
 const ambientIntent = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|sounds?|calls?|chirps?|scenery|sights|quiet nature|livestreams?|live stream|sleep|relax(?:ing|ation)?)\b/i;
 const natureLive = /\b(?:livestreams?|live stream|streaming|broadcasts?)\b/i;
+const chooseWildlifeSubject = /\b(?:(?:choose|pick|select)\s+(?:any\s+)?(?:bird|animal)|(?:any|random|the)?\s*(?:bird|animal)s?\s+(?:of\s+)?(?:your|our|my)\s+choice)\b/i;
 const humanScene = /\b(?:caf[eé]s?|coffee shops?|cities|city|streets?|offices?|rooms?|shops?|restaurants?|indoor|jazz|music|record collections?)\b/i;
 const documentary = /\b(?:documentary|documentaries|document[ -]style)\b/i;
 const rawDocumentary = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|real calls?|(?:no|without) narration)\b/i;
@@ -84,6 +85,10 @@ export function inferProductionMode({prompt,primarySubject,subject,setting,speci
   if (isScriptedPrompt(prompt,focus)) return UNIVERSAL_STUDIO;
   if (species) return WILDLIFE_YOUTUBE;
   const scene=[focus,setting,prompt].filter(Boolean).join(' ');
+  // Open-ended wildlife requests still need a concrete animal. Let the wildlife
+  // planner select from its curated roster instead of treating the phrase as a
+  // generic narrated topic with an unrelated room-tone requirement.
+  if (chooseWildlifeSubject.test(scene)) return WILDLIFE_YOUTUBE;
   const fieldSubject=wildSubject.test(scene)||naturalSetting.test(scene);
   const requestedSound=prompt.replace(noAnimalSound,' ');
   return !humanScene.test(scene) && (animalSubject.test(focus.replace(scenicTime,'')) || natureSubject.test(focus.replace(scenicTime,'')) ||
