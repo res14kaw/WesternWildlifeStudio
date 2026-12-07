@@ -22,7 +22,7 @@ const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
 const jobLabels = {ready:'Ready to review',finished:'Rendered',failed:'Needs attention',interrupted:'Interrupted',queued:'Queued',preparing:'Preparing',rendering:'Rendering',swapping:'Updating'};
 const workspaceViews = [['queue','All projects',ListVideo],['vault','Asset vault',FolderOpen],['trends','Trends',Activity],['brand','Brand kit',Layers3]];
-const screens = [['projects','Projects',ListVideo],['create','Create',Plus],['publish','Publishing',Clapperboard]];
+const screens = [['projects','Projects',ListVideo],['create','Create',Plus],['cartoons','Cartoon Studio',Film],['publish','Publishing',Clapperboard]];
 const steps = [['create','Create'],['review','Review'],['publish','Publish']];
 const formats = [['auto','From prompt','Choose based on your brief'],['short','Short','9:16 · 30–58 sec'],['long','Full video','16:9 · 10–20 min']];
 const maxStoryboardImages=12;
@@ -553,6 +553,10 @@ export default function Studio() {
   const [trend,setTrend] = useState(null);
   const [trendLoading,setTrendLoading] = useState(true);
   const [trendError,setTrendError] = useState('');
+  const [cartoonBrief,setCartoonBrief]=useState('');
+  const [cartoonStyle,setCartoonStyle]=useState('painted-cel');
+  const [cartoonJob,setCartoonJob]=useState(null);
+  const [cartoonStarting,setCartoonStarting]=useState(false);
 
   const project = id ? snapshot.projects.find(row=>row.id===id) : snapshot.projects[0];
   const assets = project?.assets;
@@ -603,12 +607,31 @@ export default function Studio() {
       }
     }
     const syncConnection=()=>{void api('youtube/status').then(data=>{if(!ended)setYoutube(data);}).catch(()=>{});};
+    if(window.studio?.request) api('cartoon/recent').then(data=>{if(!ended&&data)setCartoonJob(data);}).catch(()=>{});
     poll();
     syncConnection();
     window.addEventListener('focus',syncConnection);
     api('trends').then(data=>{if(!ended)setTrend(data);}).catch(()=>{}).finally(()=>{if(!ended)setTrendLoading(false);});
     return ()=>{ended=true;clearTimeout(timer);window.removeEventListener('focus',syncConnection);};
   },[]);
+
+  useEffect(()=>{
+    if(cartoonJob?.status!=='running'||!cartoonJob.jobId) return undefined;
+    let ended=false;
+    let timer;
+    async function poll(){
+      try {
+        const next=await api('cartoon/status',{jobId:cartoonJob.jobId});
+        if(!ended) setCartoonJob(next);
+      } catch(failure) {
+        if(!ended) setCartoonJob(current=>({...current,status:'failed',error:failure.message}));
+      } finally {
+        if(!ended&&cartoonJob.status==='running') timer=setTimeout(poll,1800);
+      }
+    }
+    timer=setTimeout(poll,900);
+    return ()=>{ended=true;clearTimeout(timer);};
+  },[cartoonJob?.jobId,cartoonJob?.status]);
 
   useEffect(()=>{
     if (!flash) return undefined;
@@ -728,10 +751,24 @@ export default function Studio() {
     catch (failure) {setTrendError(failure.message);}
     finally {setTrendLoading(false);}
   }
+  async function startCartoon(mode,resumeJobId) {
+    if(!desktopStudio||cartoonStarting||cartoonJob?.status==='running') return;
+    setCartoonStarting(true);setError('');
+    try {
+      setCartoonJob(await api('cartoon/start',resumeJobId?{resumeJobId}:{mode,brief:cartoonBrief,style:cartoonStyle}));
+    } catch(failure) {setError(failure.message);}
+    finally {setCartoonStarting(false);}
+  }
+  async function cancelCartoon() {
+    if(!cartoonJob?.jobId||cartoonJob.status!=='running') return;
+    try {setCartoonJob(await api('cartoon/cancel',{jobId:cartoonJob.jobId}));}
+    catch(failure) {setError(failure.message);}
+  }
+  const cartoonGeminiReady=Boolean(snapshot.settings?.gemini&&snapshot.settings?.geminiFreeTier);
 
   return <main className="studio workflow-studio">
     <header className="topbar">
-      <a href="/" className="brand-lockup" aria-label="Western Wildlife Studio home"><Mark/><span><strong>Western Wildlife Studio</strong><small>Wildlife production</small></span></a>
+      <a href="/" className="brand-lockup" aria-label="Western Wildlife Studio home"><Mark/><span><strong>Western Wildlife Studio</strong><small>Wildlife & original stories</small></span></a>
       <div className="top-tools">
         <span className="local-status"><span className={'dot ' + (connected?'ready':'queued')}/>{connected?'Studio ready':'Connecting'}</span>
         <ChannelBadge connection={youtube} onOpen={()=>setSettingsOpen(true)}/>
@@ -747,7 +784,7 @@ export default function Studio() {
         </button>)}
       </nav>
       <div className="workflow-stage" id="studio-stage" tabIndex={-1}>
-        {screen!=='projects' && <nav className="workflow-steps" aria-label="Video workflow">
+        {!['projects','cartoons'].includes(screen) && <nav className="workflow-steps" aria-label="Video workflow">
           {steps.map(([name,label],index)=><button type="button" key={name} aria-current={screen===name?'step':undefined}
             disabled={name==='review'&&!project || name==='publish'&&!finished&&!receipt} onClick={()=>goTo(name)}>
             <span aria-hidden="true">{index+1}</span>{label}
@@ -845,6 +882,42 @@ export default function Studio() {
             </div>
             {refineStatus && <p className="muted hint" role="status">{refineStatus}</p>}
           </details>}
+        </section>}
+        {screen==='cartoons'&&<section className="panel workflow-section cartoon-screen" aria-labelledby="cartoon-heading">
+          <div className="screen-heading"><div><h1 id="cartoon-heading">Cartoon Studio</h1><p>Build an original series with recurring characters, voiced dialogue, animated shots, and resumable renders.</p></div></div>
+          {!desktopStudio&&<p className="job-error" role="alert">Cartoon Studio rendering is available in the installed Windows app.</p>}
+          <label htmlFor="cartoon-brief">Episode idea</label>
+          <textarea id="cartoon-brief" rows={5} maxLength={5000} value={cartoonBrief} onChange={event=>setCartoonBrief(event.target.value)}
+            placeholder="Mara and Zip follow a trail of lanterns to discover why the old harbor clock has stopped."/>
+          <p className="muted">For a full episode, describe the story, important beats, and ending. The cast and series world stay consistent.</p>
+          <label htmlFor="cartoon-style">Animation treatment</label>
+          <select id="cartoon-style" value={cartoonStyle} onChange={event=>setCartoonStyle(event.target.value)} disabled={cartoonJob?.status==='running'}>
+            <option value="painted-cel">Original painted cel animation</option>
+            <option value="soft-dimensional">Soft dimensional 2D</option>
+            <option value="dimensional-3d">Original dimensional 3D</option>
+          </select>
+          <div className="cartoon-actions">
+            <button type="button" className="subbutton" disabled={!desktopStudio||cartoonStarting||cartoonJob?.status==='running'}
+              onClick={()=>void startCartoon('pilot')}>{cartoonStarting?'Starting…':'Render 20-second pilot'}</button>
+            <button type="button" className="button-primary" disabled={!desktopStudio||!cartoonGeminiReady||cartoonBrief.trim().length<12||cartoonStarting||cartoonJob?.status==='running'}
+              onClick={()=>void startCartoon('full-episode')}>{cartoonStarting?'Starting…':'Create 25-minute episode'}</button>
+          </div>
+          <p className="muted">Full-episode planning uses the Gemini key already saved in Studio Settings, only when marked free-tier. It does not enable billing. Local Kokoro/Rhubarb speech tools are required for dialogue.</p>
+          {cartoonJob?.status==='interrupted'||cartoonJob?.status==='failed'&&cartoonJob.jobId&&<button type="button" className="subbutton" disabled={cartoonStarting}
+            onClick={()=>void startCartoon(undefined,cartoonJob.jobId)}>{cartoonStarting?'Resuming…':'Resume from last checkpoint'}</button>}
+          {cartoonJob&&<section className="cartoon-job" aria-live="polite">
+            <div className="screen-heading"><div><h2>{cartoonJob.title|| (cartoonJob.mode==='pilot'?'20-second pilot':'25-minute episode')}</h2>
+              <p>{cartoonJob.status==='running'?'Rendering locally…':cartoonJob.status==='complete'?'Render complete and hash verified':cartoonJob.status==='cancelled'?'Render cancelled':cartoonJob.status==='failed'?'Render needs attention':'Queued'}</p></div>
+              {cartoonJob.status==='running'&&<button type="button" className="subbutton" onClick={()=>void cancelCartoon()}>Cancel render</button>}
+            </div>
+            {cartoonJob.status==='running'&&<progress className="cartoon-progress" aria-label="Cartoon render in progress"/>}
+            {cartoonJob.error&&<p className="job-error" role="alert">{cartoonJob.error}</p>}
+            {cartoonJob.status==='complete'&&<>
+              <video className="cartoon-player" controls preload="metadata" src={cartoonJob.videoUrl}/>
+              <p className="muted">{cartoonJob.fileName} · SHA-256 <code>{cartoonJob.sha256}</code></p>
+            </>}
+            {!!cartoonJob.log?.length&&<details className="project-sources"><summary>Render log</summary><ol className="cartoon-log">{cartoonJob.log.slice(-16).map((line,index)=><li key={index}>{line}</li>)}</ol></details>}
+          </section>}
         </section>}
         {screen==='review' && <>
           <section className="panel workflow-section review-screen" aria-labelledby="review-heading">

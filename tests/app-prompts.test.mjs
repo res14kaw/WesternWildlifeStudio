@@ -243,7 +243,7 @@ test('Gemini recognizes command verbs and reports validated fallback reasons',as
   t.after(()=>{globalThis.fetch=original;});
   const reply=text=>Response.json({candidates:[{content:{parts:[{text}]}}]});
   globalThis.fetch=async input=>{calls.push(new URL(input).hostname);return reply('Create a 42-second Coyote Short in California');};
-  assert.equal((await refineBrief(prompt,{gemini:'fixture-key'},'gemini')).fallback[0].code,'free-tier-unconfirmed');
+  assert.equal((await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:false},'gemini')).fallback[0].code,'free-tier-unconfirmed');
   assert.equal((await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:true},'gemini')).provider,'gemini');
   globalThis.fetch=async input=>{calls.push(new URL(input).hostname);return reply('Create a 42-second Gray Wolf Short in California');};
   const rejected=await refineBrief(prompt,{gemini:'fixture-key',geminiFreeTier:true,openAI:'must-not-call'},'gemini');

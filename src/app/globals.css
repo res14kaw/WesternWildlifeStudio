@@ -535,6 +535,20 @@ progress::-webkit-progress-value { background: var(--warm); border-radius: 5px; 
 .youtube-field { display:grid; gap:.35rem; margin-block:.65rem; }
 .youtube-field input, .youtube-field select { width:100%; min-height:2.1rem; background:#16221a; color:#ece3d3; border:1px solid #4e6255; border-radius:.35rem; padding:.35rem .45rem; }
 .youtube-auth { display:inline-flex; width:fit-content; gap:.35rem; align-items:center; margin-block:.5rem; }
+.cartoon-screen { display:grid; gap:12px; }
+.cartoon-screen > label { color:var(--light); font-size:13px; font-weight:650; }
+.cartoon-screen > textarea, .cartoon-screen > select {
+  width:100%; min-width:0; padding:10px 12px; border:1px solid #526455; border-radius:8px;
+  color:var(--white); background:#111a13; font:inherit; line-height:1.5; resize:vertical;
+}
+.cartoon-screen > select { min-height:42px; }
+.cartoon-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:3px; }
+.cartoon-job { display:grid; gap:12px; margin-top:12px; padding-top:15px; border-top:1px solid var(--line); }
+.cartoon-job h2 { font:500 24px/1.2 var(--serif); }
+.cartoon-progress { width:100%; height:8px; accent-color:var(--warm); }
+.cartoon-player { display:block; width:100%; max-height:min(62vh,720px); background:#080c09; border:1px solid var(--line); border-radius:9px; }
+.cartoon-log { max-height:210px; overflow:auto; display:grid; gap:5px; padding-left:22px; color:var(--light); font:11px/1.45 ui-monospace,Consolas,monospace; }
+.cartoon-job code { overflow-wrap:anywhere; color:var(--warmbright); }
 @media (max-width:640px) {
   .channel-badge small { display:none; }
   .topbar {

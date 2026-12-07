@@ -372,7 +372,7 @@ test('the default jellyfish explainer keeps all two minutes about deep-sea hunti
 
 test('hosted model planning is local-first, zero-price, and skips unconfirmed Groq and Gemini projects',async()=>{
   const calls=[];
-  const plan=await createCreativePlan(lantern,{providerSettings:{openRouter:'router-test',groq:'groq-test',gemini:'gemini-test',openAI:'must-not-call'},
+  const plan=await createCreativePlan(lantern,{providerSettings:{openRouter:'router-test',groq:'groq-test',gemini:'gemini-test',openAI:'must-not-call',groqFreeTier:false,geminiFreeTier:false},
     fetchImpl:async (input,request)=>{
       calls.push({input,headers:request.headers,body:JSON.parse(request.body),redirect:request.redirect});
       return new Response(null,{status:429});

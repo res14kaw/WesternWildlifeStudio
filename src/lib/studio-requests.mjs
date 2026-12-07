@@ -1,7 +1,8 @@
 import {
-  checkProviderVault,createProject,enhance,importOwnedMedia,projectAction,projectDownload,refreshYoutubeUpload,
+  cartoonProviderCredentials,checkProviderVault,createProject,enhance,importOwnedMedia,projectAction,projectDownload,refreshYoutubeUpload,
   saveBrandPreset,savePostingCalendar,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
 } from './studio.mjs';
+import {cancelCartoonJob,cartoonJobFile,cartoonJobStatus,cartoonRecentJob,startCartoonJob} from './cartoon-jobs.mjs';
 import {beginYoutubeOAuth,importYoutubeClient,youtubeStatus} from './youtube.mjs';
 import {watchForYoutubeDesktopExport,youtubeSetupStatus} from './youtube-setup.mjs';
 
@@ -24,6 +25,7 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
     if(method==='file') {
       if(project&&segments[2]==='playback'&&segments.length===3) return {file:await projectDownload(project,'video',input?.sha),playback:true};
       if(project&&segments[2]==='download'&&segments.length===4) return {file:await projectDownload(project,segments[3],input?.sha)};
+      if(desktop&&route==='cartoon/file') return cartoonJobFile(input?.jobId);
     }
     if(method==='GET') {
       if(route==='health') return {app:'Western Wildlife Studio',status:'ready',...(desktop?{desktop,offline,workspace:process.cwd()}:{})};
@@ -31,11 +33,15 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       if(route==='vault') return vaultSnapshot();
       if(route==='trends') return trends();
       if(route==='youtube/status') return connectionStatus();
+      if(desktop&&route==='cartoon/recent') return cartoonRecentJob();
     }
     if(method==='POST') {
       if(!input||typeof input!=='object'||Array.isArray(input)) throw new StudioRouteError('Expected a Studio request object.');
       if(route==='projects') return createProject(offline?{...input,offline:true}:input);
       if(route==='settings') return updateSettings(input);
+      if(desktop&&route==='cartoon/start') return startCartoonJob(input,cartoonProviderCredentials());
+      if(desktop&&route==='cartoon/status') return cartoonJobStatus(input.jobId);
+      if(desktop&&route==='cartoon/cancel') return cancelCartoonJob(input.jobId);
       if(desktop&&route==='owned-media/import') return importOwnedMedia(input.files);
       if(desktop&&route==='owned-media/preset') return saveBrandPreset(input);
       if(route==='calendar') return savePostingCalendar(input);

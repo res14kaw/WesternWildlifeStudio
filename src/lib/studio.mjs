@@ -85,6 +85,12 @@ function projectById(id) {
 function savedSettings() {return readJson(settingsFile,{});}
 function settings() {return mergeProviderSettings(savedSettings(),{root});}
 
+// Internal desktop-only handoff. This value is never included in a renderer response or job status.
+export function cartoonProviderCredentials() {
+  const configured=settings();
+  return {geminiApiKey:configured.gemini||'',geminiFreeTier:configured.geminiFreeTier===true};
+}
+
 function settingsStatus() {
   const status=providerSettingsStatus(savedSettings(),{root});
   return {...status.configured,...status};
