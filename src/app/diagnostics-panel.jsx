@@ -42,7 +42,7 @@ export function reportUiFailure(stage,error,context={}) {
   const details=errorObject(error);
   if(context.rawResponse) details.rawResponse=context.rawResponse;
   void window.studio.reportDiagnostic({stage,error:details,requestPayload:context.requestPayload??null,
-    route:context.route??null,method:context.method??null,source:context.source??'renderer',rendererOnline:navigator.onLine});
+    route:context.route??null,method:context.method??null,source:context.source??'renderer',rendererOnline:navigator.onLine}).catch(()=>{});
 }
 
 export class StudioErrorBoundary extends Component {
@@ -64,13 +64,22 @@ export default function DiagnosticsPanel({standalone=false}) {
   const [open,setOpen]=useState(Boolean(standalone));
   const [banner,setBanner]=useState(null);
   const [copied,setCopied]=useState(false);
+  const [copyFailed,setCopyFailed]=useState(false);
   const dialog=useRef(null);
   const copyTimer=useRef(null);
 
   useEffect(()=>{
     let active=true;
     if(window.studio?.diagnosticsList) {
-      window.studio.diagnosticsList().then(items=>{if(active)setRecords(Array.isArray(items)?items:[]);}).catch(()=>{});
+      const mountedAt=Date.now();
+      window.studio.diagnosticsList().then(items=>{
+        if(!active)return;
+        const saved=Array.isArray(items)?items:[];
+        setRecords(current=>[...new Map([...current,...saved].map(item=>[item.id,item])).values()]
+          .sort((first,second)=>Date.parse(second.timestamp)-Date.parse(first.timestamp)).slice(0,200));
+        const recent=saved.find(item=>Date.parse(item.timestamp)>=mountedAt-30_000);
+        if(recent)setBanner(current=>current??recent);
+      }).catch(()=>{});
     }
     const off=window.studio?.onDiagnostic?.(record=>{
       if(!record||!active)return;
@@ -91,9 +100,9 @@ export default function DiagnosticsPanel({standalone=false}) {
     if(!record)return;
     try {
       await navigator.clipboard.writeText(formatDiagnosis(record));
-      setCopied(true);clearTimeout(copyTimer.current);copyTimer.current=setTimeout(()=>setCopied(false),2400);
+      setCopied(true);setCopyFailed(false);clearTimeout(copyTimer.current);copyTimer.current=setTimeout(()=>setCopied(false),2400);
     } catch {
-      setCopied(false);
+      setCopied(false);setCopyFailed(true);clearTimeout(copyTimer.current);copyTimer.current=setTimeout(()=>setCopyFailed(false),3500);
     }
   }
 
@@ -125,7 +134,7 @@ export default function DiagnosticsPanel({standalone=false}) {
         <div className="diagnostics-body">
           {!latest?<div className="diagnostics-empty"><Bug size={25}/><h3>No errors recorded</h3><p>Generation, API, render, file and playback failures will appear here.</p></div>:
             <><div className="diagnostics-report-heading"><div><strong>{latest.stage}</strong><span>{latest.timestamp} · v{latest.appVersion} · HTTP {latest.httpStatus??'—'}</span></div>
-                <button type="button" className="diagnostics-copy" onClick={()=>void copyLatest(latest)}><Copy size={16}/>{copied?'Copied!':'Copy Diagnosis for AI'}</button></div>
+                <button type="button" className="diagnostics-copy" onClick={()=>void copyLatest(latest)}><Copy size={16}/>{copied?'Copied!':copyFailed?'Clipboard unavailable':'Copy Diagnosis for AI'}</button></div>
               <pre className="diagnostics-report">{formatDiagnosis(latest)}</pre>
               {records.length>1&&<details className="diagnostics-history"><summary>Earlier reports ({records.length-1})</summary>
                 <div className="diagnostics-history-list">{records.slice(1).map(record=><button type="button" key={record.id}

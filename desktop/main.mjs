@@ -113,10 +113,11 @@ function startWorker() {
       observeFailedResult(task,message.data);
     } else {
       const failure=new Error(typeof message.error==='string'?message.error:'The Studio operation failed.');
-      failure.statusCode=message.diagnostic?.statusCode;
-      failure.rawResponse=message.diagnostic?.rawResponse;
-      failure.code=message.diagnostic?.code;
-      if(message.diagnostic?.stack) failure.stack=message.diagnostic.stack;
+      const details=message.diagnostic?.error??message.diagnostic;
+      failure.statusCode=details?.statusCode;
+      failure.rawResponse=details?.rawResponse;
+      failure.code=details?.code;
+      if(details?.stack) failure.stack=details.stack;
       void recordDiagnostic({stage:message.diagnostic?.stage??diagnosticStageForRoute(task.route),route:task.route,
         method:task.method,requestPayload:task.body,error:failure,source:'Studio worker'});
       task.reject(failure);
@@ -311,6 +312,7 @@ if(!app.requestSingleInstanceLock()) {
   });
   start().catch(async error=>{
     const message=error?.message??'Startup failed.';
+    await recordDiagnostic({stage:'Desktop application startup',error,source:'startup failure'});
     if(proofPath&&path.isAbsolute(proofPath)) await saveDesktopProof(proofPath,{...proofState,passed:false,error:message}).catch(()=>{});
     else await app.whenReady().then(()=>dialog.showErrorBox(appName,message));
     worker?.kill();
