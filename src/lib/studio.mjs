@@ -234,8 +234,12 @@ function enqueue(project, action, input={}) {
 }
 
 function needsBriefReprepare(project) {
-  return project.productionMode===UNIVERSAL_STUDIO&&Boolean(project.assets?.generatedPlan)&&!project.export&&
-    !project.youtubeUpload?.receipt?.videoId&&hasAuthoredStoryboard(project.prompt)&&!project.assets.generatedPlan.storyBrief;
+  const plan=project.assets?.generatedPlan;
+  if(project.productionMode!==UNIVERSAL_STUDIO||!plan||project.export||project.youtubeUpload?.receipt?.videoId) return false;
+  if(hasAuthoredStoryboard(project.prompt)&&!plan.storyBrief) return true;
+  return project.storyPlanner==='gemini'&&plan.provider==='gemini'&&(project.sourceMode==='illustrated'||plan.fictional)&&
+    productionChoice(project.prompt,project.sourceMode)!=='recorded'&&Boolean(plan.scenes?.some(scene=>scene.visualMode!=='diagram'))&&
+    !project.assets.photos?.some(asset=>asset.generatedProvider==='gemini-scene');
 }
 
 function needsProjectReprepare(project) {
@@ -760,7 +764,7 @@ async function prepareProduction(project, work, job, emit, evidence) {
   try {
     visuals=await search(suggestion?.queries?.length?suggestion.queries:project.visualQueries,job.refreshAssets,generatedPlan);
   } catch(error) {
-    if(classifyLearnerFailure(error)!=='provider-unavailable') throw error;
+    if(error.code==='GEMINI_SCENE_ART'||classifyLearnerFailure(error)!=='provider-unavailable') throw error;
     evidence.failures.push('provider-unavailable');
   }
   if(visualCount()<requiredCount) {
@@ -790,7 +794,8 @@ async function prepareProduction(project, work, job, emit, evidence) {
   const illustratesRealScene=usedVisuals.some(asset=>asset.illustrative===true&&
     generatedPlan.scenes.some(scene=>scene.visualMode==='real_media'&&asset.sceneIds?.includes(scene.sceneId)));
   if(illustratesRealScene||usedVisuals.every(asset=>asset.illustrative===true)) {
-    sourceGap=usedVisuals.every(asset=>asset.illustrative===true)?'This video uses locally generated editorial illustrations.':
+    sourceGap=usedVisuals.some(asset=>asset.generatedProvider==='gemini-scene')?'This video uses original vector illustrations drawn from the Gemini storyboard.':
+      usedVisuals.every(asset=>asset.illustrative===true)?'This video uses locally generated editorial illustrations.':
       'Original illustrations supplement the licensed source media.';
     evidence.recoveries.push('illustration-fallback');
   }

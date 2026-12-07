@@ -8,6 +8,7 @@ import {broadcastVisualRejection} from './visual-quality.mjs';
 import {discoverUniversalAudio} from './universal-audio.mjs';
 import {isMissingSource,productionChoice,sourceMatchError,UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {illustrationArtwork} from './local-illustration.mjs';
+import {generateGeminiSceneArtwork} from './gemini-scene-art.mjs';
 import {configuredLocalComfyUI} from './local-comfyui.mjs';
 import {clipWindow} from '../video/subject-media.mjs';
 import {synchronizedFieldSource} from './synchronized-field.mjs';
@@ -1124,11 +1125,14 @@ async function storeStudioIllustration(png,art,scene,context,comfy=false) {
       if(error.code!=='EEXIST'&&error.code!=='EPERM')throw error;
       if(sha256(await readFile(path))!==hash)throw error;
     }
+    const gemini=art.generatedProvider==='gemini-scene';
+    const provider=gemini?'Gemini scene artwork':comfy?'Local ComfyUI':'Local illustration';
+    const credit=gemini?'Western Wildlife Studio · Gemini-assisted vector illustration':
+      comfy?'Western Wildlife Studio · local ComfyUI illustration':'Western Wildlife Studio · original local illustration';
     return {kind:'photo',path,url:'/cache/'+file,width:geometry.width,height:geometry.height,bytes:png.length,sha256:hash,
-      label:art.title,credit:comfy?'Western Wildlife Studio · local ComfyUI illustration':'Western Wildlife Studio · original local illustration',
-      source:art.source,license:comfy?'Locally generated illustration':'Original illustration',provider:comfy?'Local ComfyUI':'Local illustration',
+      label:art.title,credit,source:art.source,license:comfy?'Locally generated illustration':'Original illustration',provider,
       visualMatch:'generated-illustration',generated:true,illustrative:true,
-      ...(comfy?{generatedProvider:'comfyui'}:{}),
+      ...(gemini?{generatedProvider:'gemini-scene'}:comfy?{generatedProvider:'comfyui'}:{}),
       ...(!comfy&&art.motionPreset?{motionPreset:art.motionPreset}:{}),
       visualNote:'Original illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
   } finally {
@@ -1178,11 +1182,21 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
   });
   const illustrationScenes=scenesNeedingArtwork(scenes,result,project,illustrated);
   const artifacts=[];
-  if(illustrationScenes.length)emit?.('Preparing original local illustrations');
+  const useGeminiArtwork=illustrated&&project.storyPlanner==='gemini'&&project.generatedPlan?.provider==='gemini'&&
+    productionChoice(project.prompt,project.sourceMode)!=='recorded';
+  const geminiScenes=useGeminiArtwork?illustrationScenes.filter(scene=>scene.visualMode!=='diagram'):[];
+  if(illustrationScenes.length)emit?.(geminiScenes.length?'Drawing illustrated scenes from the Gemini storyboard':'Preparing original local illustrations');
+  const geminiArt=geminiScenes.length?await generateGeminiSceneArtwork(project,geminiScenes,settings,{
+    onBatch:({complete,count,total})=>emit?.('Drawing storyboard scenes '+(complete+1)+'–'+(complete+count)+' of '+total),
+  }):null;
   const definedCast=project.generatedPlan?.storyBrief?.cast?.length>0;
-  let comfy=!project.offline&&!definedCast&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
+  let comfy=!geminiArt&&!project.offline&&!definedCast&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
   for(const scene of illustrationScenes) {
-    const art=illustrationArtwork(project,scene);
+    const drawing=geminiArt?.get(scene.sceneId);
+    if(geminiArt&&scene.visualMode!=='diagram'&&!drawing) {
+      throw new Error('Gemini scene artwork is missing for '+scene.heading+'. Try building the project again.');
+    }
+    const art=drawing?{...drawing,generatedProvider:'gemini-scene'}:illustrationArtwork(project,scene);
     if(comfy&&scene.visualMode!=='diagram'&&!art.motionPreset) {
       try {
         const response=await comfy(project,scene);

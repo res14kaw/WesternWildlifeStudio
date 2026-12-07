@@ -787,7 +787,7 @@ export default function Studio() {
             </div>
             <ProjectProgress project={project} busy={busy} onAction={action} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
             {needsRebuild&&!activeStatuses.has(project.status)&&<p className="job-error" role="alert">{project.needsBriefReprepare?
-              'This preview was prepared without the timed storyboard. Rebuild it to apply the original brief.':
+              'This preview uses an older storyboard or artwork format. Rebuild it to apply the original brief.':
               'This older preview used illustrations and narration. Render the project to rebuild it with matching wildlife visuals and the recorded call.'}</p>}
             {canRender&&!needsRebuild&&<ReviewExports key={project.id} project={project} busy={busy} canRender onAction={action}/>}
             {hasPreview&&assets?.generatedPlan?.storyBrief?.fictional&&<p className="generation-note" role="status">
