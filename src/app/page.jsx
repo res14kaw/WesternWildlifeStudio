@@ -13,6 +13,8 @@ import FinalReview from './final-review.jsx';
 import PostingCalendar from './posting-calendar.jsx';
 import SourcePreview from './source-preview.jsx';
 import PhoneAccess from './phone-access.jsx';
+import StoryboardEditor from './storyboard-editor.jsx';
+import {OwnedAssets,ProjectMix} from './owned-assets.jsx';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -41,7 +43,7 @@ const providerGroups = [
   ]},
 ];
 const trendLabels = {baseline:'Editorial baseline',recent:'Recent snapshot',stale:'Past snapshot',unavailable:'Data unavailable'};
-const packageFiles = [['video','video.mp4'],['title','title.txt'],['description','description.txt'],['tags','tags.txt'],['thumbnail','thumbnail.png'],['review','YouTube metadata and credits.md']];
+const packageFiles = [['video','video.mp4'],['title','title.txt'],['description','description.txt'],['tags','tags.txt'],['thumbnail','thumbnail.png'],['subtitles','subtitles.srt'],['review','YouTube metadata and credits.md']];
 const vibeLabels = {ambient:'Ambient soundscape',asmr:'Ambient soundscape',dramatic:'Dramatic documentary',documentary:'Mini documentary','mini-documentary':'Mini documentary','fast-fact':'Fast facts','fast-fact-viral':'Fast facts',relaxing:'Relaxation',relaxation:'Relaxation'};
 
 async function api(path, body) {
@@ -189,7 +191,8 @@ function TrendPanel({trend,loading,error,onRefresh,hasKey,onSettings}) {
   </div>;
 }
 
-function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading,trendError,onTrendRefresh,onSettings}) {
+function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading,trendError,onTrendRefresh,onSettings,onImport,onSavePreset}) {
+  const projects=[...snapshot.projects].sort((a,b)=>(a.queuePosition??Infinity)-(b.queuePosition??Infinity));
   return <section className="sidebar panel project-library">
     <div className="section-head"><h1>Projects</h1><button className="button-primary" onClick={onNew}><Plus size={17} aria-hidden="true"/>New project</button></div>
     <nav className="side-tabs" aria-label="Workspace views">
@@ -198,7 +201,7 @@ function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading
     {tab === 'queue' && <div className="queue">
       <h3>Projects <span>{snapshot.projects.length}</span></h3>
       {!snapshot.projects.length && <p className="muted hint">Your prepared and exported projects appear here.</p>}
-      {snapshot.projects.map(item=><ProjectRow key={item.id} project={item} selected={selected?.id===item.id} onSelect={onSelect}/>)}
+      {projects.map(item=><ProjectRow key={item.id} project={item} selected={selected?.id===item.id} onSelect={onSelect}/>)}
     </div>}
     {tab==='vault' && <div className="vault">
       <h3>Source records <span>{snapshot.vault.length}</span></h3>
@@ -213,6 +216,7 @@ function Sidebar({snapshot,selected,onSelect,onNew,tab,setTab,trend,trendLoading
       <div className="swatches">{(snapshot.brand?.colors || []).map(color=><div key={color} style={{background:color}} title={color}/>)}</div>
       <div className="brand-spec">Photographic imagery, real field audio and editorial field notes.</div>
     </div>}
+    {['vault','brand'].includes(tab)&&onImport&&<OwnedAssets library={snapshot.ownedMedia} onImport={onImport} onSavePreset={onSavePreset}/>}
   </section>;
 }
 
@@ -297,17 +301,73 @@ function DownloadPackage({project}) {
   </div>;
 }
 
-function ProjectProgress({project,busy,onRetry}) {
+function ProjectProgress({project,busy,onRetry,onAction}) {
   if (!project) return null;
   const working=activeStatuses.has(project.status);
   const needsRetry=['failed','interrupted'].includes(project.status);
-  if (!working && !needsRetry) return null;
+  if (!working && !needsRetry&&!project.error) return null;
   return <div className="workflow-progress" role="status">
     <div className="job-status"><span>{project.message}</span>{working && <span>{project.progress}%</span>}</div>
     {working && <progress max="100" value={project.progress} aria-label="Project progress"/>}
     {project.error && <p className="job-error" role="alert">{project.error}</p>}
+    {working&&<div className="workflow-actions">
+      <button type="button" className="subbutton" onClick={()=>onAction('cancel-job')} disabled={busy||project.message?.startsWith('Cancelling')}>Cancel job</button>
+      {project.status==='queued'&&<>
+        <button type="button" className="subbutton" onClick={()=>onAction('queue-up')} disabled={busy||!project.queuePosition}>Move earlier</button>
+        <button type="button" className="subbutton" onClick={()=>onAction('queue-down')} disabled={busy}>Move later</button>
+      </>}
+    </div>}
     {needsRetry && <button type="button" className="subbutton" disabled={busy} onClick={onRetry}><RefreshCw size={16} aria-hidden="true"/>{project.lastAction==='render'?'Resume render':'Retry project'}</button>}
   </div>;
+}
+
+function ReviewExports({project,busy,canRender,finished,onAction}) {
+  const [startSeconds,setStartSeconds]=useState('0');
+  return <div className="project-sources preview-exports">
+    {canRender&&<button className="subbutton" type="button" disabled={busy} onClick={()=>onAction('draft')}>Render 540p draft</button>}
+    {finished&&<form className="creation-options" onSubmit={event=>{event.preventDefault();onAction('variant',{startSeconds:Number(startSeconds)});}}>
+      {project.format==='long'&&<label>Portrait excerpt starts at (seconds)
+        <input type="number" required min="0" max={Math.max(0,project.durationSeconds-1)} step="0.1" value={startSeconds} onChange={event=>setStartSeconds(event.target.value)}/>
+      </label>}
+      <button className="subbutton" type="submit" disabled={busy}>{project.format==='long'?'Create 9:16 excerpt':'Create 16:9 edition'}</button>
+    </form>}
+    {[['draft','Draft'],['variant','Alternate format']].map(([key,label])=>{
+      const media=project[key];
+      if(!media) return null;
+      return <details key={media.sha256}>
+        <summary>{label} · {formatClock(media.seconds)} · {media.width}×{media.height}</summary>
+        <video controls playsInline preload="metadata" src={media.url} aria-label={label}/>
+        <a className="subbutton" href={media.url} download={key+'.mp4'}>Save MP4</a>
+        {media.subtitlesUrl&&<a className="subbutton" href={media.subtitlesUrl} download="subtitles.srt">Save subtitles</a>}
+      </details>;
+    })}
+  </div>;
+}
+
+function SceneNarration({project,library,busy,onSave}) {
+  const [selected,setSelected]=useState('');
+  const [mediaChoice,setMediaChoice]=useState(undefined);
+  const voices=(library?.assets??[]).filter(asset=>asset.kind==='audio');
+  const scenes=project.storyboard?.scenes.filter(scene=>scene.narrationText?.trim())??[];
+  if(project.productionMode!=='universal_studio'||project.storyboard?.muted||!voices.length||!scenes.length) return null;
+  const scene=scenes.find(item=>item.id===selected)??scenes[0];
+  const original=project.ownedNarration?.[scene.id]??'';
+  const mediaId=mediaChoice??original;
+  const save=()=>onSave({revision:project.storyboard.revision,sceneId:scene.id,mediaId});
+  return <details className="project-sources owned-mix">
+    <summary>Replace scene narration</summary>
+    <div className="owned-form">
+      <label>Scene <select value={scene.id} disabled={busy} onChange={event=>{setSelected(event.target.value);setMediaChoice(undefined);}}>
+        {scenes.map((item,index)=><option key={item.id} value={item.id}>{index+1}. {item.heading}</option>)}
+      </select></label>
+      <label>Voice recording <select value={mediaId} disabled={busy} onChange={event=>setMediaChoice(event.target.value)}>
+        <option value="">Studio voice</option>
+        {voices.map(asset=><option key={asset.id} value={asset.id}>{asset.label}</option>)}
+      </select></label>
+      <p className="muted">Record the scene’s exact narration text. The recording must fit the cut. Caption timing may be estimated.</p>
+      <button className="subbutton" type="button" onClick={save} disabled={busy||mediaId===original}>Apply recording</button>
+    </div>
+  </details>;
 }
 
 function Packaging({project,busy,onSave,onCopy}) {
@@ -346,6 +406,7 @@ export default function Studio() {
   const [screen,setScreen] = useState('create');
   const [prompt,setPrompt] = useState('');
   const [format,setFormat] = useState('auto');
+  const [brandPresetId,setBrandPresetId] = useState('');
   const [sourceMode,setSourceMode] = useState('auto');
   const [productionMode,setProductionMode] = useState('');
   const [offline,setOffline] = useState(false);
@@ -371,6 +432,7 @@ export default function Studio() {
   const creatingKidsStory=isKidsStoryRequest(prompt,productionMode);
   const reviewingKidsStory=project?.productionMode===KIDS_STORY;
   const supportsOffline=typeof window!=='undefined'&&Boolean(window.studio?.request)&&!creatingKidsStory&&productionMode!=='wildlife_youtube';
+  const desktopStudio=typeof window!=='undefined'&&Boolean(window.studio?.request);
   const localRender=supportsOffline&&offline;
   const finished = project?.status==='finished' && Boolean(project.export?.files?.video);
   const canRender = project?.status==='ready' && Boolean(assets?.mixUrl && project.thumbnailUrl);
@@ -462,7 +524,7 @@ export default function Studio() {
         sourceMode:creatingKidsStory||localRender?'illustrated':sourceMode,
         productionMode:creatingKidsStory?KIDS_STORY:localRender?'universal_studio':productionMode||undefined,
         ...(localRender?{offline:true}:{}),
-        renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload});
+        renderAfterPrepare:!previewFirst,openOutput:false,automaticUpload,brandPresetId});
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
       await refresh();
@@ -478,6 +540,11 @@ export default function Studio() {
         if(name==='metadata') setFlash('YouTube details saved');
       }
     });
+  }
+  async function ownedAction(route,body) {
+    const value=await api(route,body);
+    await refresh();
+    return value;
   }
   async function copy(content, confirmation = 'Copied to clipboard') {
     if (!content) return;
@@ -537,7 +604,8 @@ export default function Studio() {
         {error && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>{error}</span><button type="button" className="icon-button" onClick={()=>setError('')} aria-label="Dismiss error"><X size={15} aria-hidden="true"/></button></div>}
         {connectionError && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>Studio worker unavailable. {connectionError} Retrying…</span></div>}
         {screen==='projects' && <Sidebar snapshot={snapshot} selected={project} onSelect={select} onNew={newProject} tab={tab} setTab={setTab}
-          trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}/>}
+          trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}
+          onImport={desktopStudio?()=>ownedAction('owned-media/import',{}):undefined} onSavePreset={data=>ownedAction('owned-media/preset',data)}/>}
         {screen==='create' && <section className="panel workflow-section create-screen" aria-labelledby="create-heading">
           <h1 id="create-heading">Create a video</h1>
           <form className="create-form" onSubmit={prepare}>
@@ -554,7 +622,7 @@ export default function Studio() {
             <textarea id="prompt" rows={4} value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={600} required
               placeholder={creatingKidsStory?'Pip and Luma help a thirsty seed grow in the woodland garden.':'Show how to fold a paper airplane'}/>
             <p className="muted">{creatingKidsStory
-              ?'Create a 16:9 episode with Pip and Luma. Try counting lanterns, growing a seed, sharing berries, or putting away blocks.'
+              ?'Create a 16:9 episode with Pip and Luma. Try a lighthouse mystery, counting lanterns, growing a seed, or sharing berries.'
               :'Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.'}</p>
             {!creatingKidsStory&&<fieldset className="format-picker">
               <legend>Format</legend>
@@ -566,6 +634,12 @@ export default function Studio() {
             <details className="project-sources create-more">
               <summary>Creation options</summary>
               <div className="creation-options">
+                {Boolean(snapshot.ownedMedia?.presets?.length)&&<label>Brand preset
+                  <select value={brandPresetId} onChange={event=>setBrandPresetId(event.target.value)}>
+                    <option value="">Channel default</option>
+                    {snapshot.ownedMedia.presets.map(preset=><option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                  </select>
+                </label>}
                 {!creatingKidsStory&&<><label htmlFor="media-treatment">Visuals and sound</label>
                 <select id="media-treatment" value={localRender?'illustrated':sourceMode} disabled={localRender} onChange={event=>setSourceMode(event.target.value)}>
                   <option value="auto">Auto</option>
@@ -613,7 +687,7 @@ export default function Studio() {
             <div className="screen-heading"><div><h1 id="review-heading">Review video</h1>{project && <p>{projectSubject(project)} · {formatClock(project.durationSeconds)}</p>}</div>
               {project && <span className="ratio">{previewAr==='wide'?'16:9':'9:16'}</span>}
             </div>
-            <ProjectProgress project={project} busy={busy} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
+            <ProjectProgress project={project} busy={busy} onAction={action} onRetry={()=>action(project?.lastAction==='render'?'resume-render':'retry')}/>
             {canRender && <div className="workflow-actions">
               <p className="muted" role="status">Preview ready. Play the picture and sound below, then render the final MP4.</p>
               <button type="button" className="button-primary workflow-primary" data-testid="render-final" disabled={busy}
@@ -642,6 +716,13 @@ export default function Studio() {
                 <button type="button" className="button-primary workflow-primary" onClick={()=>goTo('publish')}>Continue to Publish<ChevronRight size={17} aria-hidden="true"/></button>}
             </div>}
             {!reviewingKidsStory&&(finished||hasPreview)&&assets && <SourcePreview key={project.id} project={project} busy={busy} onReplace={selection=>action('swap',selection)}/>}
+            {project&&<StoryboardEditor project={project} busy={busy||activeStatuses.has(project.status)} onSave={data=>action('storyboard',data)}
+              ownedAssets={snapshot.ownedMedia?.assets} onUseOwned={data=>action('owned-visual',data)}/>}
+            {canRender&&project.canUndoEdit&&<button type="button" className="subbutton" disabled={busy} onClick={()=>action('undo-edit')}>Undo saved edit</button>}
+            {canRender&&<ProjectMix project={project} library={snapshot.ownedMedia} busy={busy} onSave={data=>action('mix',data)}/>}
+            {canRender&&<SceneNarration key={project.id+':'+project.storyboard?.revision} project={project} library={snapshot.ownedMedia} busy={busy}
+              onSave={data=>action('owned-narration',data)}/>}
+            {(canRender||finished)&&<ReviewExports key={project.id} project={project} busy={busy} canRender={canRender} finished={finished} onAction={action}/>}
             {canRender&&(!project.offline||reviewingKidsStory)&&!receipt?.videoId&&!project.export&&<button type="button" className="subbutton" disabled={busy}
               onClick={()=>action('reprepare',{reviewFirst:true})}><RefreshCw size={16} aria-hidden="true"/>Rebuild preview</button>}
             {assets && <ProjectPlan project={project} onTrends={showTrends}/>}

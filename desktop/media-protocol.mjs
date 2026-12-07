@@ -9,6 +9,7 @@ const types={
   jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',
   mp4:'video/mp4',webm:'video/webm',ogv:'video/ogg',m4a:'audio/mp4',wav:'audio/wav',flac:'audio/flac',mp3:'audio/mpeg',
   ogg:'audio/ogg',opus:'audio/ogg',json:'application/json',txt:'text/plain; charset=utf-8',md:'text/plain; charset=utf-8',
+  srt:'application/x-subrip; charset=utf-8',
 };
 const appCsp=[
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob: https:",
@@ -16,7 +17,7 @@ const appCsp=[
   "form-action 'none'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
 ].join('; ');
 const safeSegment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-const projectFile=/^projects\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:playback|download\/(?:video|thumbnail|title|description|tags|metadata|review|receipt))$/i;
+const projectFile=/^projects\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/(?:playback|download\/(?:video|thumbnail|title|description|tags|metadata|review|receipt|subtitles))$/i;
 
 async function localPath(directory,segments) {
   if(!segments.length||!segments.every(segment=>safeSegment.test(segment))) return null;
@@ -64,7 +65,8 @@ export function desktopProtocol({workspace,ui,requestWorker}) {
       if(url.protocol!=='studio:'||url.host!=='app'||url.username||url.password) return new Response(null,{status:404});
       const segments=url.pathname.slice(1).split('/').map(decodeURIComponent);
       if(segments[0]==='cache') {
-        if(!['image','video','audio'].includes(types[segments.at(-1).split('.').at(-1).toLowerCase()]?.split('/')[0]))
+        if(!['image','video','audio'].includes(types[segments.at(-1).split('.').at(-1).toLowerCase()]?.split('/')[0])&&
+            !/^variant-[a-f0-9-]{36}\.srt$/.test(segments.at(-1)))
           return new Response(null,{status:404});
         const file=await localPath(path.join(workspace,'public','cache'),segments.slice(1));
         return file?await streamStudioFile(request,file):new Response(null,{status:404});

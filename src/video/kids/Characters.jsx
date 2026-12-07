@@ -69,7 +69,7 @@ function RaccoonLeg({x,angle,front}) {
 
 const tail='M14 37C-13 77-97 85-151 55C-189 33-209-19-189-52C-183-62-174-59-168-50C-155-30-130-12-105-9C-77-6-47-21-16-12C13-4 27 15 14 37Z';
 
-export function Pip({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',intensity=1,offsetFrames=0}) {
+export function Pip({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',intensity=1,offsetFrames=0,detective=false}) {
   const {time,eyeHeight}=useExpression(mood,offsetFrames);
   const id=useId();
   const step=Math.sin(time*Math.PI*4.4);
@@ -128,6 +128,13 @@ export function Pip({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',i
       <path d="M-69-199Q-39-184 4-181Q39-178 64-193L70-181Q72-170 59-164Q11-151-40-165Q-62-172-74-182Z"
         fill={`url(#${id}-scarf)`} stroke="#503b39" strokeWidth="3.9"/>
       <path d="M-66-186Q-35-169 0-170M20-165Q44-164 60-173" fill="none" stroke="#f4aa71" strokeWidth="3" opacity=".8" strokeLinecap="round"/>
+      {detective&&<g>
+        <path d="M-61-164L32-59" fill="none" stroke="#423740" strokeWidth="13" strokeLinecap="round"/>
+        <path d="M-61-164L32-59" fill="none" stroke="#d6ad72" strokeWidth="8" strokeLinecap="round"/>
+        <path d="M24-103h42q9 0 9 8v35q0 8-9 8H28q-9 0-9-8v-34q0-8 5-9Z" fill="#946745" stroke="#433742" strokeWidth="4.5"/>
+        <path d="M20-96h54l-7 19H27Z" fill="#cb965d" stroke="#684a49" strokeWidth="3"/>
+        <circle cx="47" cy="-76" r="4" fill="#f6cb7a"/>
+      </g>}
       <RaccoonArm x={60} y={-153} angle={frontArm} front pointing={pointing}/>
       <g transform={`rotate(${tilt} 0 -214)`}>
         <path d="M-82-280C-112-292-124-330-105-350Q-93-364-73-351Q-45-336-47-305Z" fill="#8e9084" stroke={ink} strokeWidth="5.5"/>
@@ -155,6 +162,12 @@ export function Pip({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',i
         <g fill="#b59183" opacity=".72">
           <circle cx="-36" cy="-219" r="2.1"/><circle cx="-28" cy="-216" r="1.5"/><circle cx="38" cy="-219" r="2.1"/><circle cx="46" cy="-222" r="1.6"/>
         </g>
+        {detective&&<g transform="rotate(-9 4 -327)">
+          <path d="M-56-324Q-58-348-28-360-6-374 27-358 54-347 53-323Z" fill="#987350" stroke="#413746" strokeWidth="5"/>
+          <path d="M-58-327q61 3 111-1v12q-44 8-111 3Z" fill="#cc995d" stroke="#684d50" strokeWidth="3.1"/>
+          <path d="M-11-315q63-15 95-3 18 9-8 14-32 4-74-2Z" fill="#a37a55" stroke="#53414a" strokeWidth="4"/>
+          <path d="M-34-340q26-17 57-10m-7 26 6-27" fill="none" stroke="#d8ae75" strokeWidth="3" strokeLinecap="round" opacity=".72"/>
+        </g>}
       </g>
     </g>
   </svg>;
@@ -181,7 +194,7 @@ function FireflyEye({x,y,eyeHeight,look}) {
   </g>;
 }
 
-export function Luma({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',intensity=1,offsetFrames=17}) {
+export function Luma({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',intensity=1,offsetFrames=17,detective=false}) {
   const {time,eyeHeight}=useExpression(mood,offsetFrames);
   const id=useId();
   const wave=Math.sin(time*Math.PI*2.5);
@@ -225,6 +238,11 @@ export function Luma({x,y,scale=1,facing=1,action='idle',mood='happy',mouth='X',
           fill="#d27c45" opacity=".7"/>
         <path d="M-53-94Q-61-78-45-69Q-17-52 17-61Q45-65 58-84Q63-98 46-110Q23-127-10-118Q-38-120-53-94Z" fill="#a86e47" stroke="#644b3b" strokeWidth="3.6"/>
         <path d="M-19-72Q-5-66 11-70M-33-77L-28-75" fill="none" stroke="#e3ae69" strokeWidth="3.1" strokeLinecap="round"/>
+        {detective&&<g transform="translate(24 -76) rotate(13)">
+          <path d="M-13 0v18l10-4 5 9 6-22Z" fill="#bd7b66" stroke="#694e4b" strokeWidth="2.7"/>
+          <circle r="14" fill="#bad0b4" stroke="#546464" strokeWidth="3"/>
+          <path d="M-6 0l4 4 8-8" fill="none" stroke="#42656a" strokeWidth="3" strokeLinecap="round"/>
+        </g>}
         <path d={leftHand} fill="none" stroke="#674837" strokeWidth="5.5" strokeLinecap="round"/>
         <path d={rightHand} fill="none" stroke="#674837" strokeWidth="5.5" strokeLinecap="round"/>
         {pointing&&<path d="M89-124L97-133M89-124L97-124M89-124L89-133" fill="none" stroke="#674837" strokeWidth="3.3" strokeLinecap="round"/>}

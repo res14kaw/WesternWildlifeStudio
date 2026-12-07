@@ -1,0 +1,35 @@
+.owned-library { display: grid; gap: 9px; padding: 12px 1px; }
+.owned-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.owned-heading h3 { display: flex; align-items: center; gap: 6px; color: var(--white); }
+.owned-heading h3 span { color: var(--muted); font-size: 11px; }
+.owned-heading svg, .owned-mix summary svg { color: var(--warm); flex: none; }
+.owned-items, .owned-presets { display: grid; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.owned-items { max-height: 255px; overflow: auto; }
+.owned-items button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px;
+  padding: 4px; width: 100%; border: 1px solid transparent; border-radius: 8px; text-align: left;
+}
+.owned-items button:hover, .owned-items button[aria-pressed='true'] { background: var(--raised); border-color: var(--line); }
+.owned-items button strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.owned-items button small { display: block; color: var(--muted); font-size: 11px; }
+.owned-preview { display: grid; gap: 5px; padding: 6px; background: var(--canvas); border-radius: 8px; }
+.owned-preview img, .owned-preview video { width: 100%; max-height: 200px; object-fit: contain; border-radius: 6px; }
+.owned-preview audio { width: 100%; }
+.owned-presets i { display: block; width: 13px; height: 13px; border: 1px solid var(--light); border-radius: 4px; }
+.owned-form { display: grid; align-items: center; align-content: start; gap: 8px; margin: 5px 0; }
+.owned-form label { display: grid; gap: 3px; font-size: 12px; color: var(--light); }
+.owned-form input:not([type='range']), .owned-form select {
+  min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--canvas); color: var(--white); font-size: 12px;
+}
+.owned-form select:focus-visible { outline: 2px solid var(--warm); outline-offset: 3px; }
+.owned-form .owned-color { display: flex; align-items: center; justify-content: space-between; }
+.owned-form input[type='color'] { width: 45px; min-height: 29px; padding: 2px; }
+.owned-logo { max-width: 70px; max-height: 45px; object-fit: contain; }
+.owned-actions { display: flex; gap: 12px; align-items: center; }
+.owned-hint { color: var(--muted); font-size: 12px; }
+.owned-error { color: var(--danger); font-size: 12px; }
+.owned-mix summary svg { display: inline; margin-right: 5px; vertical-align: text-bottom; }
+.owned-gain { display: grid; grid-template-columns: 1fr auto; gap: 3px; }
+.owned-gain input { grid-column: 1 / -1; width: 100%; accent-color: var(--warm); }
+.owned-gain output { color: var(--muted); font: 12px var(--sans); font-variant-numeric: tabular-nums; }

@@ -11,10 +11,14 @@ import {verifiedSubject} from '../lib/wildlife.mjs';
 import {inspectPreviewMedia,previewMediaChecks} from './preview-media.mjs';
 import {KIDS_STORY} from '../lib/kids-story-mode.mjs';
 import {KidsStory} from './kids/KidsStory.jsx';
+import {withBrand} from './brand-overlay.jsx';
 
 function KidsStoryPreview({assets}) {
   return <KidsStory timeline={assets.kidsTimeline} audioSrc={publicUrl(assets.mixUrl)}/>;
 }
+
+const BrandedKidsPreview=withBrand(KidsStoryPreview);
+const BrandedWildlifePreview=withBrand(WildlifePreview);
 
 function clock(frame, fps) {
   const seconds = Math.floor(frame / fps);
@@ -161,7 +165,7 @@ function PreviewPlayer({inputProps,onFrameChange,seekRef,onRetry}) {
       {nativeError?<PreviewError message={nativeError} onRetry={onRetry}/>:<>
         <Player
           ref={setPlayer}
-          component={kids?KidsStoryPreview:WildlifePreview}
+          component={kids?BrandedKidsPreview:BrandedWildlifePreview}
           inputProps={inputProps}
           durationInFrames={durationInFrames}
           fps={fps}

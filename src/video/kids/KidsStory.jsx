@@ -1,6 +1,7 @@
 import {Audio,AbsoluteFill,Easing,Sequence,interpolate,useCurrentFrame,useVideoConfig} from 'remotion';
 import {Pip,Luma} from './Characters.jsx';
 import {CountProps,GrowingProp,ItemProps,StorySetting} from './StoryProps.jsx';
+import {LighthouseMystery,MysteryNotebook} from './LighthouseMystery.jsx';
 
 const W=1600;
 const H=900;
@@ -11,13 +12,14 @@ const stageWords=['Seed','Sprout','Leaves','Flower'];
 const eased={extrapolateLeft:'clamp',extrapolateRight:'clamp',easing:Easing.bezier(.2,.66,.37,1)};
 
 function Caption({line,frame}) {
-  if(!line) return null;
+  const caption=line?.editorCaption??line?.text;
+  if(!caption) return null;
   return <div style={{position:'absolute',bottom:48,left:94,right:94,display:'flex',justifyContent:'center',
     opacity:interpolate(frame-line.fromFrame,[0,4],[.72,1],eased),color:'#fff6dd',fontFamily:font,fontSize:37,fontWeight:700}}>
     <div style={{display:'flex',alignItems:'baseline',gap:15,maxWidth:1160,padding:'11px 22px 13px',
       background:'#0d1832ed',border:'1px solid #a0b7bb5e',borderRadius:18,boxShadow:'0px 8px 20px #050c204a'}}>
       <span style={{color:line.speaker==='pip'?'#bde0ce':'#ffe29c',fontSize:28,flexShrink:0}}>{speakerName[line.speaker]}</span>
-      <span>{line.text}</span>
+      <span>{caption}</span>
     </div>
   </div>;
 }
@@ -87,6 +89,11 @@ function StoryScene({scene,index,title}) {
   const lamps=scene.lines.findLast(item=>typeof item.lights==='number'&&frame>=item.beatFrame);
   const moved=scene.lines.findLast(item=>typeof item.items==='number'&&frame>=item.beatFrame);
   const prior=scene.lines.findLast(item=>typeof item.items==='number'&&item.beatFrame<(moved?.beatFrame??frame))?.items??scene.itemsBefore??0;
+  const clue=scene.lines.findLast(item=>item.clue&&frame>=item.beatFrame);
+  const revealed=scene.lines.findLast(item=>item.reveal&&frame>=item.beatFrame);
+  const clues=clue?.clue??scene.cluesBefore??0;
+  const mysterySolved=Boolean(revealed||scene.mysteryRevealed);
+  const detective=activity==='mystery';
   const action=scene.action;
   const isIntro=action==='intro'||index===0;
   const reviewing=action==='review';
@@ -103,8 +110,10 @@ function StoryScene({scene,index,title}) {
   const celebrating=(action==='celebrate'||focus>0)&&age>=0&&age<23;
   const watering=line?.action==='water'&&frame>=line.beatFrame;
   const actorAction=speaker=>{
+    if(detective&&line?.speaker===speaker&&line.action&&frame>=line.beatFrame) return line.action;
     if(line?.speaker===speaker) return watering||(age>=0&&age<17&&focus>0)?'point':'talk';
     if(celebrating) return 'celebrate';
+    if(detective&&mysterySolved&&action==='celebrate') return 'celebrate';
     if(arriving) return speaker==='pip'?'walk':'hop';
     return reviewing?'point':'idle';
   };
@@ -113,22 +122,25 @@ function StoryScene({scene,index,title}) {
   return <AbsoluteFill data-testid="kids-story-scene" data-activity={activity} style={{background:'#172645',overflow:'hidden'}}>
     <div style={{position:'absolute',width:W,height:H,scale:width/W,transformOrigin:'top left',overflow:'hidden'}}>
       <div style={{position:'absolute',inset:0,scale:zoom,transformOrigin:cx+'px '+cy+'px'}}>
-        <StorySetting setting={setting}/>
+        {detective?<LighthouseMystery frame={scene.startFrame+frame} fps={fps} clue={clues}
+          clueAge={clue?frame-clue.beatFrame:-1} revealed={mysterySolved}
+          revealAge={revealed?frame-revealed.beatFrame:fps}/>:<StorySetting setting={setting}/>}
         {activity==='counting'&&<CountProps object={scene.object??'lantern'} count={count} total={total}
           focus={focus} beatFrame={highlighted?.beatFrame??0} frame={frame}/>}
         {activity==='growing'&&<GrowingProp stage={stage} watering={watering} age={growthAge} frame={frame} fps={fps}/>}
         {['sharing','tidying'].includes(activity)&&<ItemProps activity={activity} count={moved?.items??scene.itemsBefore??0}
           previous={prior} age={moved?frame-moved.beatFrame:fps} fps={fps}/>}
         <Pip x={pip[0]+step} y={pip[1]} scale={activity==='counting'?.82:.86} action={actorAction('pip')}
-          mouth={line?.speaker==='pip'?mouth:'X'} mood={isIntro?'wonder':'happy'}/>
+          mouth={line?.speaker==='pip'?mouth:'X'} mood={isIntro?'wonder':'happy'} detective={detective}/>
         <Luma x={luma[0]+floating*11} y={luma[1]+floating*9} scale={.83} facing={-1} action={actorAction('luma')}
-          mouth={line?.speaker==='luma'?mouth:'X'} mood={isIntro?'wonder':'happy'}/>
+          mouth={line?.speaker==='luma'?mouth:'X'} mood={isIntro?'wonder':'happy'} detective={detective}/>
       </div>
       {isIntro&&<div style={{position:'absolute',top:102,left:133,opacity:headerFade}}><SeriesTitle title={title}/></div>}
       {!isIntro&&activity==='counting'&&<CountRow count={count} total={total} focus={focus} age={age} prompt={reviewing}/>}
       {!isIntro&&activity==='growing'&&<ActivityLabel text={watering?'Water gently':stageWords[stage]}/>}
       {!isIntro&&activity==='sharing'&&<ActivityLabel text="Take turns"/>}
       {!isIntro&&activity==='tidying'&&<ActivityLabel text="One block at a time"/>}
+      {detective&&<MysteryNotebook clues={clues} revealed={mysterySolved}/>}
       {activity==='counting'&&lamps&&focus>0&&age>=0&&age<1.4*fps&&<NumberSpot n={focus} age={age} fps={fps} star={scene.object==='star'}/>}
       <Caption line={line} frame={frame}/>
     </div>
@@ -150,15 +162,16 @@ export function KidsStoryCover({timeline}) {
   const {width}=useVideoConfig();
   const scene=timeline?.scenes?.[0]??{};
   const {activity,setting}=sceneLayout(scene,0);
+  const detective=activity==='mystery';
   return <AbsoluteFill style={{background:'#172645',overflow:'hidden'}}>
     <div style={{position:'absolute',width:W,height:H,scale:width/W,transformOrigin:'top left',overflow:'hidden'}}>
-      <StorySetting setting={setting}/>
+      {detective?<LighthouseMystery frame={32} fps={30}/>:<StorySetting setting={setting}/>}
       <AbsoluteFill style={{background:'linear-gradient(105deg,#14233be0 3%,#17294566 53%,#00152b16 86%)'}}/>
       {activity==='counting'&&<CountProps object={scene.object??'lantern'} count={scene.objectCount??5} total={scene.objectCount??5} frame={0}/>}
       {activity==='growing'&&<GrowingProp stage={3} age={29} frame={0} fps={30}/>}
       {['sharing','tidying'].includes(activity)&&<ItemProps activity={activity} count={0} previous={0} age={30} fps={30}/>}
-      <Pip x={1073} y={794} scale={1.45} action="point" mouth="D" mood="wonder"/>
-      <Luma x={1393} y={532} scale={1.15} facing={-1} action="celebrate" mood="wonder"/>
+      <Pip x={1073} y={794} scale={1.45} action="point" mouth="D" mood="wonder" detective={detective}/>
+      <Luma x={1393} y={532} scale={1.15} facing={-1} action="celebrate" mood="wonder" detective={detective}/>
       <div style={{position:'absolute',left:111,top:162,maxWidth:780,padding:'27px 34px 33px',borderRadius:30,
         background:'#10213aaf',border:'2px solid #a1b3b759',boxShadow:'0 16px 29px #1420345e'}}>
         <SeriesTitle title={timeline?.title??'Pip & Luma'} cover/>

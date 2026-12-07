@@ -6,6 +6,7 @@ import path from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
 import {framesPerSecond} from './scene-timing.mjs';
+import {audioMixInputs} from './project-mix.mjs';
 
 export function binaries() {
   return {
@@ -81,7 +82,7 @@ async function strongestOnset(asset, total) {
   return Math.max(0, onset - 0.08);
 }
 
-async function bedLoop(ambience, dir, background=false) {
+async function bedLoop(ambience, dir, layer='ambience') {
   const length = Math.min(ambience.audioRole==='music'?180:45, await sourceDuration(ambience));
   if (!Number.isFinite(length) || length < 2.2) throw new Error('The authentic ambience is too short for a clean loop.');
   const rate = 48000;
@@ -90,7 +91,8 @@ async function bedLoop(ambience, dir, background=false) {
   const tailStart = samples - overlap;
   // These generated outputs have fixed names; a dynamic filename makes the
   // production file tracer treat every project file as a possible input.
-  const output = background ? path.join(dir,'background-loop.wav') : path.join(dir,'ambience-loop.wav');
+  const output = layer==='music' ? path.join(dir,'music-loop.wav')
+    : layer==='background' ? path.join(dir,'background-loop.wav') : path.join(dir,'ambience-loop.wav');
   // Blend the last samples into the first, then wrap to the next unblended sample.
   // FFmpeg acrossfade can emit no frames when a trimmed input equals the fade length.
   const graph = [
@@ -112,6 +114,10 @@ async function bedLoop(ambience, dir, background=false) {
 
 function loopInput(bed, duration) {
   return ['-stream_loop',String(Math.ceil(duration / bed.duration) - 1),'-i',bed.output];
+}
+
+export async function importedBedInput(asset, directory, duration, layer) {
+  return loopInput(await bedLoop({...asset,audioRole:layer},directory,layer),duration);
 }
 
 function loudnormSummary(stderr) {
@@ -149,24 +155,34 @@ export async function balanceProgram(input, cacheDir) {
   throw new Error('This source mix could not reach −14 LUFS without exceeding the peak ceiling.');
 }
 
-export async function createMix(project, assets, cacheDir) {
+export async function createMix(project, assets, cacheDir, options={}) {
   const duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The audio mix requires a positive duration.');
   await mkdir(cacheDir, {recursive:true});
-  const bed = await bedLoop(assets.ambience, cacheDir);
-  const bedGain = assets.call ? project.format==='short'?-13:-7 : 0;
-  const cutoff = assets.ambience.audioRole==='music' ? 35 : 60;
+  const mixer=audioMixInputs(options);
+  const musicBed=assets.ambience.audioRole==='music';
+  const replacement=musicBed?mixer.music:mixer.ambience;
+  const bed = await bedLoop(replacement?{...replacement,audioRole:musicBed?'music':'ambience'}:assets.ambience,cacheDir);
+  const bedGain = (assets.call ? project.format==='short'?-13:-7 : 0)+(musicBed?mixer.musicDb:mixer.ambienceDb);
+  const cutoff = musicBed ? 35 : 60;
   const labels=['[bed]'];
   const inputs=loopInput(bed,duration);
   const trim='atrim=duration='+duration+',asetpts=PTS-STARTPTS';
   const fades=',afade=t=in:d=0.06,afade=t=out:st='+seconds(duration-0.1)+':d=0.10';
   const graph=['[0:a]'+trim+',highpass=f='+cutoff+',volume='+bedGain+'dB'+fades+'[bed]'];
   let nextInput=1, start=null;
-  if (assets.background) {
-    inputs.push(...loopInput(await bedLoop(assets.background,cacheDir,true),duration));
-    graph.push('['+nextInput+':a]'+trim+',highpass=f=60,volume=-15dB'+fades+'[background]');
+  const background=musicBed&&mixer.ambience?mixer.ambience:assets.background;
+  if (background) {
+    inputs.push(...loopInput(await bedLoop(background,cacheDir,'background'),duration));
+    graph.push('['+nextInput+':a]'+trim+',highpass=f=60,volume='+(-15+mixer.ambienceDb)+'dB'+fades+'[background]');
     nextInput++;
     labels.push('[background]');
+  }
+  if(!musicBed&&mixer.music) {
+    inputs.push(...await importedBedInput(mixer.music,cacheDir,duration,'music'));
+    graph.push('['+nextInput+':a]'+trim+',highpass=f=35,volume='+(-12+mixer.musicDb)+'dB'+fades+'[music]');
+    nextInput++;
+    labels.push('[music]');
   }
   if (assets.call) {
     const callLength=await sourceDuration(assets.call);
@@ -180,7 +196,7 @@ export async function createMix(project, assets, cacheDir) {
     inputs.push('-ss',seconds(start),'-t',seconds(clip),'-i',assets.call.path);
     graph.push('['+nextInput+':a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,equalizer=f=270:t=q:w=0.9:g=-1.3,acompressor=threshold=0.125:ratio=2:attack=18:release=120,afade=t=in:d=0.025,afade=t=out:st='+seconds(clip-fade)+':d='+seconds(fade)+',asplit='+offsets.length+splits);
     for (const [i,offset] of offsets.entries()) {
-      graph.push('[part'+i+']volume='+(i===0?'0dB':'-2dB')+',adelay='+Math.round(offset*1000)+':all=1[event'+i+']');
+      graph.push('[part'+i+']volume='+((i===0?0:-2)+mixer.voiceDb)+'dB,adelay='+Math.round(offset*1000)+':all=1[event'+i+']');
       labels.push('[event'+i+']');
     }
   }

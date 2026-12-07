@@ -58,6 +58,26 @@ test('sharing and tidying select their own scene sets, events and stable counts'
   assert.deepEqual(cues(tidying,'action'),['tidy','tidy','tidy']);
 });
 
+test('an original lighthouse mystery stages three clues before showing the moonlight reveal',async()=>{
+  const prompt='Pip and Luma solve a mystery at the old lighthouse';
+  const {kidsStory:story,durationSeconds}=await planKidsStory(prompt,local);
+  assert.equal(story.activity,'mystery');
+  assert.equal(story.setting,'lighthouse');
+  assert.equal(story.planningSource,'local-authored');
+  assert.ok(durationSeconds>=60&&durationSeconds<=90);
+  assert.deepEqual(story.scenes.map(scene=>scene.cluesBefore),[0,0,1,2,3,3,3]);
+  assert.deepEqual(cues(story,'clue'),[1,2,3]);
+  assert.deepEqual(cues(story,'reveal'),[true]);
+  assert.deepEqual(new Set(story.scenes.flatMap(scene=>scene.lines.map(line=>line.speaker))),new Set(['pip','luma']));
+  const reveal=story.scenes.find(scene=>scene.lines.some(line=>line.reveal));
+  assert.equal(reveal.action,'reveal');
+  assert.match(reveal.lines[0].text,/Moonlight bounces off the turning mirror/);
+  assert.equal(story.scenes.at(-1).mysteryRevealed,true);
+  const {durationSeconds:requested}=await planKidsStory(
+    'Make a 75-second gentle detective mystery at the lighthouse without jump scares',local);
+  assert.ok(Math.abs(requested-75)<.2);
+});
+
 test('unavailable art, cast, quantities and activities surface limits before model access',async()=>{
   const neverFetch=()=>assert.fail('Local model should not decide how to misrepresent an unsupported prompt.');
   const options={fetchImpl:neverFetch};
@@ -70,6 +90,8 @@ test('unavailable art, cast, quantities and activities surface limits before mod
     ['Pip and Luma share three berries',/two berries/],
     ['Pip and Luma tidy two blocks',/three toy blocks/],
     ['Pip and Luma play baseball',/supported Kids Story/],
+    ['Pip and Luma solve a mystery in a haunted mansion',/gentle search for clues at a lighthouse/],
+    ['Make a Scooby Doo mystery with Pip and Luma',/setting or cast/],
     ['Make a 10-minute cartoon about counting five lanterns',/60 to 90/],
   ];
   for(const [prompt,expected] of requests) await assert.rejects(planKidsStory(prompt,options),expected);

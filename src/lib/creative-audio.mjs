@@ -3,11 +3,12 @@ import {createHash} from 'node:crypto';
 import {mkdir, open, readFile, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {balanceProgram, binaries, measure, run} from './media.mjs';
+import {balanceProgram, binaries, importedBedInput, measure, run} from './media.mjs';
 import {captionWords,planNarrationTimeline} from './broadcast-timing.mjs';
 import {framesPerSecond} from './scene-timing.mjs';
-import {normalizedSpeech,processCues,speechPython,synthesizeNarration} from './universal-audio.mjs';
+import {decodeOwnedNarration,normalizedSpeech,processCues,speechPython,synthesizeNarration} from './universal-audio.mjs';
 import {programFile} from './studio-runtime.mjs';
+import {audioMixInputs} from './project-mix.mjs';
 
 const execute = promisify(execFile);
 const rate = 24000;
@@ -162,20 +163,39 @@ async function alignLocalSpeech(cues,work) {
   }
 }
 
-async function createNarration(project,plan,work,voice,timeline) {
+async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider}) {
   const drafts=plan.scenes.map((scene,index)=>({index,chapterId:scene.chapterId,
+    sceneId:scene.sceneId,
     text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim().slice(0,500)}));
   const cues=drafts.filter(cue=>cue.text);
-  const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[]};
+  const empty={cues:[],sceneTimings:timeline.build(drafts),failures:[],recoveries:[],ownedNarrationSources:[],cachedCues:0};
   const silent=/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/i;
-  if(plan.narration===false||silent.test(project.prompt??'')) return empty;
+  if(!ownedNarration||typeof ownedNarration!=='object'||Array.isArray(ownedNarration)) throw new Error('Invalid scene voice recordings.');
+  const entries=Object.entries(ownedNarration);
+  const muted=plan.narration===false||silent.test(project.prompt??'');
+  if(entries.length&&(project.productionMode!=='universal_studio'||muted)) throw new Error('Voice recordings require a narrated Universal Studio project.');
+  if(muted) return empty;
   if(!cues.length) throw new Error('This video needs spoken narration, but its script has no dialogue.');
+
+  const recorded=[];
+  for(const [id,asset] of entries) {
+    const cue=drafts.find(draft=>draft.sceneId===id);
+    if(!cue) throw new Error('The selected voice recording does not match a saved scene.');
+    if(!cue.text) throw new Error(`Save the narration transcript for scene ${cue.index+1} before using a voice recording.`);
+    await decodeOwnedNarration(cue,asset,work,timeline.slots?.[cue.index].budgetMs);
+    recorded.push(cue);
+  }
+
+  const generated=cues.filter(cue=>!cue.ownedAsset);
   const preset=voicePreset(project,plan,voice);
-  const provider=await synthesizeNarration(cues,work,preset,project.offline?{offline:true}:undefined);
+  const provider=generated.length?await synthesizeNarration(generated,work,preset,{
+    offline:project.offline||undefined,cacheDir:narrationCacheDir,preferredProvider:preferredNarrationProvider,
+  }):{voiceName:'Imported narration',voiceProvider:'owner-recording'};
   if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts,plan.pacing);
-  const totalMs=cues.reduce((sum,cue)=>sum+cue.durationMs,0);
-  const globalTempo=timeline.legacy?Math.max(1,totalMs/timeline.budgetMs):1;
-  await processCues(cues,async cue=>{
+  const recordedMs=recorded.reduce((sum,cue)=>sum+cue.durationMs,0);
+  const generatedMs=generated.reduce((sum,cue)=>sum+cue.durationMs,0);
+  const globalTempo=timeline.legacy?Math.max(1,generatedMs/(timeline.budgetMs-recordedMs)):1;
+  await processCues(generated,async cue=>{
     const budget=timeline.slots?.[cue.index].budgetMs;
     const tempo=Math.max(globalTempo,budget?cue.durationMs/(budget-34):1);
     if(!Number.isFinite(tempo)||!timeline.legacy&&tempo>1.48) {
@@ -187,7 +207,17 @@ async function createNarration(project,plan,work,voice,timeline) {
     cue.words=words;
     cue.timingSource=aligned?(tempo>1?provider.timingSource+'-retimed':provider.timingSource):'estimated';
   });
-  await alignLocalSpeech(cues.filter(cue=>cue.timingSource==='estimated'||cue.tempo>1),work);
+
+  for(const cue of recorded) {
+    const budget=timeline.slots?.[cue.index].budgetMs;
+    if(Number.isFinite(budget)&&cue.durationMs>budget) {
+      throw new Error(`Scene ${cue.index+1} voice recording exceeds the available cut. Use a shorter recording or extend the scene.`);
+    }
+    cue.tempo=1;
+    cue.words=captionWords(cue.text,undefined,cue.durationMs).words;
+    cue.timingSource='owner-recording-estimated';
+  }
+  await alignLocalSpeech(cues.filter(cue=>cue.ownedAsset||cue.timingSource==='estimated'||cue.tempo>1),work);
   const sceneTimings=timeline.build(drafts);
   for(const cue of cues) cue.offset=sceneTimings[cue.index].voiceStartMs;
   if(!timeline.legacy&&plan.scenes.some(scene=>scene.chapterId)) {
@@ -195,7 +225,11 @@ async function createNarration(project,plan,work,voice,timeline) {
     plan.scenes=plan.scenes.map((scene,index)=>({...scene,
       durationSeconds:(sceneTimings[index].endFrame-sceneTimings[index].startFrame)/fps}));
   }
-  return {...empty,...provider,cues,sceneTimings,tempo:Math.max(...cues.map(cue=>cue.tempo))};
+  const ownedNarrationSources=recorded.map(cue=>{
+    const {id,sha256,label,credit,license,url}=cue.ownedAsset;
+    return {id,sha256,label,credit,license,url,kind:'audio',sceneId:cue.sceneId,timingSource:cue.timingSource};
+  });
+  return {...empty,...provider,cues,sceneTimings,ownedNarrationSources,tempo:Math.max(...cues.map(cue=>cue.tempo))};
 }
 
 async function writePcmTrack(filename,duration,events) {
@@ -249,28 +283,34 @@ function sfxEvents(plan,timings,fps,duration) {
   return events;
 }
 
-async function mixScore(score, scoreSeconds, voiceTrack, effects, duration, work) {
+async function mixScore(score, voiceTrack, effects, duration, work, mixer) {
   const {ffmpeg} = binaries();
-  const inputArgs = ['-stream_loop', String(Math.ceil(duration / scoreSeconds) - 1), '-i', score];
+  const inputArgs = mixer.music?await importedBedInput(mixer.music,work,duration,'music')
+    :['-stream_loop', String(Math.ceil(duration / score.seconds) - 1), '-i', score.file];
   const fade = Math.min(0.35, duration * 0.1);
-  const filters = [
-    '[0:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=duration=' + duration
-      + ',volume=' + (voiceTrack ? ducking.bedGainDb : 0) + 'dB'
-      + ',afade=t=in:d=' + fade + ',afade=t=out:st=' + (duration - fade) + ':d=' + fade + '[score]',
-  ];
+  const trackFilter='aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=duration='+duration;
+  const fades=',afade=t=in:d='+fade+',afade=t=out:st='+(duration-fade)+':d='+fade;
+  const filters=['[0:a]'+trackFilter+',volume='+((voiceTrack?ducking.bedGainDb:0)+mixer.musicDb)+'dB'+fades+'[score]'];
+  let nextInput=1;
   let mix='[score]';
+  if(mixer.ambience) {
+    inputArgs.push(...await importedBedInput(mixer.ambience,work,duration,'ambience'));
+    filters.push('['+(nextInput++)+':a]'+trackFilter+',volume='+(-18+mixer.ambienceDb)+'dB'+fades+'[ambience]');
+    filters.push('[score][ambience]amix=inputs=2:normalize=0:duration=first[bed]');
+    mix='[bed]';
+  }
   if (voiceTrack) {
     inputArgs.push('-i',voiceTrack);
-    filters.push('[1:a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
-      + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4,asplit[sidechain][narration]');
-    filters.push(`[score][sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
+    filters.push('['+(nextInput++)+':a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
+      + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4,volume='+mixer.voiceDb+'dB,asplit[sidechain][narration]');
+    filters.push(`${mix}[sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
     filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=longest[program]');
     mix='[program]';
   }
   if(effects.length){
     const sfx=await writePcmTrack(path.join(work,'transition-fx.wav'),duration,effects);
     inputArgs.push('-i',sfx);
-    filters.push('['+(voiceTrack?2:1)+':a]aformat=channel_layouts=stereo,highpass=f=38,volume=-3dB[effects]');
+    filters.push('['+nextInput+':a]aformat=channel_layouts=stereo,highpass=f=38,volume=-3dB[effects]');
     filters.push(mix+'[effects]amix=inputs=2:normalize=0:duration=first[master]');
     mix='[master]';
   }
@@ -292,22 +332,23 @@ async function mixScore(score, scoreSeconds, voiceTrack, effects, duration, work
   return balanceProgram(normalized, work);
 }
 
-export async function createCreativeAudio(project, plan, work, {voice={}} = {}) {
+export async function createCreativeAudio(project, plan, work, options={}) {
+  const mixer=audioMixInputs(options);
   const duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error('The soundtrack requires a valid video duration.');
   await mkdir(work, {recursive: true});
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
   const timeline=planNarrationTimeline(project,plan.scenes,fps,null,plan.pacing);
-  const narration=await createNarration(project,plan,work,voice,timeline);
+  const narration=await createNarration(project,plan,work,timeline,options);
   const voiceTrack=narration.cues.length
     ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.cues) : null;
   const voiceover=voiceTrack?{file:voiceTrack,bytes:(await stat(voiceTrack)).size,
     verifiedCues:narration.cues.length,provider:narration.voiceProvider}:null;
   if(voiceover&&voiceover.bytes<=10000) throw new Error('The verified voiceover file is undersized.');
-  const score=await prepareScore(plan,narration.sceneTimings,fps,duration,work);
+  const score=mixer.music?null:await prepareScore(plan,narration.sceneTimings,fps,duration,work);
   const effects=broadcast?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
-  const mixed=await mixScore(score.file,score.seconds,voiceTrack,effects,duration,work);
+  const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer);
   const preview = path.join(work, 'creative-preview.m4a');
   const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
@@ -324,12 +365,16 @@ export async function createCreativeAudio(project, plan, work, {voice={}} = {}) 
     return Number((peak / 32768).toFixed(4));
   });
   const hasNarration = narration.cues.length > 0;
+  const recorded=narration.ownedNarrationSources.length;
+  const audioMode=recorded?(recorded===narration.cues.length?'owner-narration-and-score':'mixed-narration-and-score')
+    :hasNarration?'synthetic-narration-and-score':'generated-score';
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
-    failures:narration.failures,recoveries:narration.recoveries,
-    music:{...ducking,bedGainDb:hasNarration?ducking.bedGainDb:0,ducking:hasNarration,
+    failures:narration.failures,recoveries:narration.recoveries,ownedNarrationSources:narration.ownedNarrationSources,
+    cachedNarrationCues:narration.cachedCues,
+    music:{...ducking,bedGainDb:(hasNarration?ducking.bedGainDb:0)+mixer.musicDb,ducking:hasNarration,
       originalSfx:effects.length,sfxCues:[...new Set(effects.map(cue=>cue.kind))],
-      source:'Original in-app score',acts:score.acts,crossfadeSeconds:score.crossfadeSeconds},
-    audioMode: hasNarration ? 'synthetic-narration-and-score' : 'generated-score',
+      source:mixer.music?.label??'Original in-app score',acts:score?.acts??[],crossfadeSeconds:score?.crossfadeSeconds??null},
+    audioMode,
     ...(hasNarration ? {voiceName:narration.voiceName,voiceProvider:narration.voiceProvider,
       rate:narration.rate,pitch:narration.pitch,tempo:narration.tempo} : {}),
   };

@@ -45,7 +45,7 @@ function requestWorker(method,route,body) {
     const timeout=setTimeout(()=>{
       pending.delete(id);
       reject(new Error('The Studio worker took too long to answer.'));
-    },120_000);
+    },route==='owned-media/import'?1_800_000:120_000);
     pending.set(id,{resolve,reject,timeout});
     try {
       worker.postMessage({id,method,path:route,body});
@@ -132,7 +132,7 @@ async function start() {
   await app.whenReady();
   if(requestedWorkspace&&!path.isAbsolute(requestedWorkspace)) throw new Error('The supplied Studio workspace must be an absolute path.');
   if(proofPath&&!path.isAbsolute(proofPath)) throw new Error('The verification receipt needs an absolute path.');
-  if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar','coyote-review','kids-story','kids-story-review','kids-story-resume'].includes(proofMode)&&
+  if(proofPath&&['offline','review','resume-prepare','checkpoint','resume','calendar','coyote-review','kids-story','kids-story-review','kids-story-resume','editor'].includes(proofMode)&&
     (!requestedWorkspace||samePath(workspace,legacyWorkspace)||process.env.WWS_OFFLINE!=='1')) {
     throw new Error('Offline verification requires an isolated Studio workspace and WWS_OFFLINE=1.');
   }
@@ -160,7 +160,7 @@ async function start() {
   if(process.env.WWS_OFFLINE==='1') {
     session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,callback)=>callback({cancel:true}));
   }
-  ipcMain.handle('studio:request',(event,request)=>{
+  ipcMain.handle('studio:request',async (event,request)=>{
     const frame=event.senderFrame;
     const mainFrame=window?.webContents.mainFrame;
     if(!frame||!mainFrame||event.sender!==window.webContents||frame.routingId!==mainFrame.routingId||
@@ -169,6 +169,11 @@ async function start() {
     if(typeof route!=='string'||route.length>160||!/^[-a-z0-9]+(?:\/[-a-z0-9]+)*$/i.test(route)||
       (body!==undefined&&(typeof body!=='object'||body===null||Array.isArray(body)||JSON.stringify(body).length>65536))) {
       throw new Error('Invalid Studio request.');
+    }
+    if(route==='owned-media/import') {
+      const selected=await dialog.showOpenDialog(window,{title:'Import your media',properties:['openFile','multiSelections'],
+        filters:[{name:'Images, video and audio',extensions:['png','jpg','jpeg','webp','mp4','mov','mkv','webm','wav','m4a','mp3','flac','ogg','opus']}]});
+      return requestWorker('POST',route,{files:selected.filePaths});
     }
     return route.startsWith('phone/')?phone.request(route,body):requestWorker(body===undefined?'GET':'POST',route,body);
   });

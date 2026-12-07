@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {programFile} from './studio-runtime.mjs';
 import {promisify} from 'node:util';
@@ -197,6 +198,27 @@ export async function normalizedSpeech(cue,work,tempo=1) {
   }
 }
 
+export async function decodeOwnedNarration(cue,asset,work,budgetMs) {
+  const label=`Scene ${cue.index+1} voice recording`;
+  if(asset?.kind!=='audio'||typeof asset.path!=='string'||!path.isAbsolute(asset.path)||
+    !/^[a-f0-9]{64}$/.test(asset.sha256??'')||!Number.isFinite(asset.duration)||asset.duration<=0) {
+    throw new Error(`${label} needs a verified audio file from My media.`);
+  }
+  if(asset.duration>60||Number.isFinite(budgetMs)&&asset.duration*1000>budgetMs+25) {
+    throw new Error(`${label} exceeds the available cut. Use a shorter recording or extend the scene.`);
+  }
+  cue.destination=asset.path;
+  try {await normalizedSpeech(cue,work);}
+  catch(error) {
+    const reason=/undersized|silent|steady tone/.test(error.message)?'The file is too short, silent, or contains a steady tone.':'The audio could not be decoded.';
+    throw new Error(`${label} could not be verified. ${reason}`,{cause:error});
+  }
+  if(Number.isFinite(budgetMs)&&cue.durationMs>budgetMs) {
+    throw new Error(`${label} exceeds the available cut. Use a shorter recording or extend the scene.`);
+  }
+  cue.ownedAsset=asset;
+}
+
 export async function processCues(cues,processCue) {
   const workers=await Promise.allSettled(Array.from({length:Math.min(cues.length,4)},async(_,worker)=>{
     for(let index=worker;index<cues.length;index+=4) await processCue(cues[index]);
@@ -205,18 +227,82 @@ export async function processCues(cues,processCue) {
   if(failure) throw failure.reason;
 }
 
-export async function synthesizeNarration(cues,work,preset,{offline=process.env.WWS_OFFLINE_TTS==='1'}={}) {
+function audioHash(bytes) {return createHash('sha256').update(bytes).digest('hex');}
+
+function cacheFiles(directory,provider,preset,cue) {
+  const key=audioHash(JSON.stringify([1,provider,process.platform,preset.provider,preset.voiceName,preset.edge,preset.kokoro,
+    preset.rate,preset.pitch,process.env.WWS_EDGE_VOICE,process.env.WWS_KOKORO_VOICE,cue.chapterId,cue.text]));
+  const file=path.join(directory,key);
+  return {audio:file+'.raw',receipt:file+'.json'};
+}
+
+async function cachedSpeech(directory,provider,preset,cue) {
+  try {
+    const {audio,receipt}=cacheFiles(directory,provider,preset,cue);
+    const saved=JSON.parse(await readFile(receipt,'utf8'));
+    const bytes=await readFile(audio);
+    if(typeof saved.voiceProvider!=='string'||!saved.voiceName||audioHash(bytes)!==saved.sha256) return null;
+    return {saved,bytes,durationMs:inspectSpeechPcm(bytes).durationMs};
+  } catch {return null;}
+}
+
+async function saveSpeechCache(directory,provider,preset,cue,result) {
+  const {audio,receipt}=cacheFiles(directory,provider,preset,cue);
+  const bytes=await readFile(cue.pcm);
+  const stamp=randomUUID();
+  const temporary=audio+'.'+stamp+'.tmp';
+  const record=receipt+'.'+stamp+'.tmp';
+  try {
+    await writeFile(temporary,bytes);
+    await writeFile(record,JSON.stringify({...result,sha256:audioHash(bytes),words:cue.words}),'utf8');
+    await rename(temporary,audio);
+    await rename(record,receipt);
+  } finally {await Promise.allSettled([rm(temporary,{force:true}),rm(record,{force:true})]);}
+}
+
+function matchesVoice(first,second) {
+  return ['voiceProvider','voiceName','rate','pitch','timingSource'].every(key=>first[key]===second[key]);
+}
+
+export async function synthesizeNarration(cues,work,preset,{offline=process.env.WWS_OFFLINE_TTS==='1',cacheDir,preferredProvider}={}) {
   const providers=offline?['native speech','kokoro']:['edge-tts','native speech','kokoro'];
+  if(['windows-sapi','macos-say','espeak-ng'].includes(preferredProvider)) preferredProvider='native speech';
+  const initial=providers.indexOf(preferredProvider);
+  if(initial>0) providers.unshift(...providers.splice(initial,1));
+  if(cacheDir) await mkdir(cacheDir,{recursive:true});
   const problems=[];
   for(const provider of providers){
-    const result=provider==='native speech'?await offlineSpeech(cues,work,preset):await neuralSpeech(cues,work,preset,provider);
+    const generated=new Map();
+    if(cacheDir) await processCues(cues,async cue=>{
+      const found=await cachedSpeech(cacheDir,provider,preset,cue);
+      if(found) generated.set(cue,found);
+    });
+    const first=generated.values().next().value;
+    for(const [cue,cached] of generated) if(!matchesVoice(first.saved,cached.saved)) generated.delete(cue);
+    let missing=cues.filter(cue=>!generated.has(cue));
+    const speak=(pending)=>provider==='native speech'?offlineSpeech(pending,work,preset):neuralSpeech(pending,work,preset,provider);
+    let result=missing.length?await speak(missing):first.saved;
+    if(result.voiceProvider&&first&&!matchesVoice(first.saved,result)) {
+      missing=cues;
+      generated.clear();
+      result=await speak(missing);
+    }
     if(!result.voiceProvider) {
       problems.push(provider+': '+result.problem);
       continue;
     }
     try {
-      await processCues(cues,cue=>normalizedSpeech(cue,work));
-      return {...result,failures:problems.map(()=> 'tts-unavailable'),recoveries:problems.map(()=> 'tts-switch')};
+      await processCues(missing,cue=>normalizedSpeech(cue,work));
+      await processCues([...generated],async ([cue,cached])=>{
+        cue.pcm=path.join(work,'pcm-'+cue.index+'.raw');
+        await writeFile(cue.pcm,cached.bytes);
+        cue.durationMs=cached.durationMs;
+        cue.words=cached.saved.words;
+      });
+      const {voiceName,voiceProvider,rate,pitch,timingSource}=result;
+      const metadata={voiceName,voiceProvider,rate,pitch,timingSource};
+      if(cacheDir) await processCues(missing,cue=>saveSpeechCache(cacheDir,provider,preset,cue,metadata).catch(()=>{}));
+      return {...metadata,cachedCues:generated.size,failures:problems.map(()=> 'tts-unavailable'),recoveries:problems.map(()=> 'tts-switch')};
     } catch(error) {
       const reason=/^The speech provider returned/.test(error.message)?error.message:'provider files could not be decoded';
       problems.push(provider+': '+reason);

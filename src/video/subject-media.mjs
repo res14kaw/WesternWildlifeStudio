@@ -94,7 +94,9 @@ export function broadcastVisualShots(project,assets,{requireFiles=false,includeC
     const candidates=scene.mediaPreference==='archival_photo'||scene.mediaPreference==='diagram'?[...photos,...slices]:[...slices,...photos];
     const missionTerms=apolloMissionIds(scene.exactVisualEntities).size
       ?scene.exactVisualEntities:[scene.narrationText,scene.caption];
-    const usable=candidates.filter(({asset})=>!apolloMissionConflict(missionTerms,[asset.label,asset.source,asset.missionIdentity]));
+    const suitable=candidates.filter(({asset})=>!apolloMissionConflict(missionTerms,[asset.label,asset.source,asset.missionIdentity]));
+    const usable=suitable.filter(({asset})=>asset.visualMatch!=='owner-supplied');
+    const owned=strict?[]:suitable.filter(({asset})=>asset.visualMatch==='owner-supplied'&&matchesScene(asset,scene));
     const illustrations=usable.filter(({asset})=>generatedArt(asset)&&matchesScene(asset,scene));
     const exact=usable.filter(({asset})=>!generatedArt(asset)&&(groundedSubject(asset)||!strict)&&matchesScene(asset,scene));
     const contextual=usable.filter(({asset})=>!generatedArt(asset)&&scene.sceneId&&asset.contextSceneIds?.includes(scene.sceneId));
@@ -130,7 +132,7 @@ export function broadcastVisualShots(project,assets,{requireFiles=false,includeC
     if(includeChoices||manual) {
       const choices=visualMode==='diagram'?diagramCandidates:visualMode==='ai_illustration'?illustrations:
         [...exact,...contextual,...broad,...(project.sourceMode==='recorded'?[]:illustrations)];
-      alternatives.push(choices.map(candidate=>({...candidate,exact:exact.includes(candidate),contextual:!exact.includes(candidate)&&!generatedArt(candidate.asset)})));
+      alternatives.push([...choices,...owned].map(candidate=>({...candidate,exact:exact.includes(candidate),contextual:!exact.includes(candidate)&&!generatedArt(candidate.asset)})));
     }
     return {...shot,exact:matched,contextual:Boolean(shot.asset)&&!matched&&!generatedArt(shot.asset)};
   });

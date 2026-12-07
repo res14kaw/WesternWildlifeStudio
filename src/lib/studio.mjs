@@ -10,7 +10,10 @@ import {refreshTrends,startTrendWatch,trendSnapshot} from './trends.mjs';
 import {prepareAssets} from './asset-engine.mjs';
 import {describeVisualSearchFailure} from './universal-visuals.mjs';
 import {binaries,createMix} from './media.mjs';
-import {desktop,exportProject,openOutputFolder,thumbnail} from './renderer.mjs';
+import {desktop,exportDraft,exportProject,exportVariant,openOutputFolder,thumbnail} from './renderer.mjs';
+import {orderStudioQueue,restoreStudioQueue} from './studio-queue.mjs';
+import {applyStoryboardEdits,storyboardFor} from './storyboard-edits.mjs';
+import {createOwnedMediaLibrary,normalizeMixSettings} from './owned-media.mjs';
 import {existingExportFile} from './export-location.mjs';
 import {createCreativePlan} from './creative-plan.mjs';
 import {createCreativeAudio} from './creative-audio.mjs';
@@ -34,6 +37,8 @@ const stateFile = path.join(storage,'studio.json');
 const settingsFile = path.join(storage,'settings.json');
 const calendarFile = path.join(storage,'posting-calendar.json');
 const learner=createLearnerAgent({file:path.join(storage,'studio-memory.json')});
+const ownedMedia=createOwnedMediaLibrary(root);
+const storyboardModels=new WeakMap();
 let healthCache=null;
 let healthCheck=null;
 const active = new Set(['queued','preparing','rendering','swapping']);
@@ -63,12 +68,8 @@ const memory = globalThis.westernWildlifeStudio ??= (() => {
       project.automaticUpload={...project.automaticUpload,state:'interrupted',
         message:'Studio restarted. Retry this exact private upload from Review.'};
     }
-    if (active.has(project.status)) {
-      project.status = 'interrupted';
-      project.message = 'Interrupted by shutdown. Use Retry to resume from the saved files.';
-    }
   }
-  return {projects,jobs:[],running:false};
+  return {projects,jobs:restoreStudioQueue(projects),running:false,current:null};
 })();
 
 function save() {saveJson(stateFile,memory.projects);}
@@ -128,7 +129,7 @@ export function trends(refresh=false) {
   return trendSnapshot();
 }
 
-const downloadable=new Set(['video','thumbnail','title','description','tags','metadata','review','receipt']);
+const downloadable=new Set(['video','thumbnail','title','description','tags','metadata','review','receipt','subtitles']);
 export async function projectDownload(id,kind,expectedSha) {
   if(!downloadable.has(kind)) throw new Error('Unknown export file.');
   const output=projectById(id).export;
@@ -161,8 +162,14 @@ function publicAssets(assets) {
 }
 
 function publicProject(project) {
-  const {mixPath:_mixPath,kidsStory:_kidsStory,...item} = project;
-  return {...item,assets:publicAssets(project.assets)};
+  const {mixPath:_mixPath,kidsStory:_kidsStory,queuedJob,pendingEdit:_pendingEdit,editHistory:_editHistory,voicePreset:_voicePreset,...item} = project;
+  let storyboard;
+  if(project.status==='ready'&&project.assets&&!project.export) {
+    if(!storyboardModels.has(project.assets)) storyboardModels.set(project.assets,storyboardFor(project));
+    storyboard=storyboardModels.get(project.assets);
+  }
+  return {...item,queuePosition:queuedJob?.position,canUndoEdit:Boolean(project.editHistory?.length),
+    storyboard,assets:publicAssets(project.assets)};
 }
 
 export function studioSnapshot() {
@@ -172,7 +179,25 @@ export function studioSnapshot() {
     if (!assets) continue;
     for (const asset of [...assets.photos,...assets.alternates,...assets.clips,assets.call,assets.ambience,assets.background].filter(Boolean)) vault.set(asset.url,asset);
   }
-  return {projects,brand,vault:[...vault.values()],settings:settingsStatus(),trends:trends(),calendar:readPostingCalendar()};
+  return {projects,brand,vault:[...vault.values()],ownedMedia:ownedMedia.snapshot(),settings:settingsStatus(),trends:trends(),calendar:readPostingCalendar()};
+}
+
+export function importOwnedMedia(files) {return ownedMedia.importFiles(files);}
+export function saveBrandPreset(preset) {return ownedMedia.savePreset(preset);}
+
+async function publishOwnedVisual(id,asset) {
+  const filename=asset.sha256+'.'+asset.extension;
+  const url='/cache/'+id+'/'+filename;
+  const local=path.join(root,'public',url.slice(1));
+  await mkdir(path.dirname(local),{recursive:true});
+  await copyFile(asset.path,local);
+  return {...asset,path:local,url};
+}
+
+async function brandForProject(id,preset) {
+  if(!preset) return undefined;
+  const logo=preset.logo?await publishOwnedVisual(id,preset.logo):null;
+  return {name:preset.name,titleText:preset.titleText,accent:preset.accent,logoUrl:logo?.url,logoSha256:logo?.sha256};
 }
 
 function readPostingCalendar() {
@@ -187,14 +212,17 @@ export function savePostingCalendar(input) {
 
 function enqueue(project, action, input={}) {
   if (active.has(project.status)) throw new Error('That project is already in the queue.');
-  delete project.finalReview;
+  if(!['draft','variant'].includes(action)) delete project.finalReview;
+  const previousStatus=project.status;
   project.status = 'queued';
   project.lastAction = action;
   project.progress = 0;
   project.message = 'Waiting for the studio worker';
   delete project.error;
-  memory.jobs.push({id:project.id,action,openOutput:input.openOutput===true,
-    refreshAssets:input.refreshAssets===true,reparse:input.reparse===true});
+  const job={id:project.id,action,previousStatus,position:memory.jobs.length,openOutput:input.openOutput===true,
+    refreshAssets:input.refreshAssets===true,reparse:input.reparse===true};
+  project.queuedJob=job;
+  memory.jobs.push(job);
   save();
   setTimeout(processJobs,0);
   return publicProject(project);
@@ -241,12 +269,36 @@ export async function createProject(input) {
   const project={...plan,formatChoice:kids?'long':input.format ?? 'auto',...(kids?{}:{trend:trends()}),id:randomUUID(),createdAt:new Date().toISOString(),status:'new',
     sourceMode,modeChoice,automaticUpload,...(offline?{offline:true}:{}),
     renderAfterPrepare:Boolean(automaticUpload)||input.renderAfterPrepare===true,openAfterRender:input.openOutput===true};
+  const preset=await ownedMedia.resolvePreset(input.brandPresetId);
+  if(preset) {
+    project.brandPresetId=preset.id;
+    project.brandStyle=await brandForProject(project.id,preset);
+  }
   memory.projects.unshift(project);
   return enqueue(project,'prepare');
 }
 
 export async function projectAction(id, action, input={}) {
   const project=projectById(id);
+  if(action==='queue-up'||action==='queue-down') {
+    orderStudioQueue(memory.jobs,id,action==='queue-up'?-1:1);
+    save();
+    return publicProject(project);
+  }
+  if(action==='cancel-job') {
+    const index=memory.jobs.findIndex(job=>job.id===id);
+    if(index>=0) {
+      const [job]=memory.jobs.splice(index,1);
+      delete project.queuedJob;
+      memory.jobs.forEach((queued,position)=>{queued.position=position;});
+      settleCancelled(project,job);
+    } else if(active.has(project.status)&&memory.current?.job.id===id) {
+      memory.current.controller.abort();
+      project.message='Cancelling at the next safe checkpoint';
+    } else throw new Error('There is no active production job to cancel.');
+    save();
+    return publicProject(project);
+  }
   if(action==='retry-upload') {
     if(!['blocked','interrupted'].includes(project.automaticUpload?.state)||project.status!=='finished') {
       throw new Error('There is no interrupted automatic upload for this export.');
@@ -267,6 +319,49 @@ export async function projectAction(id, action, input={}) {
     project.finalReview=review;
     save();
     return publicProject(project);
+  }
+  if(['storyboard','undo-edit','mix','owned-visual','owned-narration'].includes(action)) {
+    if(project.status!=='ready'||!project.assets||project.export||project.youtubeUpload?.receipt?.videoId) {
+      throw new Error('Finish preparing the preview before editing it. Create a new project to edit an existing export.');
+    }
+    if(action==='undo-edit') {
+      const prior=project.editHistory?.at(-1);
+      if(!prior) throw new Error('There is no saved edit to undo.');
+      if(!existsSync(prior.mixPath)) throw new Error('The previous mix is missing.');
+      project.editHistory.pop();
+      Object.assign(project,prior,{message:'The previous edit was restored.'});
+      save();
+      return publicProject(project);
+    }
+    if(action==='storyboard') {
+      applyStoryboardEdits(project,input);
+      project.pendingEdit={kind:'storyboard',input};
+    } else if(action==='mix') {
+      const mixSettings=normalizeMixSettings(input.mixSettings??input);
+      const brandPresetId=Object.hasOwn(input,'brandPresetId')?input.brandPresetId:project.brandPresetId;
+      await Promise.all([ownedMedia.resolveMix(mixSettings),ownedMedia.resolvePreset(brandPresetId)]);
+      if(project.status!=='ready') throw new Error('The project changed while verifying the imported audio.');
+      project.pendingEdit={kind:'mix',mixSettings,brandPresetId};
+    } else if(action==='owned-narration') {
+      const scene=storyboardFor(project)?.scenes.find(({id:sceneId})=>sceneId===input.sceneId);
+      if(project.productionMode!==UNIVERSAL_STUDIO||project.assets.generatedPlan.narration===false||!scene?.narrationText.trim()) {
+        throw new Error('Choose a Universal scene that already has a narration transcript.');
+      }
+      const media=input.mediaId?await ownedMedia.resolve(input.mediaId):null;
+      if(project.status!=='ready'||input.revision!==storyboardFor(project)?.revision) throw new Error('Refresh the storyboard before changing its narration.');
+      if(media&&media.kind!=='audio') throw new Error('Choose an imported audio recording.');
+      project.pendingEdit={kind:'owned-narration',sceneId:scene.id,mediaId:media?.id??null};
+    } else {
+      if(project.productionMode!==UNIVERSAL_STUDIO||project.requiresSubjectVisuals) {
+        throw new Error('Imported visuals are supported in Universal projects without a required verified subject.');
+      }
+      const scene=project.assets.generatedPlan.scenes.find(({sceneId})=>sceneId===input.sceneId);
+      const media=await ownedMedia.resolve(input.mediaId);
+      if(project.status!=='ready'||input.revision!==storyboardFor(project)?.revision) throw new Error('Refresh the storyboard before replacing this scene.');
+      if(!scene||!['photo','clip'].includes(media.kind)||!media.sceneReady) throw new Error('Choose an imported visual approved for scene use.');
+      project.pendingEdit={kind:'owned-visual',sceneId:scene.sceneId,mediaId:media.id};
+    }
+    return enqueue(project,action==='mix'?'mix':'storyboard');
   }
   if(action==='metadata'){
     if(project.status!=='ready'||!project.assets||project.youtubeUpload?.receipt?.videoId){
@@ -292,11 +387,28 @@ export async function projectAction(id, action, input={}) {
   }
   if (action === 'retry') {
     const lastAction=project.lastAction || 'prepare';
+    if(!['failed','interrupted'].includes(project.status)) throw new Error('Only a failed or interrupted job can be retried.');
+    if(lastAction==='prepare'&&input.localOnly&&!project.offline) throw new Error('Reconnect before repeating a source search.');
     if(input.reviewFirst===true && lastAction==='prepare' && !active.has(project.status)) project.renderAfterPrepare=false;
     return enqueue(project,lastAction,{
       openOutput:input.reviewFirst!==true && project.openAfterRender,
       refreshAssets:lastAction==='prepare'&&input.refreshAssets!==false,
     });
+  }
+  if(action==='draft') {
+    if(!['ready','finished'].includes(project.status)||!project.assets||!project.mixPath||!existsSync(project.mixPath)) {
+      throw new Error('Prepare a project before making a draft.');
+    }
+    return enqueue(project,action);
+  }
+  if(action==='variant') {
+    if(project.status!=='finished'||!project.mediaQa?.passed) throw new Error('Finish and verify the original MP4 first.');
+    const startSeconds=input.startSeconds??0;
+    if(!Number.isFinite(startSeconds)||startSeconds<0||startSeconds>=project.durationSeconds || (project.format==='short'&&startSeconds!==0)) {
+      throw new Error('Choose a start time inside the landscape video.');
+    }
+    project.variantStartSeconds=startSeconds;
+    return enqueue(project,action);
   }
   if (action === 'resume-render') {
     if(!['failed','interrupted'].includes(project.status)||project.lastAction!=='render'||!project.assets||
@@ -306,6 +418,7 @@ export async function projectAction(id, action, input={}) {
     return enqueue(project,'render',{openOutput:project.openAfterRender});
   }
   if (action === 'reprepare') {
+    if(input.localOnly&&!project.offline) throw new Error('Reconnect before repeating a source search.');
     if(project.status==='finished'||project.export||project.youtubeUpload?.receipt?.videoId) {
       throw new Error('Create a new project to rebuild a video that already has an export or YouTube receipt.');
     }
@@ -313,6 +426,7 @@ export async function projectAction(id, action, input={}) {
     return enqueue(project,'prepare',{refreshAssets:input.refreshAssets!==false,reparse:true});
   }
   if (!['render','swap'].includes(action)) throw new Error('Choose a supported project action.');
+  if(action==='render'&&project.status!=='ready') throw new Error('Choose a prepared project before starting a new render.');
   if (!project.assets || !project.mixPath || !existsSync(project.mixPath)) throw new Error('Prepare the project assets before using this action.');
   if (action === 'swap') {
     if(project.productionMode===KIDS_STORY) throw new Error('Kids Story uses its animated cast and sets. Rebuild the preview to prepare the story again.');
@@ -638,20 +752,118 @@ async function prepareProduction(project, work, job, emit, evidence) {
     generatedPlan.narration=false;
   }
   emit(62,generatedPlan.narration===false?'Creating the original soundtrack':'Preparing scene narration and music');
-  const mix=await createCreativeAudio(project,generatedPlan,work,{voice:suggestion?.voice??{}});
+  project.voicePreset=suggestion?.voice??{};
+  const narrationCacheDir=path.join(storage,'work',project.id,'speech-cache');
+  const mix=await createCreativeAudio(project,generatedPlan,work,{voice:project.voicePreset,narrationCacheDir});
   evidence.failures.push(...mix.failures);
   evidence.recoveries.push(...mix.recoveries);
-  const generatedAudio={mode:mix.audioMode,narration:mix.audioMode==='synthetic-narration-and-score',
+  const generatedAudio=generatedAudioRecord(mix);
+  evidence.narration=generatedAudio;
+  evidence.music=mix.music;
+  evidence.transitions=generatedPlan.scenes.map(scene=>scene.transitionType).filter(Boolean);
+  return {assets:{...visuals,generatedPlan,generatedAudio,sourceGap,narrationPath:mix.voiceover?.file},mix};
+}
+
+function generatedAudioRecord(mix) {
+  const generatedAudio={mode:mix.audioMode,narration:Boolean(mix.voiceover),
     voiceName:mix.voiceName,voiceProvider:mix.voiceProvider,sceneTimings:mix.sceneTimings,
     rate:mix.rate,pitch:mix.pitch,tempo:mix.tempo,music:mix.music};
   if(mix.voiceover) {
     const {bytes,verifiedCues,provider}=mix.voiceover;
     generatedAudio.voiceover={bytes,verifiedCues,provider};
   }
-  evidence.narration=generatedAudio;
-  evidence.music=mix.music;
-  evidence.transitions=generatedPlan.scenes.map(scene=>scene.transitionType).filter(Boolean);
-  return {assets:{...visuals,generatedPlan,generatedAudio,sourceGap},mix};
+  if(mix.ownedNarrationSources?.length) generatedAudio.ownedNarrationSources=mix.ownedNarrationSources;
+  return generatedAudio;
+}
+
+function editSnapshot(project) {
+  const {assets,durationSeconds,kidsStory,mixPath,mixSettings,seo,thumbnailUrl,draft,brandPresetId,brandStyle,ownedNarration}=project;
+  return {assets,durationSeconds,kidsStory,mixPath,mixSettings,seo,thumbnailUrl,draft,brandPresetId,brandStyle,ownedNarration};
+}
+
+async function prepareEditedProject(project,work,emit,signal) {
+  const edit=project.pendingEdit;
+  if(!edit) throw new Error('No saved change is available. Open the storyboard or mix controls to try again.');
+  const candidate={...project,status:'ready',assets:structuredClone(project.assets)};
+  const cut=edit.kind==='storyboard'?applyStoryboardEdits(candidate,edit.input):null;
+  let assets=cut?.assets??candidate.assets;
+  const revision=randomUUID();
+  const editWork=path.join(work,'edits',revision);
+  await mkdir(editWork,{recursive:true});
+  if(cut) {
+    candidate.durationSeconds=cut.durationSeconds;
+    if(cut.story) candidate.kidsStory=cut.story;
+  }
+  if(edit.kind==='owned-visual') {
+    const {sceneId,mediaId}=edit;
+    const source=await ownedMedia.resolve(mediaId);
+    const record={...await publishOwnedVisual(project.id,source),visualMatch:'owner-supplied',sceneIds:[sceneId]};
+    const kind=source.kind==='clip'?'clips':'photos';
+    if(assets[kind].some(asset=>asset.sha256===source.sha256)) throw new Error('This source is already in the cut. Select a different visual.');
+    assets[kind]=[...assets[kind],record];
+    const scenes=broadcastVisualShots(candidate,assets,{requireFiles:true,includeChoices:true});
+    const index=assets.generatedPlan.scenes.findIndex(scene=>scene.sceneId===sceneId);
+    const selected=[scenes[index],...scenes[index].choices].find(shot=>shot.asset?.sha256===source.sha256);
+    if(!selected) throw new Error('This imported media could not cover the selected scene. Try a longer clip or a still image.');
+    assets.visualOverrides={...assets.visualOverrides,[sceneId]:selected.selectionKey};
+  }
+  if(edit.kind==='mix') {
+    candidate.mixSettings=edit.mixSettings;
+    candidate.brandPresetId=edit.brandPresetId??null;
+    candidate.brandStyle=await brandForProject(project.id,await ownedMedia.resolvePreset(edit.brandPresetId));
+  }
+  if(edit.kind==='owned-narration') {
+    candidate.ownedNarration={...project.ownedNarration};
+    if(edit.mediaId) candidate.ownedNarration[edit.sceneId]=edit.mediaId;
+    else delete candidate.ownedNarration[edit.sceneId];
+    const timings=candidate.assets.generatedAudio.sceneTimings;
+    assets.generatedPlan.scenes=assets.generatedPlan.scenes.map((scene,index)=>({...scene,
+      editorDurationFrames:timings[index].endFrame-timings[index].startFrame}));
+  }
+  const mixChanged=edit.kind==='mix'&&JSON.stringify(edit.mixSettings)!==JSON.stringify(normalizeMixSettings(project.mixSettings));
+  if(mixChanged||cut?.audioChanged||edit.kind==='owned-narration') {
+    candidate.mixSettings=edit.mixSettings??project.mixSettings;
+    const mixSettings=await ownedMedia.resolveMix(candidate.mixSettings);
+    const options={mixSettings,ownedMusic:mixSettings.music,ownedAmbience:mixSettings.ambience};
+    emit(20,'Rebuilding the soundtrack and timed captions');
+    let mix;
+    if(project.productionMode===KIDS_STORY) {
+      const kids=await prepareKidsAudio(candidate.kidsStory,editWork,emit,options);
+      mix=kids.mix;
+      candidate.durationSeconds=kids.timeline.seconds;
+      assets={...assets,kidsTimeline:kids.timeline,kidsAudio:{voiceEngine:kids.voiceEngine,lipSync:kids.lipSync,voiceStem:kids.voiceStem}};
+    } else if(project.productionMode===UNIVERSAL_STUDIO) {
+      const ownedNarration=Object.fromEntries(await Promise.all(Object.entries(candidate.ownedNarration??{})
+        .map(async ([sceneId,assetId])=>[sceneId,await ownedMedia.resolve(assetId)])));
+      mix=await createCreativeAudio(candidate,assets.generatedPlan,editWork,{...options,voice:project.voicePreset,ownedNarration,
+        narrationCacheDir:path.join(work,'speech-cache'),preferredNarrationProvider:project.assets.generatedAudio.voiceProvider});
+      assets={...assets,generatedAudio:generatedAudioRecord(mix),narrationPath:mix.voiceover?.file};
+    } else {
+      mix=await createMix(candidate,assets,editWork,options);
+    }
+    signal.throwIfAborted();
+    const preview='preview-'+revision+'.m4a';
+    const previewFile=path.join(root,'public/cache',project.id,preview);
+    await mkdir(path.dirname(previewFile),{recursive:true});
+    await copyFile(mix.preview,previewFile);
+    candidate.mixPath=mix.mixed;
+    assets={...assets,mixUrl:'/cache/'+project.id+'/'+preview,waveform:mix.waveform,waveformDurationSeconds:mix.waveformDurationSeconds};
+    assets.ownedAudioSources=[mixSettings.music,mixSettings.ambience].filter(Boolean).map(({path:_path,...asset})=>asset);
+  }
+  candidate.assets=assets;
+  candidate.draft=undefined;
+  candidate.seo=seoFor(candidate,assets);
+  emit(75,'Rendering the updated cover');
+  candidate.thumbnailUrl=await thumbnail(candidate,editWork);
+  signal.throwIfAborted();
+  return editSnapshot(candidate);
+}
+
+function settleCancelled(project,job) {
+  project.status=['ready','finished'].includes(job.previousStatus)?job.previousStatus:'interrupted';
+  project.message='Production cancelled. Saved media is available.';
+  project.progress=project.status==='interrupted'?0:100;
+  delete project.error;
 }
 
 async function processJobs() {
@@ -661,10 +873,17 @@ async function processJobs() {
     let job;
     while ((job = memory.jobs.shift())) {
       const project = projectById(job.id);
-      const status = {prepare:'preparing',render:'rendering',swap:'swapping'}[job.action];
+      const status = {prepare:'preparing',render:'rendering',swap:'swapping',storyboard:'preparing',mix:'preparing',draft:'rendering',variant:'rendering'}[job.action];
+      const controller=new AbortController();
+      const {signal}=controller;
+      memory.current={job,controller};
+      delete project.queuedJob;
+      memory.jobs.forEach((queued,position)=>{queued.position=position;});
       project.status = status;
+      save();
       const work = path.join(storage,'work',project.id);
       const emit = (progress,message) => {
+        if(signal.aborted) return;
         project.progress = Math.max(project.progress, Math.round(progress));
         project.message = message;
       };
@@ -674,46 +893,68 @@ async function processJobs() {
         await mkdir(work,{recursive:true});
         emit(3,'Starting ' + status);
         if (job.action === 'prepare') {
+          const revised={...project};
+          const prepName='prepare-'+randomUUID();
+          const prepWork=path.join(work,prepName);
           await recordLearning(project,{status:'started',qa:{status:'pending'}});
-          const {assets,mix}=await prepareProduction(project,work,job,emit,evidence);
+          const {assets,mix}=await prepareProduction(revised,prepWork,job,emit,evidence);
+          signal.throwIfAborted();
           const publicDir = path.join(root,'public/cache',project.id);
           await mkdir(publicDir,{recursive:true});
-          await copyFile(mix.preview,path.join(publicDir,'preview.m4a'));
-          project.assets = {...assets,mixUrl:'/cache/' + project.id + '/preview.m4a',waveform:mix.waveform,waveformDurationSeconds:mix.waveformDurationSeconds};
-          project.mixPath = mix.mixed;
-          project.seo = seoFor(project,project.assets);
+          const previewName=project.assets?prepName+'.m4a':'preview.m4a';
+          await copyFile(mix.preview,path.join(publicDir,previewName));
+          revised.assets = {...assets,mixUrl:'/cache/' + project.id + '/'+previewName,waveform:mix.waveform,waveformDurationSeconds:mix.waveformDurationSeconds};
+          revised.mixPath = mix.mixed;
+          revised.seo = seoFor(revised,revised.assets);
           emit(77,'Making the thumbnail');
-          project.thumbnailUrl = await thumbnail(project,work);
+          revised.thumbnailUrl = await thumbnail(revised,prepWork);
           await recordLearning(project,{...evidence,status:'prepared',qa:{status:'pending'}});
+          signal.throwIfAborted();
+          Object.assign(project,revised,{progress:project.progress});
         } else if (job.action === 'swap') {
           emit(25,'Replacing the selected visual');
           const assets=replacePreparedVisual(project,project.pendingSourceReplacement??{});
           const seo=seoFor(project,assets);
           const thumbnailUrl=await thumbnail({...project,assets,seo},work);
+          signal.throwIfAborted();
           Object.assign(project,{assets,seo,thumbnailUrl});
           delete project.pendingSourceReplacement;
+        } else if(job.action==='draft') {
+          project.draft=await exportDraft(project,emit,signal);
+        } else if(job.action==='variant') {
+          const file=await projectDownload(project.id,'video',project.export.sha256);
+          project.variant=await exportVariant(project,file,emit,signal);
+        } else if(['storyboard','mix'].includes(job.action)) {
+          const next=await prepareEditedProject(project,work,emit,signal);
+          project.editHistory=[...(project.editHistory??[]).slice(-7),editSnapshot(project)];
+          Object.assign(project,next);
+          if(project.automaticUpload?.state==='queued') project.automaticUpload=null;
+          delete project.pendingEdit;
         } else {
           if(project.productionMode===WILDLIFE_YOUTUBE && project.assets.generatedPlan && project.assets.sourceGap) {
             throw new Error('This older project has no verified source footage or field recording. Prepare it again before rendering.');
           }
           project.learningRunId??=randomUUID();
-          project.export = await exportProject(project,work,emit);
+          project.export = await exportProject(project,work,emit,signal);
           emit(97,'Auditing the final MP4');
           project.mediaQa=await auditRenderedMedia(project.export,root);
+          signal.throwIfAborted();
           if(!project.mediaQa.passed) {
             evidence.qa=learnerQa(project.mediaQa);
             evidence.failures.push('qa-failed');
             throw new Error('Final video failed media verification: '+auditFailure(project.mediaQa)+'. Check the Media QA details before retrying.');
           }
           await recordLearning(project,{status:'finished',qa:learnerQa(project.mediaQa)});
-          if(job.openOutput) {
+          if(job.openOutput&&!signal.aborted) {
             try {await openOutputFolder(project.export.files);}
             catch {project.export.openOutputError='The export was saved. Windows could not open the folder.';}
           }
         }
-        project.status = job.action === 'render' ? 'finished' : 'ready';
+        signal.throwIfAborted();
+        project.status = job.action === 'render' || ['draft','variant'].includes(job.action)&&job.previousStatus==='finished' ? 'finished' : 'ready';
         emit(100,job.action==='render'?
           (project.productionMode===WILDLIFE_YOUTUBE?'Exported and verified on Desktop':'Exported and verified locally'):
+          job.action==='draft'?'Draft preview saved.':job.action==='variant'?'Alternate format saved for review.':
           'Preview prepared. Play it in Review, then render the final MP4.');
         if(job.action==='render' && project.automaticUpload?.state==='queued') {
           save();
@@ -724,6 +965,18 @@ async function processJobs() {
           enqueue(project,'render',{openOutput:project.openAfterRender});
         }
       } catch (error) {
+        if(signal.aborted) {
+          settleCancelled(project,job);
+          save();
+          continue;
+        }
+        if(['draft','variant','storyboard','mix'].includes(job.action)&&['ready','finished'].includes(job.previousStatus)) {
+          project.status=job.previousStatus;
+          project.message='The requested change could not be completed. Your last verified cut is available.';
+          project.error=sanitizeError(error);
+          save();
+          continue;
+        }
         project.status = 'failed';
         project.error = sanitizeError(error);
         project.message = 'Project paused after an error';
@@ -736,6 +989,9 @@ async function processJobs() {
       }
     }
   } finally {
+    memory.current=null;
     memory.running = false;
   }
 }
+
+if(memory.jobs.length) setTimeout(processJobs,0);

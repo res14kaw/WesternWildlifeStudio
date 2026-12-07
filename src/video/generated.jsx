@@ -343,9 +343,11 @@ function SceneLayout({scene, title, photo, plan, phase, sequenceProgress, timing
 }
 
 function BroadcastCaptions({scene,timing,elapsedMs,palette}) {
+  if(typeof scene.editorCaption==='string') return scene.editorCaption;
   const words=timing?.words;
   const timed=['edge-word-boundary','kokoro-token-alignment','whisper-word-alignment','windows-sapi-word-start',
-    'edge-word-boundary-retimed','kokoro-token-alignment-retimed','windows-sapi-word-start-retimed','estimated'].includes(timing?.timingSource);
+    'edge-word-boundary-retimed','kokoro-token-alignment-retimed','windows-sapi-word-start-retimed','estimated',
+    'owner-recording-estimated'].includes(timing?.timingSource);
   if (!timed||!words?.length) return scene.narrationText || scene.caption;
   const time=elapsedMs-timing.voiceStartMs;
   const active=words.findIndex(({startMs,endMs})=>time>=startMs&&time<endMs);
@@ -472,7 +474,8 @@ function BroadcastVideo({project,assets,thumbnail}) {
   const elapsedMs=frame*1000/fps;
   const captionStarted=!speech||plan.narration===false||
     (speech.voiceDurationMs>0&&elapsedMs>=speech.voiceStartMs-70);
-  const showSpeech=captionStarted&&(scene.narrationText||speech?.text||scene.caption);
+  const customCaption=typeof scene.editorCaption==='string';
+  const showSpeech=customCaption?Boolean(scene.editorCaption):captionStarted&&(scene.narrationText||speech?.text||scene.caption);
   const outgoing=spans[index-1];
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
     {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={outgoing.scene} shot={shots[index-1]}
@@ -485,7 +488,8 @@ function BroadcastVideo({project,assets,thumbnail}) {
       position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,
       maxWidth:height>width?810:1340,width:'fit-content',boxSizing:'border-box',padding:'16px 22px',borderRadius:15,
       background:'#0b1018e8',color:palette.text,fontFamily:palette.body,fontWeight:770,
-      fontSize:height>width?50:52,lineHeight:1.15,textWrap:'pretty',
+      fontSize:customCaption&&scene.editorCaption.length>90?(height>width?40:45):height>width?50:52,
+      lineHeight:1.15,textWrap:'pretty',overflowWrap:'anywhere',
     }}><BroadcastCaptions scene={scene} timing={speech} elapsedMs={elapsedMs} palette={palette} /></div>}
   </AbsoluteFill>;
 }

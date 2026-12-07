@@ -146,6 +146,10 @@
 .workflow-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 8px 13px; }
 .review-screen .plan-tag dt, .review-screen .plan-source { font-size: 12px; }
 .review-screen .plan-tag dd { font-size: 13px; }
+.preview-exports { display: grid; gap: 12px; }
+.preview-exports > button, .preview-exports form button { justify-self: start; }
+.preview-exports video { display: block; width: min(100%, 660px); max-height: 60vh; margin: 10px 0; background: #0b100e; border-radius: 10px; }
+.preview-exports details > a { display: inline-flex; margin: 0 6px 0 0; }
 .packaging-grid { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); gap: 16px; margin-top: 13px; }
 .packaging-cover { margin: 0; }
 .packaging-cover figcaption { margin-top: 5px; color: var(--muted); font-size: 13px; }

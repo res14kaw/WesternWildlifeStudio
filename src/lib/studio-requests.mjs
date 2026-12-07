@@ -1,6 +1,6 @@
 import {
-  checkProviderVault,createProject,enhance,projectAction,projectDownload,refreshYoutubeUpload,
-  savePostingCalendar,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
+  checkProviderVault,createProject,enhance,importOwnedMedia,projectAction,projectDownload,refreshYoutubeUpload,
+  saveBrandPreset,savePostingCalendar,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
 } from './studio.mjs';
 import {beginYoutubeOAuth,importYoutubeClient,youtubeStatus} from './youtube.mjs';
 import {watchForYoutubeDesktopExport,youtubeSetupStatus} from './youtube-setup.mjs';
@@ -36,6 +36,8 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       if(!input||typeof input!=='object'||Array.isArray(input)) throw new StudioRouteError('Expected a Studio request object.');
       if(route==='projects') return createProject(offline?{...input,offline:true}:input);
       if(route==='settings') return updateSettings(input);
+      if(desktop&&route==='owned-media/import') return importOwnedMedia(input.files);
+      if(desktop&&route==='owned-media/preset') return saveBrandPreset(input);
       if(route==='calendar') return savePostingCalendar(input);
       if(route==='trends') return trends(!offline);
       if(route==='enhance') return offline?unavailable():enhance(input.prompt,input.provider);
@@ -52,10 +54,9 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
         if(segments.length===3) return offline?unavailable():startYoutubeUpload(project,input);
       }
       if(project&&segments.length===3) {
-        if(offline&&['retry-upload','retry','reprepare'].includes(segments[2])) {
-          throw new StudioRouteError('Create a local illustrated project or render already prepared assets in offline mode.');
-        }
-        return projectAction(project,segments[2],input);
+        if(offline&&segments[2]==='retry-upload') return unavailable();
+        const request=offline&&['retry','reprepare'].includes(segments[2])?{...input,localOnly:true}:input;
+        return projectAction(project,segments[2],request);
       }
     }
     throw new StudioRouteError('Unknown Studio endpoint.',404);

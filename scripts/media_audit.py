@@ -335,6 +335,7 @@ def verify_encoded_narration(
             "macos-say",
             "espeak-ng",
             "kokoro",
+            "owner-recording",
         }
     ):
         raise ValueError("The render did not record verified speech for every scene.")

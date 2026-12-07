@@ -150,7 +150,7 @@ export function formatClock(seconds) {
 export function sourceLine(asset) {
   const location=asset.location?' • '+asset.location:'';
   const license=asset.licenseUrl?' ('+asset.licenseUrl+')':'';
-  return asset.credit+location+' — '+asset.license+license+' — '+asset.source;
+  return asset.credit+location+' — '+asset.license+license+(asset.source?' — '+asset.source:asset.label?' — '+asset.label:'');
 }
 
 export function verifiedSubject(project,assets) {
@@ -180,6 +180,13 @@ function titleFor(project,assets) {
 }
 
 export function seoFor(project,assets) {
+  const seo=baseSeoFor(project,assets);
+  const audio=[...(assets.ownedAudioSources??[]),...(assets.generatedAudio?.ownedNarrationSources??[])];
+  if(audio.length) seo.description+='\n\nImported audio credits\n'+[...new Set(audio.map(asset=>sourceLine(asset)))].join('\n');
+  return seo;
+}
+
+function baseSeoFor(project,assets) {
   if(project.productionMode===KIDS_STORY) {
     const title=project.title.replace(/[<>]/g,'').slice(0,100);
     const lesson=assets.kidsTimeline.lesson;
@@ -187,7 +194,8 @@ export function seoFor(project,assets) {
       project.metadataEdits?.intro,
       title+'.',
       lesson,
-      'An original animated story with Pip and Luma, locally generated character voices, and an original score.',
+      'An original animated story with Pip and Luma and locally generated character voices.'+
+        (project.mixSettings?.musicAssetId?' Music supplied by the uploader.':' Music composed in Studio.'),
     ].filter(Boolean).join('\n\n');
     return {title:project.metadataEdits?.title||title,description,tags:['Pip and Luma','animated story','preschool story'],chapters:''};
   }
@@ -211,7 +219,10 @@ export function seoFor(project,assets) {
         items.length?[heading+'\n'+[...new Set(items.map(sourceLine))].join('\n')]:[]);
       const shareAlike=[...footage,...photos].some(asset=>asset.shareAlike)?
         'Adaptations of CC BY-SA material keep the source’s stated share-alike license.':'';
-      const soundtrack=assets.generatedAudio?.narration?'Computer-generated narration and an original score.':'Original score.';
+      const voices=assets.generatedAudio?.mode==='owner-narration-and-score'?'Narration supplied by the uploader.':
+        assets.generatedAudio?.mode==='mixed-narration-and-score'?'Uploader-recorded and computer-generated narration.':
+        assets.generatedAudio?.narration?'Computer-generated narration.':'';
+      const soundtrack=[voices,project.mixSettings?.musicAssetId?'Music supplied by the uploader.':'Music composed in Studio.'].filter(Boolean).join(' ');
       const references=plan.references?.length?'Research\n'+plan.references.map(({title,url,licenseUrl})=>
         title+' — '+url+(licenseUrl?' · '+licenseUrl:'')).join('\n'):'';
       const description=[name+' '+treatment+'.',outline,soundtrack,...sources,shareAlike,references].filter(Boolean).join('\n\n');

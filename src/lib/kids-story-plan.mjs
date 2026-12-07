@@ -5,7 +5,7 @@ const words=['zero','one','two','three','four','five','six','seven','eight','nin
 const ordinal=['','first','second','third','fourth','fifth'];
 const wordOrNumber=`(?:${words.join('|')}|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\\d{1,3})`;
 const format={width:1920,height:1080,fps:30};
-const supported='Try counting lanterns, stones, stars, or berries, growing a seed, sharing berries, or tidying blocks.';
+const supported='Try counting lanterns, stones, stars, or berries, growing a seed, sharing berries, tidying blocks, or solving a lighthouse mystery.';
 const objects={
   lantern:{singular:'lantern',plural:'lanterns',pattern:/\b(?:lanterns?|trail lights?)\b/i,place:'on the trail'},
   stone:{singular:'stone',plural:'stones',pattern:/\b(?:stones?|rocks?|pebbles?)\b/i,place:'beside the trail'},
@@ -18,6 +18,7 @@ const scenesBySetting={
   garden:{pip:[467,757],luma:[1104,652],camera:[1.02,1.07,797,514]},
   picnic:{pip:[438,757],luma:[1107,664],camera:[1.01,1.05,795,509]},
   'cozy-room':{pip:[439,749],luma:[1101,655],camera:[1.02,1.06,800,504]},
+  lighthouse:{pip:[393,748],luma:[1177,649],camera:[1,1.045,807,489]},
 };
 
 function line(speaker,text,options={}) {
@@ -125,6 +126,43 @@ function tidying() {
     ]};
 }
 
+function lighthouseMystery() {
+  return {
+    activity:'mystery',setting:'lighthouse',title:'Pip & Luma Solve the Lighthouse Mystery',
+    lesson:'Notice one thing at a time and compare clues before answering.',
+    scenes:[
+      scene('wandering-star','intro',10.2,[
+        pip('Luma, a little star is sliding across the lighthouse wall!',{pauseAfter:.8}),
+        luma('Let’s stay here on the path and find out what makes it move.'),
+      ],{cluesBefore:0}),
+      scene('clue-moving-light','investigate',10.4,[
+        luma('Our first clue. The star stays on the wall, even when it moves.',{clue:1,action:'point',pauseAfter:1}),
+        pip('A light can make a shape. What could be making this one?'),
+      ],{cluesBefore:0,camera:[1.04,1.1,760,451]}),
+      scene('clue-waving-flag','investigate',10.2,[
+        pip('Look up. The little flag wiggles every time the wind blows.',{clue:2,action:'point',pauseAfter:.8}),
+        luma('That’s clue two. The wind is making something move.'),
+      ],{cluesBefore:1,camera:[1.02,1.07,775,398]}),
+      scene('clue-spinning-mirror','investigate',10.6,[
+        luma('Clue three. There’s a little star-shaped mirror on that garden spinner.',{clue:3,action:'point',pauseAfter:.7}),
+        pip('The wind turns it, just like the wind moves the flag.'),
+      ],{cluesBefore:2,camera:[1.035,1.09,859,560]}),
+      scene('put-the-clues-together','wonder',9.6,[
+        pip('The wind turns the mirror. What happens when moonlight hits it?',{pauseAfter:1.6}),
+        luma('Watch the wall as the mirror turns toward the moon.',{action:'point'}),
+      ],{cluesBefore:3}),
+      scene('follow-that-light','reveal',12.3,[
+        luma('There! Moonlight bounces off the turning mirror and makes the moving star.',{reveal:true,action:'point',pauseAfter:1.15}),
+        pip('We followed the light all the way from the moon to the wall.'),
+      ],{cluesBefore:3,camera:[1,1.055,791,439]}),
+      scene('mystery-solved','celebrate',9.7,[
+        pip('We looked closely and put three small clues together.'),
+        luma('Mystery solved! Goodnight, little star.',{action:'celebrate'}),
+      ],{cluesBefore:3,mysteryRevealed:true}),
+    ],
+  };
+}
+
 function countRequest(prompt) {
   const requestedObjects=Object.entries(objects).filter(([,item])=>item.pattern.test(prompt));
   if(requestedObjects.length>1) throw new Error('Choose one type of object to count. '+supported);
@@ -161,7 +199,8 @@ function requestDuration(prompt) {
 
 function authoredStory(prompt) {
   if(/\b(?:underwater|under (?:the )?sea|outer space|city streets?|desert|volcano|spaceship|dinosaur|castle|princess|superhero|classroom|schoolyard)\b/i.test(prompt)||
-      /\b(?:without|replace|instead of)\s+(?:Pip|Luma)\b/i.test(prompt)) {
+      /\b(?:without|replace|instead of)\s+(?:Pip|Luma)\b/i.test(prompt)||
+      /\b(?:scooby[ -]?doo|mystery inc\.?|shaggy rogers)\b/i.test(prompt)) {
     throw new Error('That setting or cast is not available in Kids Story. The current cast is Pip and Luma. '+supported);
   }
   const themes=[
@@ -169,10 +208,17 @@ function authoredStory(prompt) {
     ['growing',/\b(?:seed|seedling|sapling|sprout)\b|\b(?:grow(?:s|ing)?|water(?:s|ing)?)\b.{0,26}\b(?:plant|flower|garden)\b/i],
     ['sharing',/\bshar(?:e|es|ing)\b|\btaking turns\b/i],
     ['tidying',/\btid(?:y|ies|ying)\b|\bclean(?:s|ing)?[ -]+up\b|\bput(?:s|ting)? (?:the )?(?:blocks|toys) away\b/i],
+    ['mystery',/\b(?:myster(?:y|ies|ious)|detectives?|clues?)\b/i],
   ].filter(([,pattern])=>pattern.test(prompt));
   if(themes.length!==1) throw new Error('Describe one supported Kids Story activity. '+supported);
   const [activity]=themes[0];
   if(activity==='counting') return countRequest(prompt);
+  if(activity==='mystery') {
+    if(/\b(?:gore|violent|murder|terrifying|haunted mansion|school|museum|jungle|cave|with (?:lots of )?jump[ -]?scares?)\b/i.test(prompt)||
+        (/\bforest\b/i.test(prompt)&&!/\blighthouse\b/i.test(prompt)))
+      throw new Error('This Kids Story mystery is a gentle search for clues at a lighthouse. Ask Pip and Luma to solve the lighthouse mystery.');
+    return lighthouseMystery();
+  }
   if(activity==='growing') {
     if(/\b(?:pumpkins?|tomato(?:es)?|carrots?|sunflowers?|beans?|oak|maple|cactus|tree|trees|sapling)\b/i.test(prompt))
       throw new Error('The garden has a generic flowering plant. Ask Pip and Luma to grow a seed or flower.');
@@ -193,6 +239,7 @@ const voiceChoices={
   growing:['We can come and check our flower again.','I like taking care of our garden with you.','Let’s wave goodnight to our little flower.'],
   sharing:['I like having a picnic with you.','Thank you for sharing with me.','I’m glad we could each have a turn.'],
   tidying:['Our toys are easy to find now.','Thank you for helping me tidy up.','We make a good team when we tidy together.'],
+  mystery:['Thanks for looking for clues with us.','One little clue at a time works for us.','We can look for more clues next time.'],
 };
 
 async function finalLineFor(story,prompt,{fetchImpl,useOllama}) {

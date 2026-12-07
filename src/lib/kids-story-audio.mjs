@@ -3,8 +3,9 @@ import {createReadStream} from 'node:fs';
 import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {balanceProgram, binaries, probe, run} from './media.mjs';
+import {balanceProgram, binaries, importedBedInput, probe, run} from './media.mjs';
 import {programFile} from './studio-runtime.mjs';
+import {audioMixInputs} from './project-mix.mjs';
 
 const sampleRate=48000;
 const voiceSampleRate=24000;
@@ -78,7 +79,12 @@ export function buildKidsTimeline(story,recorded) {
       cursor+=spokenFrames+timingFrames(line.pauseAfter,.4);
       return {...line,...recording,fromFrame,spokenFrames,beatFrame:fromFrame+beatOffset};
     });
-    const durationInFrames=Math.max(cursor+timingFrames(.3),timingFrames(scene.minSeconds));
+    const minimum=cursor+timingFrames(.3);
+    const locked=scene.editorDurationFrames;
+    if(locked!==undefined&&(!Number.isSafeInteger(locked)||locked<minimum)) {
+      throw new Error(`Dialogue in scene ${index+1} does not fit its cut. Shorten its lines or extend the scene to at least ${Math.ceil(minimum*10/format.fps)/10} seconds.`);
+    }
+    const durationInFrames=locked??Math.max(minimum,timingFrames(scene.minSeconds));
     const entry={...scene,startFrame,durationInFrames,lines};
     startFrame+=durationInFrames;
     return entry;
@@ -100,15 +106,24 @@ async function writeVoices(timeline,dialogue,output) {
     '-filter_complex',filters.join(';'),'-map','[dialogue]','-c:a','pcm_s24le',output],{timeout:180000});
 }
 
-async function mixStory(timeline,voiceFile,score,work) {
+async function mixStory(timeline,voiceFile,score,work,mixer) {
   const ffmpeg=binaries().ffmpeg;
   const raw=path.join(work,'kids-premaster.flac');
   const mixed=path.join(work,'kids-program.wav');
   const length=timeline.durationInFrames*sampleRate/format.fps;
-  const filter='[0:a]asplit=2[spoken][sidechain];[1:a]aresample=48000,volume=-9dB[music];'+
-    '[music][sidechain]sidechaincompress=threshold=0.032:ratio=5:attack=24:release=270[ducked];'+
-    `[spoken][ducked]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.88:level=disabled:latency=1,apad,atrim=end_sample=${length}[mixed]`;
-  await run(ffmpeg,[...ffargs,'-i',voiceFile,'-i',score,'-filter_complex_threads','2','-filter_complex',filter,
+  const inputs=['-i',voiceFile,...(mixer.music?await importedBedInput(mixer.music,work,timeline.seconds,'music'):['-i',score])];
+  const filters=[`[0:a]volume=${mixer.voiceDb}dB,asplit=2[spoken][sidechain]`,
+    `[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample=${length},volume=${-9+mixer.musicDb}dB[music]`];
+  let background='[music]';
+  if(mixer.ambience) {
+    inputs.push(...await importedBedInput(mixer.ambience,work,timeline.seconds,'ambience'));
+    filters.push(`[2:a]aresample=48000,aformat=channel_layouts=stereo,atrim=end_sample=${length},volume=${-18+mixer.ambienceDb}dB[ambience]`,
+      '[music][ambience]amix=inputs=2:normalize=0:duration=first[bed]');
+    background='[bed]';
+  }
+  filters.push(`${background}[sidechain]sidechaincompress=threshold=0.032:ratio=5:attack=24:release=270[ducked]`,
+    `[spoken][ducked]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.88:level=disabled:latency=1,apad,atrim=end_sample=${length}[mixed]`);
+  await run(ffmpeg,[...ffargs,...inputs,'-filter_complex_threads','2','-filter_complex',filters.join(';'),
     '-map','[mixed]','-ar',String(sampleRate),'-ac','2','-c:a','flac',raw],{timeout:180000});
   const balanced=await balanceProgram(raw,work);
   await run(ffmpeg,[...ffargs,'-i',balanced,'-af',`apad,atrim=end_sample=${length}`,
@@ -133,7 +148,8 @@ async function mixStory(timeline,voiceFile,score,work) {
   return {mixed,preview,waveform,waveformDurationSeconds:timeline.seconds};
 }
 
-export async function prepareKidsAudio(story,work,emit=()=>{}) {
+export async function prepareKidsAudio(story,work,emit=()=>{},options={}) {
+  const mixer=audioMixInputs(options);
   const status=await kidsStoryAudioStatus();
   if(!status.ready) throw new Error(status.message);
   const {python,rhubarb,models}=runtimeFiles();
@@ -147,14 +163,14 @@ export async function prepareKidsAudio(story,work,emit=()=>{}) {
   const recorded=JSON.parse(await readFile(path.join(dialogue,'dialogue.json'),'utf8'));
   if(recorded.storyboardSha256!==await fileHash(input)) throw new Error('Local Kids Story audio belongs to a different storyboard.');
   const timeline=buildKidsTimeline(story,recorded);
-  emit(62,'Mixing dialogue with the original score.');
+  emit(62,mixer.music?'Mixing dialogue with the imported soundtrack.':'Mixing dialogue with the original score.');
   const timelineFile=path.join(work,'kids-timeline.json');
   await writeFile(timelineFile,JSON.stringify(timeline),'utf8');
   const score=path.join(work,'kids-score.wav');
   const voiceFile=path.join(work,'kids-voices.wav');
-  await Promise.all([run(python,[programFile('scripts','kids_score.py'),timelineFile,score],{timeout:180000}),
+  await Promise.all([mixer.music?null:run(python,[programFile('scripts','kids_score.py'),timelineFile,score],{timeout:180000}),
     writeVoices(timeline,dialogue,voiceFile)]);
-  const mix=await mixStory(timeline,voiceFile,score,work);
+  const mix=await mixStory(timeline,voiceFile,score,work,mixer);
   return {timeline,mix,voiceEngine:recorded.voiceEngine,lipSync:recorded.lipSync,
     voiceStem:{path:voiceFile,sha256:await fileHash(voiceFile)}};
 }

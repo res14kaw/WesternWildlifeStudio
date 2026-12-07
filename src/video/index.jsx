@@ -2,6 +2,16 @@ import {Composition, registerRoot, Still} from 'remotion';
 import {BROADCAST_FPS, durationInFramesFor, FPS, LOOP_SECONDS, UniversalBroadcast, WildlifeLoop, WildlifeShort, WildlifeThumbnail} from './compositions.jsx';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {KidsStory,KidsStoryCover} from './kids/KidsStory.jsx';
+import {FORMAT_VARIANT_COMPOSITION} from '../lib/format-variant.mjs';
+import {FormatVariant} from './variant.jsx';
+import {withBrand} from './brand-overlay.jsx';
+
+const BrandedShort=withBrand(WildlifeShort);
+const BrandedLoop=withBrand(WildlifeLoop);
+const BrandedUniversal=withBrand(UniversalBroadcast);
+const BrandedCover=withBrand(WildlifeThumbnail);
+const BrandedStory=withBrand(KidsStory);
+const BrandedStoryCover=withBrand(KidsStoryCover);
 
 function universalMetadata(project,format) {
   const timeline={...project,format,productionMode:'universal_studio'};
@@ -13,7 +23,7 @@ function WildlifeStudioRoot() {
     <>
       <Composition
         id="WildlifeShort"
-        component={WildlifeShort}
+        component={BrandedShort}
         durationInFrames={42 * FPS}
         calculateMetadata={({props}) => ({durationInFrames: durationInFramesFor({...props.project, format: 'short'})})}
         fps={FPS}
@@ -23,7 +33,7 @@ function WildlifeStudioRoot() {
       />
       <Composition
         id="WildlifeLoop"
-        component={WildlifeLoop}
+        component={BrandedLoop}
         durationInFrames={LOOP_SECONDS * FPS}
         fps={FPS}
         width={1920}
@@ -32,7 +42,7 @@ function WildlifeStudioRoot() {
       />
       <Composition
         id="UniversalShort"
-        component={UniversalBroadcast}
+        component={BrandedUniversal}
         durationInFrames={42 * BROADCAST_FPS}
         calculateMetadata={({props}) => universalMetadata(props.project,'short')}
         fps={BROADCAST_FPS}
@@ -42,7 +52,7 @@ function WildlifeStudioRoot() {
       />
       <Composition
         id="UniversalVideo"
-        component={UniversalBroadcast}
+        component={BrandedUniversal}
         durationInFrames={LOOP_SECONDS * BROADCAST_FPS}
         calculateMetadata={({props}) => universalMetadata(props.project,'long')}
         fps={BROADCAST_FPS}
@@ -52,14 +62,14 @@ function WildlifeStudioRoot() {
       />
       <Still
         id="WildlifeThumbnail"
-        component={WildlifeThumbnail}
+        component={BrandedCover}
         width={1280}
         height={720}
         defaultProps={{project: {}, assets: {photos: []}}}
       />
       <Composition
         id="KidsStory"
-        component={KidsStory}
+        component={BrandedStory}
         durationInFrames={FPS}
         calculateMetadata={({props}) => ({durationInFrames: props.timeline?.durationInFrames??FPS})}
         fps={FPS}
@@ -69,10 +79,20 @@ function WildlifeStudioRoot() {
       />
       <Still
         id="KidsStoryCover"
-        component={KidsStoryCover}
+        component={BrandedStoryCover}
         width={1280}
         height={720}
         defaultProps={{timeline:{title:'Pip & Luma',scenes:[]}}}
+      />
+      <Composition
+        id={FORMAT_VARIANT_COMPOSITION}
+        component={FormatVariant}
+        durationInFrames={FPS}
+        fps={FPS}
+        width={1080}
+        height={1920}
+        defaultProps={{sourceUrl:'',startFrame:0,durationInFrames:FPS,fps:FPS,width:1080,height:1920}}
+        calculateMetadata={({props:{durationInFrames,fps,width,height}})=>({durationInFrames,fps,width,height})}
       />
     </>
   );

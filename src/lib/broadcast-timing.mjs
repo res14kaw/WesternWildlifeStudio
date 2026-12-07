@@ -27,8 +27,30 @@ function distributeChapterFrames(frames,speech,fps,minSeconds,maxSeconds) {
   return adjusted;
 }
 
+function narrationSlots(seconds,slots,fps) {
+  return {legacy:false,seconds,slots,build(cues){
+    return slots.map(({startFrame,endFrame,budgetMs},index)=>{
+      const {durationMs=0,text,words=[],timingSource='none'}=cues[index];
+      if(durationMs>budgetMs) throw new Error(`Narration for scene ${index+1} exceeds the available cut. Shorten the line or extend the scene.`);
+      return {startFrame,endFrame,voiceStartMs:durationMs?Math.round(startFrame*1000/fps)+voiceLeadMs:null,
+        voiceDurationMs:durationMs,text,words,timingSource};
+    });
+  }};
+}
+
 export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
   const seconds=sceneWindow(project);
+  if(project.productionMode==='universal_studio'&&scenes.some(scene=>scene.editorDurationFrames!==undefined)) {
+    let elapsed=0;
+    const slots=scenes.map(({editorDurationFrames})=>{
+      if(!Number.isSafeInteger(editorDurationFrames)||editorDurationFrames<=0) throw new Error('Invalid edited scene duration.');
+      const startFrame=elapsed;
+      elapsed+=editorDurationFrames;
+      return {startFrame,endFrame:elapsed,budgetMs:Math.max(0,editorDurationFrames*1000/fps-voiceLeadMs-voiceTailMs)};
+    });
+    if(elapsed!==Math.round(seconds*fps)) throw new Error('Edited scenes do not cover the requested program duration.');
+    return narrationSlots(seconds,slots,fps);
+  }
   const declared=scenes.map(scene=>scene.durationSeconds);
   const hasMicrobeats=project.productionMode==='universal_studio'&&declared.some(value=>value!==undefined);
   if(!hasMicrobeats) {
@@ -67,14 +89,7 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
       first=end;
     }
   }
-  return {legacy:false,seconds,slots,build(cues){
-    return slots.map(({startFrame,endFrame,budgetMs},index)=>{
-      const {durationMs=0,text,words=[],timingSource='none'}=cues[index];
-      if(durationMs>budgetMs) throw new Error('Narration exceeds the time available in a micro-scene.');
-      return {startFrame,endFrame,voiceStartMs:durationMs?Math.round(startFrame*1000/fps)+voiceLeadMs:null,
-        voiceDurationMs:durationMs,text,words,timingSource};
-    });
-  }};
+  return narrationSlots(seconds,slots,fps);
 }
 
 export function captionWords(text,marks,durationMs,tempo=1) {
