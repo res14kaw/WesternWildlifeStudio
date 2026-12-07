@@ -45,6 +45,8 @@ const providerGroups = [
 const trendLabels = {baseline:'Editorial baseline',recent:'Recent snapshot',stale:'Past snapshot',unavailable:'Data unavailable'};
 const packageFiles = [['video','video.mp4'],['title','title.txt'],['description','description.txt'],['tags','tags.txt'],['thumbnail','thumbnail.png'],['subtitles','subtitles.srt'],['review','YouTube metadata and credits.md']];
 const vibeLabels = {ambient:'Ambient soundscape',asmr:'Ambient soundscape',dramatic:'Dramatic documentary',documentary:'Mini documentary','mini-documentary':'Mini documentary','fast-fact':'Fast facts','fast-fact-viral':'Fast facts',relaxing:'Relaxation',relaxation:'Relaxation'};
+const narrationProviders={kokoro:'Local neural voice', 'edge-tts':'Online neural voice','windows-sapi':'Windows system voice',
+  'macos-say':'macOS system voice','espeak-ng':'eSpeak NG','owner-recording':'Imported narration'};
 
 async function api(path, body) {
   if (window.studio?.request) return window.studio.request(path,body);
@@ -254,18 +256,30 @@ function ProjectPlan({project,onTrends}) {
   const habitat = location?.habitat || species?.habitat || project.setting;
   const mood = typeof vibe === 'string' ? (vibeLabels[vibe] || vibe.replace(/[-_]/g,' ')) : vibe?.label;
   const primaryVisual = assets?.clips?.[0] || assets?.photos?.[0];
+  const audio=assets?.generatedAudio;
+  const voice=audio?.narration?(narrationProviders[audio.voiceProvider]??'Studio narration'):null;
+  const media=[...(assets?.clips??[]),...(assets?.photos??[])];
+  const hasArt=media.some(asset=>asset.generated===true||asset.illustrative===true);
+  const hasSourcedMedia=media.some(asset=>!asset.generated&&!asset.illustrative);
+  const visualTreatment=kids?'Original animation':illustrated?
+    (hasSourcedMedia?(hasArt?'Sourced media and illustration':'Sourced media'):'Original illustration'):
+    mood || (project.format==='short'?'Short':'Ambient soundscape');
   const tags = [
     [Bird,species?'Species':'Subject',projectSubject(project)],
     [Trees,species?'Habitat':'Setting',habitat],
     [MapPin,locationLabel,requested || (species?'Species range':null)],
-    [Wind,'Treatment',kids||illustrated?'Original animation':mood || (project.format==='short'?'Short':'Ambient soundscape')],
+    [Wind,'Treatment',visualTreatment],
   ].filter(([, ,value])=>Boolean(value));
 
   return <section className="project-plan" aria-label="Project plan and source locations">
     <dl className="plan-tags">{tags.map(([Icon,label,value])=><div className="plan-tag" key={label}><Icon size={16} aria-hidden="true"/><div><dt>{label}</dt><dd>{value}</dd></div></div>)}</dl>
     {illustrated && <div className="generation-note">
-      <strong>{assets.generatedAudio?.narration?'Illustration, computer narration and original music':'Illustration and original music'}</strong>
-      {assets.sourceGap && <p>{assets.sourceGap} This version uses original animation and a generated soundtrack.</p>}
+      <strong>{[voice,audio?.music?.profile==='soft-underscore'?'Soft underscore':project.mixSettings?.musicAssetId?'Imported music':'Original score'].filter(Boolean).join(' · ')}</strong>
+      {assets.sourceGap && <p>{assets.sourceGap}</p>}
+      {Boolean(audio?.voiceFallbacks?.length)&&<details>
+        <summary>Voice fallback details</summary>
+        <ul>{audio.voiceFallbacks.map(({provider,reason},index)=><li key={provider+':'+index}>{narrationProviders[provider]??provider}. {reason}</li>)}</ul>
+      </details>}
     </div>}
     {kids&&assets?.kidsTimeline&&<div className="generation-note">
       <strong>{assets.kidsTimeline.scenes.length} scenes · Pip and Luma · On-device dialogue and music</strong>
@@ -648,7 +662,7 @@ export default function Studio() {
                 </select></>}
                 {supportsOffline&&<label className="terms-check">
                   <input type="checkbox" checked={offline} onChange={event=>{setOffline(event.target.checked);if(event.target.checked)setAutoPrivate(false);}}/>
-                  Use offline illustrations and Windows narration
+                  Use offline illustrations and on-device narration
                 </label>}
                 <label className="terms-check">
                   <input type="checkbox" checked={previewFirst} disabled={productionMode==='universal_studio'&&autoPrivate} onChange={event=>setPreviewFirst(event.target.checked)}/>

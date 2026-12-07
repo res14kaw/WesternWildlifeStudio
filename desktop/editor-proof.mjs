@@ -6,6 +6,11 @@ import {setTimeout as wait} from 'node:timers/promises';
 const prompt='Make a 24-second landscape explainer on how a paper airplane glides';
 const editedCaption='Lift keeps the paper airplane gliding.';
 
+export function verifiedOfflineNarration(audio) {
+  const expected=process.env.WWS_PROOF_VOICE_PROVIDER;
+  return audio?.narration===true&&(expected?audio.voiceProvider===expected:['kokoro','windows-sapi'].includes(audio.voiceProvider));
+}
+
 async function editorPage(phase,params) {
   const button=(name,area=document)=>[...area.querySelectorAll('button')].find(item=>!item.disabled&&item.textContent.trim()===name);
   const find=async(description,read)=>{
@@ -180,8 +185,8 @@ export async function verifyEditor({evaluate,call,projects,proofFile}) {
   const result=finished.export;
   const asText=await readFile(result.files.subtitles,'utf8');
   if(result.compositionId!=='UniversalVideo'||result.width!==1920||result.height!==1080||!result.fullDecode||
-      result.frameRate!==30||result.generatedMedia?.audio?.voiceProvider!=='windows-sapi'||
-      !result.generatedMedia.audio.narration||finished.mediaQa?.sha256!==result.sha256||!finished.mediaQa?.passed||
+      result.frameRate!==30||!verifiedOfflineNarration(result.generatedMedia?.audio)||
+      finished.mediaQa?.sha256!==result.sha256||!finished.mediaQa?.passed||
       finished.youtubeUpload?.receipt?.videoId||await digest(result.files.video)!==result.sha256||!asText.includes(editedCaption)) {
     throw new Error('The final local export, captions and exact media audit did not agree.');
   }

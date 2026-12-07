@@ -16,7 +16,7 @@ If this Windows profile already has a Studio library under `%USERPROFILE%\Wester
 2. Choose **Create video** to search, assemble and export in one job, or **Build preview** to review the selected media first. The plan shows search queries and actual source locations. From the preview, select **Render final MP4** to export.
 3. Universal Studio saves each H.264 MP4, PNG thumbnail, and YouTube metadata and credits in a timestamped folder under **exports** in the library. The receipt records the MP4 SHA-256, Remotion composition, and source used in each cut. Wildlife sessions save to **Western Wildlife Exports** on the Desktop.
 
-Choose **Create offline** in the desktop app for local illustrations and Windows narration. To reuse previously verified photos, clips, and audio offline, render an already prepared project with its cached files present. Online media searches and YouTube transfers require internet. Remotion uses a temporary local media listener during rendering. Google sign-in uses a separate temporary loopback callback.
+Choose **Use offline illustrations and on-device narration** in Creation options. Studio prefers the installed Kokoro neural voice and shows the selected engine and any fallback in Review. To reuse previously verified photos, clips, and audio offline, render an already prepared project with its cached files present. Online media searches and YouTube transfers require internet. Remotion uses a temporary local media listener during rendering. Google sign-in uses a separate temporary loopback callback.
 
 ## Kids Story
 

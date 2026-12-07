@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
 import path from 'node:path';
 import {programFile} from './studio-runtime.mjs';
 import {promisify} from 'node:util';
@@ -48,7 +49,17 @@ export function speechPython() {
     (process.env.WWS_PYTHON||(process.platform==='win32'?'python':'python3')));
 }
 
-async function neuralSpeech(cues,work,preset,provider) {
+export function localNarrationRuntime() {
+  const local=process.env.LOCALAPPDATA??path.join(homedir(),'AppData','Local');
+  const root=process.env.WWS_KIDS_RUNTIME??(process.platform==='win32'?path.join(local,'WesternWildlifeStudio','kids-runtime'):null);
+  if(!root) return null;
+  const modelHome=path.resolve(root,'models');
+  const python=path.resolve(root,'python',process.platform==='win32'?'python.exe':'python3');
+  const files=[python,path.join(modelHome,'kokoro-v1.0.int8.onnx'),path.join(modelHome,'voices-v1.0.bin')];
+  return files.every(file=>existsSync(file))?{python,modelHome}:null;
+}
+
+async function neuralSpeech(cues,work,preset,provider,runtime) {
   const edge=provider==='edge-tts';
   const name=edge?'edge':'kokoro';
   const learned=preset.provider===provider&&
@@ -59,7 +70,7 @@ async function neuralSpeech(cues,work,preset,provider) {
   const manifest=path.join(work,name+'-narration.json');
   const chapters=edge&&cues.some(cue=>cue.chapterId)?cues.map(cue=>cue.chapterId??null):undefined;
   await writeFile(manifest,JSON.stringify({voice,rate:preset.rate,pitch:preset.pitch,
-    scenes:cues.map(({text})=>text),chapters}),'utf8');
+    scenes:cues.map(({text})=>text),chapters,modelHome:runtime?.modelHome}),'utf8');
   try {
     for(const [index,cue] of cues.entries()) {
       cue.destination=path.join(work,name+'-'+index+(edge?'.mp3':'.wav'));
@@ -68,7 +79,7 @@ async function neuralSpeech(cues,work,preset,provider) {
       delete cue.sourceRange;
       await rm(cue.destination,{force:true});
     }
-    const {stdout}=await execute(speechPython(),[programFile('scripts',name+'_narration.py'),manifest],{
+    const {stdout}=await execute(runtime?.python??speechPython(),[programFile('scripts',name+'_narration.py'),manifest],{
       windowsHide:true,timeout:edge?Math.min(725000,30000+cues.length*7000):Math.max(35000,10000+cues.length*7000),
       maxBuffer:1024*1024,
     });
@@ -96,10 +107,11 @@ async function neuralSpeech(cues,work,preset,provider) {
       }
     }
     return {voiceName:voice,voiceProvider:provider,rate:preset.rate,pitch:edge?preset.pitch:0,
-      timingSource:edge?'edge-word-boundary':'kokoro-token-alignment'};
+      timingSource:edge?'edge-word-boundary':runtime?'estimated':'kokoro-token-alignment'};
   } catch(error) {
     return {problem:error.code==='ENOENT'?'Python speech helper is unavailable':
-      error.code===78?'local model is unavailable':'speech synthesis failed'};
+      error.code===78?'Local neural voice is not installed.':
+        runtime?'The local neural runtime or model did not pass its speech check.':'Speech synthesis did not complete.'};
   }
 }
 
@@ -230,7 +242,7 @@ export async function processCues(cues,processCue) {
 function audioHash(bytes) {return createHash('sha256').update(bytes).digest('hex');}
 
 function cacheFiles(directory,provider,preset,cue) {
-  const key=audioHash(JSON.stringify([1,provider,process.platform,preset.provider,preset.voiceName,preset.edge,preset.kokoro,
+  const key=audioHash(JSON.stringify([2,provider,process.platform,preset.provider,preset.voiceName,preset.edge,preset.kokoro,
     preset.rate,preset.pitch,process.env.WWS_EDGE_VOICE,process.env.WWS_KOKORO_VOICE,cue.chapterId,cue.text]));
   const file=path.join(directory,key);
   return {audio:file+'.raw',receipt:file+'.json'};
@@ -265,22 +277,23 @@ function matchesVoice(first,second) {
 }
 
 export async function synthesizeNarration(cues,work,preset,{offline=process.env.WWS_OFFLINE_TTS==='1',cacheDir,preferredProvider}={}) {
-  const providers=offline?['native speech','kokoro']:['edge-tts','native speech','kokoro'];
-  if(['windows-sapi','macos-say','espeak-ng'].includes(preferredProvider)) preferredProvider='native speech';
-  const initial=providers.indexOf(preferredProvider);
-  if(initial>0) providers.unshift(...providers.splice(initial,1));
+  const runtime=localNarrationRuntime();
+  const providers=offline?['kokoro','native speech']:['kokoro','edge-tts','native speech'];
+  if(preferredProvider==='edge-tts'&&!offline) providers.unshift(...providers.splice(1,1));
   if(cacheDir) await mkdir(cacheDir,{recursive:true});
   const problems=[];
   for(const provider of providers){
+    const voiceCache=provider==='kokoro'&&runtime?'kokoro-onnx-v1':provider;
     const generated=new Map();
     if(cacheDir) await processCues(cues,async cue=>{
-      const found=await cachedSpeech(cacheDir,provider,preset,cue);
+      const found=await cachedSpeech(cacheDir,voiceCache,preset,cue);
       if(found) generated.set(cue,found);
     });
     const first=generated.values().next().value;
     for(const [cue,cached] of generated) if(!matchesVoice(first.saved,cached.saved)) generated.delete(cue);
     let missing=cues.filter(cue=>!generated.has(cue));
-    const speak=(pending)=>provider==='native speech'?offlineSpeech(pending,work,preset):neuralSpeech(pending,work,preset,provider);
+    const speak=(pending)=>provider==='native speech'?offlineSpeech(pending,work,preset):
+      neuralSpeech(pending,work,preset,provider,provider==='kokoro'?runtime:null);
     let result=missing.length?await speak(missing):first.saved;
     if(result.voiceProvider&&first&&!matchesVoice(first.saved,result)) {
       missing=cues;
@@ -288,7 +301,7 @@ export async function synthesizeNarration(cues,work,preset,{offline=process.env.
       result=await speak(missing);
     }
     if(!result.voiceProvider) {
-      problems.push(provider+': '+result.problem);
+      problems.push({provider,reason:result.problem});
       continue;
     }
     try {
@@ -301,14 +314,16 @@ export async function synthesizeNarration(cues,work,preset,{offline=process.env.
       });
       const {voiceName,voiceProvider,rate,pitch,timingSource}=result;
       const metadata={voiceName,voiceProvider,rate,pitch,timingSource};
-      if(cacheDir) await processCues(missing,cue=>saveSpeechCache(cacheDir,provider,preset,cue,metadata).catch(()=>{}));
-      return {...metadata,cachedCues:generated.size,failures:problems.map(()=> 'tts-unavailable'),recoveries:problems.map(()=> 'tts-switch')};
+      if(cacheDir) await processCues(missing,cue=>saveSpeechCache(cacheDir,voiceCache,preset,cue,metadata).catch(()=>{}));
+      return {...metadata,cachedCues:generated.size,voiceFallbacks:problems,
+        failures:problems.map(()=> 'tts-unavailable'),recoveries:problems.map(()=> 'tts-switch')};
     } catch(error) {
       const reason=/^The speech provider returned/.test(error.message)?error.message:'provider files could not be decoded';
-      problems.push(provider+': '+reason);
+      problems.push({provider,reason});
     }
   }
-  throw Object.assign(new Error('Spoken narration could not be verified. '+problems.join(' | ')),{code:'NARRATION_UNAVAILABLE'});
+  const reasons=problems.map(({provider,reason})=>provider+': '+reason).join(' | ');
+  throw Object.assign(new Error('Spoken narration could not be verified. '+reasons),{code:'NARRATION_UNAVAILABLE'});
 }
 
 const MAX_MEDIA_BYTES = 24 * 1024 * 1024;

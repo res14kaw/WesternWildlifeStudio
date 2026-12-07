@@ -7,7 +7,7 @@ import {createCreativeAudio} from '../src/lib/creative-audio.mjs';
 import {binaries, measure, probe, run} from '../src/lib/media.mjs';
 import {buildSceneTimings} from '../src/lib/scene-timing.mjs';
 import {captionWords,planNarrationTimeline} from '../src/lib/broadcast-timing.mjs';
-import {inspectSpeechPcm} from '../src/lib/universal-audio.mjs';
+import {inspectSpeechPcm,localNarrationRuntime} from '../src/lib/universal-audio.mjs';
 
 test('measured narration determines contiguous frame boundaries and retains a gap before the next scene', () => {
   const marks=[{text:'Hello',startMs:110,endMs:370}];
@@ -73,9 +73,11 @@ test('rejects undersized, silent, and recurring sine-wave narration', () => {
 
 test('missing speech providers prevent a score-only narrated export', {skip:process.platform!=='win32'}, async()=>{
   const work=await mkdtemp(join(tmpdir(),'wws-missing-narration-'));
-  const originals={WWS_OFFLINE_TTS:process.env.WWS_OFFLINE_TTS,WWS_TTS_PYTHON:process.env.WWS_TTS_PYTHON,SystemRoot:process.env.SystemRoot};
+  const originals={WWS_OFFLINE_TTS:process.env.WWS_OFFLINE_TTS,WWS_TTS_PYTHON:process.env.WWS_TTS_PYTHON,
+    WWS_KIDS_RUNTIME:process.env.WWS_KIDS_RUNTIME,SystemRoot:process.env.SystemRoot};
   process.env.WWS_OFFLINE_TTS='1';
   process.env.WWS_TTS_PYTHON=join(work,'unavailable.exe');
+  process.env.WWS_KIDS_RUNTIME=join(work,'unavailable-kokoro');
   delete process.env.SystemRoot;
   try{
     const project={productionMode:'universal_studio',format:'short',durationSeconds:5,prompt:'Male Deer'};
@@ -124,11 +126,18 @@ test('creative soundtrack stays within the render limits after AAC encoding', {t
     assert.ok(audio.waveform.every(peak => peak > 0));
     assert.equal(audio.sceneTimings.length,7);
     assert.equal(audio.sceneTimings.at(-1).endFrame,1800);
-    assert.equal(audio.music.originalSfx,3);
+    assert.equal(audio.music.originalSfx,0);
+    assert.equal(audio.music.profile,'soft-underscore');
+    assert.equal(audio.music.bedGainDb,-21);
     assert.equal(audio.music.ducking,true);
     assert.equal(audio.voiceover.verifiedCues,3);
     assert.ok(audio.voiceover.bytes>10000);
     assert.equal((await stat(audio.voiceover.file)).size,audio.voiceover.bytes);
+    if(localNarrationRuntime()) {
+      assert.equal(audio.voiceProvider,'kokoro');
+      assert.deepEqual(audio.voiceFallbacks,[]);
+      assert.ok([0,2,4].every(index=>audio.sceneTimings[index].voiceDurationMs>0&&audio.sceneTimings[index].words.length));
+    }
     if (process.platform==='win32' && audio.voiceProvider==='windows-sapi') {
       assert.ok([0,2,4].every(index=>audio.sceneTimings[index].voiceDurationMs>0&&audio.sceneTimings[index].words.length));
       assert.equal(audio.sceneTimings[1].voiceStartMs,null);

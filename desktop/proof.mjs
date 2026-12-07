@@ -5,7 +5,7 @@ import {verifyReviewWorkspace} from './review-proof.mjs';
 import {verifyCalendarWorkspace,verifyRenderResume} from './production-proof.mjs';
 import {verifyCoyoteWorkspace} from './coyote-proof.mjs';
 import {verifyKidsStory} from './kids-story-proof.mjs';
-import {verifyEditor} from './editor-proof.mjs';
+import {verifiedOfflineNarration,verifyEditor} from './editor-proof.mjs';
 
 export async function saveDesktopProof(file,proof) {
   await mkdir(path.dirname(file),{recursive:true});
@@ -70,7 +70,7 @@ export async function runDesktopProof(window,mode,details,proofFile) {
     if(project.status!=='finished') continue;
     const result=project.export;
     if(result.actualDuration!==24||result.width!==1920||result.height!==1080||result.compositionId!=='UniversalVideo'||
-      !project.mediaQa?.passed||project.mediaQa.sha256!==result.sha256||result.generatedMedia?.audio?.voiceProvider!=='windows-sapi') {
+      !project.mediaQa?.passed||project.mediaQa.sha256!==result.sha256||!verifiedOfflineNarration(result.generatedMedia?.audio)) {
       throw new Error('The offline export did not satisfy the Remotion, speech and media checks.');
     }
     return {...proof,...await verifyPlayback(evaluate,project.id),passed:true,projectId:project.id,

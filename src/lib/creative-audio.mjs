@@ -20,8 +20,8 @@ const ducking = Object.freeze({threshold:.038,ratio:8,attack:18,release:360,bedG
 const voicePresets = {
   comedy:{edge:'en-US-BrianNeural',kokoro:'am_michael',rate:6,pitch:5},
   story:{edge:'en-US-AvaMultilingualNeural',kokoro:'af_heart',rate:-2,pitch:1},
-  documentary:{edge:'en-US-AndrewMultilingualNeural',kokoro:'am_michael',rate:-3,pitch:-3},
-  explainer:{edge:'en-US-BrianNeural',kokoro:'af_heart',rate:4,pitch:0},
+  documentary:{edge:'en-US-AndrewMultilingualNeural',kokoro:'am_michael',rate:-3,pitch:0},
+  explainer:{edge:'en-US-BrianNeural',kokoro:'af_heart',rate:0,pitch:0},
 };
 
 function waveHeader(dataLength, sampleRate=rate, channels=2) {
@@ -46,14 +46,14 @@ function envelope(position, length, attack, release) {
   return Math.max(0, Math.min(1, position / attack, (length - position) / release));
 }
 
-async function writeScore(plan, destination, mood, act) {
+async function writeScore(plan, destination, mood, act, soft) {
   const seed = createHash('sha256').update([plan.title,plan.style,mood,act].join('|')).digest();
-  const root = 48 + seed[0] % 7;
+  const root = (soft?43:48) + seed[0] % 7;
   const moodTempo=/playful|bright|upbeat|comic/.test(mood)?102:/tense|urgent|dramatic/.test(mood)?88:/calm|reflective/.test(mood)?64:70;
   const curious=/curious|science|modern/.test(mood);
   const warm=/acoustic|playful|bright|upbeat/.test(mood);
   const chords=scoreChords.map((_,index)=>scoreChords[(index+act)%scoreChords.length]);
-  const beat = 60 / (moodTempo + seed[1] % 17);
+  const beat = 60 / (soft?55+seed[1]%6:moodTempo+seed[1]%17);
   const barFrames = Math.round(beat * 4 * rate);
   const totalFrames = barFrames * scoreChords.length;
   const data = Buffer.alloc(totalFrames * 4);
@@ -65,23 +65,26 @@ async function writeScore(plan, destination, mood, act) {
     const chord = chordTones[Math.floor(frame / barFrames)];
     const local = frame % barFrames / rate;
     const barSeconds = barFrames / rate;
-    const softEnvelope = envelope(local, barSeconds, 0.34, 0.62);
+    const softEnvelope = envelope(local, barSeconds, soft?1.12:.34, soft?1.28:.62);
     let left = 0;
     let right = 0;
     for (let voice = 0; voice < chord.length; voice++) {
       const angle = chord[voice] * local;
-      const harmonic = warm ? .22 : curious ? .09 : .15;
-      const value = (Math.sin(angle) + Math.sin(angle * 2) * harmonic) * softEnvelope * (warm ? .079 : .104);
+      const harmonic = soft ? .075 : warm ? .22 : curious ? .09 : .15;
+      const gain = soft ? .075 : warm ? .079 : .104;
+      const value = (Math.sin(angle) + Math.sin(angle * 2) * harmonic) * softEnvelope * gain;
       left += value * (1 - stereoSpread[voice]);
       right += value * (1 + stereoSpread[voice]);
     }
-    const subdivision = Math.min(noteOrder.length - 1, Math.floor(local / (beat / 2)));
-    const pluckTime = local - subdivision * beat / 2;
-    const pluckAngle = chord[noteOrder[subdivision]] * pluckTime * 2;
-    const pluck = (Math.sin(pluckAngle) + Math.sin(pluckAngle * 3) * (curious ? .2 : .12))
-      * Math.exp(-(warm ? 10 : 7) * pluckTime) * envelope(pluckTime, beat / 2, 0.026, 0.11) * (warm ? .18 : .13);
-    left += pluck * 0.81;
-    right += pluck;
+    if(!soft) {
+      const subdivision = Math.min(noteOrder.length - 1, Math.floor(local / (beat / 2)));
+      const pluckTime = local - subdivision * beat / 2;
+      const pluckAngle = chord[noteOrder[subdivision]] * pluckTime * 2;
+      const pluck = (Math.sin(pluckAngle) + Math.sin(pluckAngle * 3) * (curious ? .2 : .12))
+        * Math.exp(-(warm ? 10 : 7) * pluckTime) * envelope(pluckTime, beat / 2, 0.026, 0.11) * (warm ? .18 : .13);
+      left += pluck * 0.81;
+      right += pluck;
+    }
     data.writeInt16LE(Math.round(left * 32767), frame * 4);
     data.writeInt16LE(Math.round(right * 32767), frame * 4 + 2);
   }
@@ -90,7 +93,7 @@ async function writeScore(plan, destination, mood, act) {
   return totalFrames / rate;
 }
 
-async function prepareScore(plan,timings,fps,duration,work) {
+async function prepareScore(plan,timings,fps,duration,work,soft) {
   const acts=[];
   for(const [index,scene] of plan.scenes.entries()) {
     const prior=acts.at(-1);
@@ -102,7 +105,7 @@ async function prepareScore(plan,timings,fps,duration,work) {
   }
   if(acts.length===1&&acts[0].mood!=='none') {
     const file=path.join(work,'generated-score.wav');
-    const seconds=await writeScore(plan,file,acts[0].mood,0);
+    const seconds=await writeScore(plan,file,acts[0].mood,0,soft);
     return {file,seconds,acts,crossfadeSeconds:0};
   }
   const crossfadeSeconds=acts.length>1 ? .65 : 0;
@@ -113,7 +116,7 @@ async function prepareScore(plan,timings,fps,duration,work) {
       inputs.push('-f','lavfi','-i','anullsrc=r=48000:cl=stereo');
     } else {
       const file=path.join(work,'score-act-'+(index+1)+'.wav');
-      const stemSeconds=await writeScore(plan,file,act.mood,index);
+      const stemSeconds=await writeScore(plan,file,act.mood,index,soft);
       inputs.push('-stream_loop',String(Math.ceil(seconds/stemSeconds)-1),'-i',file);
     }
     filters.push('['+index+':a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration='+seconds+
@@ -283,14 +286,14 @@ function sfxEvents(plan,timings,fps,duration) {
   return events;
 }
 
-async function mixScore(score, voiceTrack, effects, duration, work, mixer) {
+async function mixScore(score, voiceTrack, effects, duration, work, mixer, bedGainDb, soft) {
   const {ffmpeg} = binaries();
   const inputArgs = mixer.music?await importedBedInput(mixer.music,work,duration,'music')
     :['-stream_loop', String(Math.ceil(duration / score.seconds) - 1), '-i', score.file];
   const fade = Math.min(0.35, duration * 0.1);
   const trackFilter='aresample=48000,aformat=channel_layouts=stereo,asetpts=N/SR/TB,apad,atrim=duration='+duration;
   const fades=',afade=t=in:d='+fade+',afade=t=out:st='+(duration-fade)+':d='+fade;
-  const filters=['[0:a]'+trackFilter+',volume='+((voiceTrack?ducking.bedGainDb:0)+mixer.musicDb)+'dB'+fades+'[score]'];
+  const filters=['[0:a]'+trackFilter+',volume='+bedGainDb+'dB'+fades+'[score]'];
   let nextInput=1;
   let mix='[score]';
   if(mixer.ambience) {
@@ -301,8 +304,10 @@ async function mixScore(score, voiceTrack, effects, duration, work, mixer) {
   }
   if (voiceTrack) {
     inputArgs.push('-i',voiceTrack);
-    filters.push('['+(nextInput++)+':a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f=9500'
-      + ',acompressor=threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4,volume='+mixer.voiceDb+'dB,asplit[sidechain][narration]');
+    const compressor=soft?'threshold=0.16:ratio=1.8:attack=9:release=145:makeup=1.15':
+      'threshold=0.1:ratio=3:attack=5:release=100:makeup=1.4';
+    filters.push('['+(nextInput++)+':a]aformat=channel_layouts=stereo,highpass=f=80,lowpass=f='+(soft?10500:9500)
+      + ',acompressor='+compressor+',volume='+mixer.voiceDb+'dB,asplit[sidechain][narration]');
     filters.push(`${mix}[sidechain]sidechaincompress=threshold=${ducking.threshold}:ratio=${ducking.ratio}:attack=${ducking.attack}:release=${ducking.release}[ducked]`);
     filters.push('[ducked][narration]amix=inputs=2:normalize=0:duration=longest[program]');
     mix='[program]';
@@ -341,14 +346,18 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   const fps=framesPerSecond(project);
   const timeline=planNarrationTimeline(project,plan.scenes,fps,null,plan.pacing);
   const narration=await createNarration(project,plan,work,timeline,options);
-  const voiceTrack=narration.cues.length
+  const hasNarration=narration.cues.length>0;
+  const voiceTrack=hasNarration
     ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.cues) : null;
   const voiceover=voiceTrack?{file:voiceTrack,bytes:(await stat(voiceTrack)).size,
     verifiedCues:narration.cues.length,provider:narration.voiceProvider}:null;
   if(voiceover&&voiceover.bytes<=10000) throw new Error('The verified voiceover file is undersized.');
-  const score=mixer.music?null:await prepareScore(plan,narration.sceneTimings,fps,duration,work);
-  const effects=broadcast?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
-  const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer);
+  const requestedEffects=/\b(?:with|add|include|use)\s+(?:bright|upbeat|energetic|transition|cinematic)?\s*(?:sound effects|whooshes|stingers|percussion|upbeat music)\b/i.test(project.prompt??'');
+  const soft=broadcast&&hasNarration&&!plan.fictional&&!requestedEffects;
+  const bedGainDb=(hasNarration?(soft&&!mixer.music?-21:ducking.bedGainDb):0)+mixer.musicDb;
+  const score=mixer.music?null:await prepareScore(plan,narration.sceneTimings,fps,duration,work,soft);
+  const effects=broadcast&&!soft?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
+  const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer,bedGainDb,soft);
   const preview = path.join(work, 'creative-preview.m4a');
   const waveformDurationSeconds = timeline.seconds;
   const {ffmpeg} = binaries();
@@ -364,14 +373,14 @@ export async function createCreativeAudio(project, plan, work, options={}) {
     for (let sample = from; sample < to; sample++) peak = Math.max(peak, Math.abs(data.readInt16LE(sample * 2)));
     return Number((peak / 32768).toFixed(4));
   });
-  const hasNarration = narration.cues.length > 0;
   const recorded=narration.ownedNarrationSources.length;
   const audioMode=recorded?(recorded===narration.cues.length?'owner-narration-and-score':'mixed-narration-and-score')
     :hasNarration?'synthetic-narration-and-score':'generated-score';
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,ownedNarrationSources:narration.ownedNarrationSources,
+    voiceFallbacks:narration.voiceFallbacks??[],
     cachedNarrationCues:narration.cachedCues,
-    music:{...ducking,bedGainDb:(hasNarration?ducking.bedGainDb:0)+mixer.musicDb,ducking:hasNarration,
+    music:{...ducking,bedGainDb,ducking:hasNarration,profile:mixer.music?'imported':soft?'soft-underscore':'original-score',
       originalSfx:effects.length,sfxCues:[...new Set(effects.map(cue=>cue.kind))],
       source:mixer.music?.label??'Original in-app score',acts:score?.acts??[],crossfadeSeconds:score?.crossfadeSeconds??null},
     audioMode,

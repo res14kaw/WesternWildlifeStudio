@@ -1129,6 +1129,7 @@ async function storeStudioIllustration(png,art,scene,context,comfy=false) {
       source:art.source,license:comfy?'Locally generated illustration':'Original illustration',provider:comfy?'Local ComfyUI':'Local illustration',
       visualMatch:'generated-illustration',generated:true,illustrative:true,
       ...(comfy?{generatedProvider:'comfyui'}:{}),
+      ...(!comfy&&art.motionPreset?{motionPreset:art.motionPreset}:{}),
       visualNote:'Original illustration created locally. It does not depict a recorded event.',sceneIds:[scene.sceneId]};
   } finally {
     await rm(temporary,{force:true});
@@ -1181,7 +1182,7 @@ async function prepareBroadcastVisuals(project, settings, context, options) {
   let comfy=!project.offline&&illustrationScenes.some(scene=>scene.visualMode!=='diagram')?await configuredLocalComfyUI():null;
   for(const scene of illustrationScenes) {
     const art=illustrationArtwork(project,scene);
-    if(comfy&&scene.visualMode!=='diagram') {
+    if(comfy&&scene.visualMode!=='diagram'&&!art.motionPreset) {
       try {
         const response=await comfy(project,scene);
         if(response) {

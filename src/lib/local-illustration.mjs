@@ -93,9 +93,30 @@ function editorialShapes(scene,project,palette,seed) {
   return `${art}${text(555,710,phrase,{size:30,fill:palette.soft})}`;
 }
 
+const paperGlideActions=new Set(['launch','airflow','lift','descent','compare','landing']);
+
+function paperGlider(project,scene) {
+  if(!paperGlideActions.has(scene.visualAction)) return null;
+  const width=1920,height=1080;
+  const tone={launch:'#fff6df',airflow:'#ebf6ed',lift:'#f7efe0',descent:'#f7f3dd',compare:'#edf3e1',landing:'#fff3da'}[scene.visualAction];
+  const crease=createHash('sha256').update(String(scene.sceneId)).digest().readUInt16LE()/65535;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 800 460" preserveAspectRatio="none">
+    <path d="M58 206L747 48L480 406L368 287L276 353L283 263Z" fill="${tone}" stroke="#8b8773" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M747 48L283 263L368 287Z" fill="#d8d4bd"/>
+    <path d="M747 48L368 287L276 353L283 263Z" fill="#adac93"/>
+    <path d="M747 48L368 287L480 406Z" fill="${tone}"/>
+    <path d="M59 206L283 263L747 48L368 287L480 406" stroke="#8d8873" stroke-width="4" stroke-linejoin="round" fill="none"/>
+    <path d="M747 48L276 353L283 263" fill="none" stroke="#625f52" stroke-width="3" opacity=".67"/>
+    <path d="M134 215L332 ${(165+10*crease).toFixed(3)}M462 369L570 232" stroke="#fffdf1" stroke-width="4" opacity=".75" stroke-linecap="round"/>
+    </svg>`;
+  return {svg,width,height,title:scene.heading||project.subject||'Folded paper glider',source:'',motionPreset:'paper-glide'};
+}
+
 export function illustrationArtwork(project,scene) {
   const portrait=project.format==='short';
   const width=portrait?1080:1920,height=portrait?1920:1080;
+  const glider=paperGlider(project,scene);
+  if(glider) return glider;
   const seed=createHash('sha256').update(String(project.prompt)+'|'+scene.sceneId).digest().readUInt32LE();
   const base=createHash('sha256').update(String(project.prompt)).digest().readUInt32LE();
   const palette=palettes[base%palettes.length];

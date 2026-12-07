@@ -49,6 +49,21 @@ test('the standard paper plane tutorial keeps its paired caption and fold diagra
   assert.match(beats[4].caption, /folds outside.+wing down on each side/);
 });
 
+test('16- and 24-second flight explainers leave real time to show each spoken point',async()=>{
+  for(const seconds of [16,24]) {
+    const project=parseOpenIntent(`Make a ${seconds}-second 1080p 30fps landscape explainer on how a paper airplane glides`);
+    const plan=await createCreativePlan({...project,sourceMode:'illustrated'},{useOllama:false,useResearch:false});
+    assert.equal(plan.sequenceStyle,'paper-glide');
+    assert.deepEqual(plan.scenes.map(scene=>scene.visualAction),['launch','lift','descent','landing']);
+    assert.deepEqual(plan.scenes.map(scene=>scene.durationSeconds),Array(4).fill(seconds/4));
+    assert.ok(plan.scenes.every(scene=>scene.narrationText.split(/\s+/u).length<=seconds*0.64&&
+      scene.sfxCue==='none'&&scene.transitionType==='cut'));
+    assert.match(plan.scenes[0].narrationText,/why does one glide\?/i);
+    assert.match(plan.scenes[1].narrationText,/wings push air down/i);
+    assert.match(plan.scenes.at(-1).narrationText,/gentle.+toss/i);
+  }
+});
+
 test('the fallback preserves the actual premise and sequences supplied steps', async () => {
   const story = await createCreativePlan(lantern, {useOllama:false});
   assert.equal(story.fictional, true);
