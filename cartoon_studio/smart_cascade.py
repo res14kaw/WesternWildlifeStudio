@@ -7,13 +7,14 @@ Failover chain:
 Includes one-click Magic Polish & Expand for Sitcom scripts.
 """
 
-import os
 import json
-import urllib.request
-import urllib.error
 import logging
+import os
+import urllib.error
+import urllib.request
 
 logger = logging.getLogger("SmartCascade")
+
 
 class SmartAICascade:
     def __init__(self):
@@ -53,10 +54,10 @@ class SmartAICascade:
 
     def _call_gemini(self, prompt: str, system: str) -> str:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={self.google_key}"
-        data = {
-            "contents": [{"parts": [{"text": f"{system}\n\n{prompt}"}]}]
-        }
-        req = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"), headers={"Content-Type": "application/json"})
+        data = {"contents": [{"parts": [{"text": f"{system}\n\n{prompt}"}]}]}
+        req = urllib.request.Request(
+            url, data=json.dumps(data).encode("utf-8"), headers={"Content-Type": "application/json"}
+        )
         with urllib.request.urlopen(req, timeout=15) as resp:
             body = json.loads(resp.read().decode("utf-8"))
             return body["candidates"][0]["content"]["parts"][0]["text"]
@@ -67,14 +68,14 @@ class SmartAICascade:
             "Authorization": f"Bearer {self.openrouter_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "https://westernwildlife.studio",
-            "X-Title": "Western Wildlife Studio"
+            "X-Title": "Western Wildlife Studio",
         }
         data = {
             "model": "openrouter/free",
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": prompt}
-            ]
+                {"role": "user", "content": prompt},
+            ],
         }
         req = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"), headers=headers)
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -83,12 +84,10 @@ class SmartAICascade:
 
     def _call_ollama(self, prompt: str, system: str) -> str:
         url = f"{self.ollama_url}/api/generate"
-        data = {
-            "model": "llama3",
-            "prompt": f"{system}\n\n{prompt}",
-            "stream": False
-        }
-        req = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"), headers={"Content-Type": "application/json"})
+        data = {"model": "llama3", "prompt": f"{system}\n\n{prompt}", "stream": False}
+        req = urllib.request.Request(
+            url, data=json.dumps(data).encode("utf-8"), headers={"Content-Type": "application/json"}
+        )
         with urllib.request.urlopen(req, timeout=15) as resp:
             body = json.loads(resp.read().decode("utf-8"))
             return body.get("response", "")
@@ -109,5 +108,6 @@ class SmartAICascade:
     def magic_polish_and_expand(self, rough_script: str) -> str:
         system = "You are an expert TV sitcom showrunner and comedy writer. Rewrite and expand the user's rough idea into a full 5,800-character premium comedy episode featuring [ARTHUR], [SARAH], [LEO], [MAYA], [BARNABY], and [NARRATOR], complete with comedic timing cues and viral YouTube titles/thumbnails."
         return self.query(rough_script, system)
+
 
 cascade = SmartAICascade()

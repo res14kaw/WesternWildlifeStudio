@@ -1,7 +1,6 @@
 import {createRoot} from 'react-dom/client';
-import Studio from '../../src/app/page.jsx';
-import {StudioErrorBoundary} from '../../src/app/diagnostics-panel.jsx';
-import '../../src/app/globals.css';
-import '../../src/app/workflow.css';
+import ObsidianStudioWorkspace from '../../src/app/obsidian-studio.jsx';
+import '../../src/app/obsidian-studio.css';
 
-createRoot(document.getElementById('root')).render(<StudioErrorBoundary><Studio/></StudioErrorBoundary>);
+createRoot(document.getElementById('root')).render(<ObsidianStudioWorkspace/>);
+
