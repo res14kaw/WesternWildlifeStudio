@@ -291,9 +291,28 @@ export async function decodeOwnedNarration(cue,asset,work,budgetMs) {
   cue.ownedAsset=asset;
 }
 
-export async function processCues(cues,processCue) {
+const retryableCueCodes=new Set(['EBUSY','EAGAIN','EINTR','ETIMEDOUT','ECONNRESET','ECONNREFUSED','EPIPE']);
+
+export async function processCues(cues,processCue,{retries=1}={}) {
+  const attempts=Math.max(0,Math.min(2,Number.isInteger(retries)?retries:1));
   const workers=await Promise.allSettled(Array.from({length:Math.min(cues.length,4)},async(_,worker)=>{
-    for(let index=worker;index<cues.length;index+=4) await processCue(cues[index]);
+    for(let index=worker;index<cues.length;index+=4) {
+      let lastError;
+      for(let attempt=0;attempt<=attempts;attempt++) {
+        try {
+          await processCue(cues[index]);
+          lastError=null;
+          break;
+        } catch(error) {
+          lastError=error;
+          const retryable=retryableCueCodes.has(error?.code)||
+            /temporar(?:y|ily)|timed out|connection reset/iu.test(String(error?.message??''));
+          if(!retryable||attempt===attempts) break;
+          await new Promise(resolve=>setTimeout(resolve,100*(attempt+1)));
+        }
+      }
+      if(lastError) throw lastError;
+    }
   }));
   const failure=workers.find(worker=>worker.status==='rejected');
   if(failure) throw failure.reason;
@@ -338,8 +357,10 @@ function matchesVoice(first,second) {
 
 export async function synthesizeNarration(cues,work,preset,{offline=process.env.WWS_OFFLINE_TTS==='1',cacheDir,preferredProvider}={}) {
   const runtime=localNarrationRuntime();
-  const providers=offline?['kokoro','native speech']:['kokoro','edge-tts','native speech'];
-  if(preferredProvider==='edge-tts'&&!offline) providers.unshift(...providers.splice(1,1));
+  let providers=offline?['kokoro','native speech']:['kokoro','edge-tts','native speech'];
+  const preferred=preferredProvider==='windows-sapi'||preferredProvider==='macos-say'||preferredProvider==='espeak-ng'
+    ?'native speech':preferredProvider==='kokoro-onnx'?'kokoro':preferredProvider;
+  if(providers.includes(preferred)) providers=[preferred,...providers.filter(provider=>provider!==preferred)];
   if(cacheDir) await mkdir(cacheDir,{recursive:true});
   const problems=[];
   for(const provider of providers){

@@ -881,6 +881,8 @@ async function prepareProduction(project, work, job, emit, evidence) {
   const mix=await createCreativeAudio(project,generatedPlan,work,{voice:project.voicePreset,narrationCacheDir});
   evidence.failures.push(...mix.failures);
   evidence.recoveries.push(...mix.recoveries);
+  if(mix.narrationExtensions?.length) evidence.recoveries.push('narration-cut-extension');
+  evidence.narrationExtensions=mix.narrationExtensions??[];
   const generatedAudio=generatedAudioRecord(mix);
   evidence.narration=generatedAudio;
   evidence.music=mix.music;
@@ -900,6 +902,7 @@ function generatedAudioRecord(mix) {
   if(mix.ownedNarrationSources?.length) generatedAudio.ownedNarrationSources=mix.ownedNarrationSources;
   if(mix.voiceFallbacks?.length) generatedAudio.voiceFallbacks=mix.voiceFallbacks;
   if(mix.narrationTake) generatedAudio.narrationTake=mix.narrationTake;
+  if(mix.narrationExtensions?.length) generatedAudio.narrationExtensions=mix.narrationExtensions;
   return generatedAudio;
 }
 

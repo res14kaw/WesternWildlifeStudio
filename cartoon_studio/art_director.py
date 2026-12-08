@@ -75,7 +75,104 @@ def plate(location: str, series: str) -> Image.Image:
         size = rng.choice((1, 1, 2))
         draw.ellipse((x, y, x + size, y + size), fill=rng.choice(("#8bb0be", "#b4d3d0", "#fae0ad")))
     draw.ellipse((950, 86, 1056, 192), fill="#d9e4cb")
-    if location == "depot":
+    if location == "kitchen":
+        image = gradient("#263951", "#87a9a2", SIZE).convert("RGBA")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 1280, 500), fill="#e5d7b7")
+        draw.rectangle((0, 348, 1280, 520), fill="#a9c5bc")
+        draw.rectangle((0, 518, 1280, 720), fill="#815d4b")
+        draw.rectangle((0, 508, 1280, 528), fill="#f2d69b", outline=INK, width=5)
+        for x in range(55, 1240, 190):
+            draw.rectangle((x, 80, x + 155, 283), fill="#f1eee0", outline=INK, width=7)
+            draw.rectangle((x + 13, 94, x + 142, 269), fill="#8fc2c6", outline="#fff3db", width=6)
+            draw.line((x + 77, 96, x + 77, 268), fill="#fff3db", width=6)
+        for x in range(35, 1240, 220):
+            draw.rounded_rectangle((x, 316, x + 192, 507), 9, fill="#668471", outline=INK, width=7)
+            draw.line((x + 12, 381, x + 180, 381), fill="#c4b88d", width=7)
+            draw.ellipse((x + 84, 394, x + 107, 417), fill="#f3d594", outline=INK, width=3)
+        draw.rectangle((0, 493, 1280, 517), fill="#91674e", outline=INK, width=5)
+    elif location == "living_room":
+        image = gradient("#33445b", "#91aaa3", SIZE).convert("RGBA")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 1280, 499), fill="#d2c8ad")
+        draw.rectangle((0, 499, 1280, 720), fill="#69554b")
+        draw.rectangle((86, 78, 433, 320), fill="#f4e9cc", outline=INK, width=9)
+        draw.rectangle((105, 97, 414, 301), fill="#789da8", outline="#fff3db", width=6)
+        draw.ellipse((315, 119, 371, 175), fill="#f6da9a")
+        draw.rounded_rectangle((535, 367, 1199, 563), 47, fill="#3e7580", outline=INK, width=10)
+        draw.rounded_rectangle((500, 434, 1230, 608), 48, fill="#437d85", outline=INK, width=10)
+        draw.rounded_rectangle((553, 570, 601, 660), 12, fill="#523d38", outline=INK, width=6)
+        draw.rounded_rectangle((1128, 570, 1176, 660), 12, fill="#523d38", outline=INK, width=6)
+        draw.rectangle((122, 355, 323, 382), fill="#f1d18d", outline=INK, width=6)
+        draw.rectangle((147, 275, 296, 349), fill="#28435a", outline=INK, width=5)
+        draw.text((161, 288), "WILD", font=font(25, True), fill=CREAM)
+    elif location == "backyard":
+        image = gradient("#71a6c1", "#e3d399", SIZE).convert("RGBA")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((967, 72, 1081, 186), fill="#f7d982")
+        for x, y, width in ((75, 270, 320), (832, 220, 410)):
+            draw.rectangle((x, y, x + width, 530), fill="#e3c58f", outline=INK, width=7)
+            draw.polygon(
+                ((x - 28, y + 12), (x + width // 2, y - 120), (x + width + 28, y + 12)),
+                fill="#8a594e",
+                outline=INK,
+            )
+            for wx in (x + 55, x + width - 112):
+                draw.rectangle((wx, y + 78, wx + 60, y + 158), fill="#88bdc1", outline=INK, width=5)
+        draw.rectangle((0, 530, 1280, 720), fill="#78935e")
+        draw.rectangle((0, 448, 1280, 488), fill="#d1b077", outline=INK, width=5)
+        for x in range(0, 1300, 96):
+            draw.rectangle((x, 448, x + 9, 545), fill="#9a744f", outline=INK, width=2)
+        for x in (108, 1160):
+            draw.rectangle((x, 345, x + 28, 530), fill="#694c39", outline=INK, width=4)
+            for dx, dy, radius in ((-40, 8, 68), (35, -28, 75), (0, -85, 72)):
+                draw.ellipse(
+                    (x + dx - radius, 345 + dy - radius, x + dx + radius, 345 + dy + radius),
+                    fill="#4f815e",
+                    outline=INK,
+                    width=4,
+                )
+    elif location == "news_studio":
+        image = gradient("#172d46", "#456d7b", SIZE).convert("RGBA")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 1280, 536), fill="#1d354e")
+        for x in (56, 866):
+            draw.rounded_rectangle(
+                (x, 70, x + 352, 369), 20, fill="#2e5e6c", outline="#e1b669", width=8
+            )
+            draw.rectangle((x + 17, 88, x + 335, 350), fill="#81a8a4")
+            draw.text((x + 42, 112), "WILD WORLD", font=font(27, True), fill=CREAM)
+            draw.text((x + 63, 159), "FIELD REPORT", font=font(19, True), fill="#f1d18d")
+            for j in range(3):
+                draw.line((x + 35, 228 + j * 22, x + 310, 228 + j * 22), fill="#d5e0d2", width=4)
+        draw.rectangle((0, 520, 1280, 720), fill="#17273b")
+        draw.polygon(((214, 459), (1066, 459), (1188, 651), (90, 651)), fill="#d2a55f", outline=INK)
+        draw.polygon(
+            ((250, 476), (1030, 476), (1104, 614), (179, 614)), fill="#355e69", outline=INK
+        )
+        draw.text((430, 523), "WILD WORLD NEWS", font=font(35, True), fill=CREAM)
+    elif location == "historical_cutaway":
+        image = gradient("#493c56", "#d49361", SIZE).convert("RGBA")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((899, 66, 1040, 207), fill="#f4d998")
+        draw.rectangle((0, 494, 1280, 720), fill="#675a54")
+        draw.polygon(
+            ((0, 500), (0, 272), (145, 186), (289, 272), (289, 510)), fill="#667b75", outline=INK
+        )
+        draw.polygon(
+            ((344, 500), (344, 250), (552, 115), (760, 250), (760, 500)),
+            fill="#857c69",
+            outline=INK,
+        )
+        draw.polygon(
+            ((800, 500), (800, 295), (1008, 182), (1216, 295), (1216, 500)),
+            fill="#576978",
+            outline=INK,
+        )
+        for x in (77, 157, 423, 533, 879, 988, 1096):
+            draw.rounded_rectangle((x, 324, x + 42, 423), 15, fill="#f2c87c", outline=INK, width=4)
+        draw.rectangle((0, 485, 1280, 515), fill="#b48b5c", outline=INK, width=4)
+    elif location == "depot":
         draw.polygon([(0, 180), (630, 62), (1280, 173), (1280, 550), (0, 550)], fill="#28304b")
         draw.polygon(
             [(0, 192), (630, 83), (1280, 182), (1280, 205), (630, 106), (0, 215)], fill="#4f526a"
@@ -205,7 +302,8 @@ def character(
     draw = ImageDraw.Draw(image)
     color, accent = spec["color"], spec["accent"]
     robot = spec["kind"] == "robot"
-    skin = spec.get("skin", "#d18965")
+    animal = spec["kind"] == "hippo_hound"
+    skin = spec.get("fur", spec.get("skin", "#d18965"))
     outlined = 5 if style == "painted-cel" else 3
     swing = round(14 * gesture)
     lift = round(51 * gesture)
@@ -249,7 +347,11 @@ def character(
         draw.rounded_rectangle((105, 185, 194, 244), 14, fill="#212941", outline=accent, width=3)
         for i, dot in enumerate(("#72f2d1", "#71b6ee", "#f5b86b")):
             draw.ellipse((117 + i * 25, 211, 129 + i * 25, 223), fill=dot)
-    else:
+    elif animal:
+        draw.ellipse((98, lo + 5, 144, lo + 35), fill=skin, outline=INK, width=3)
+        draw.ellipse((162, lo + 5, 208, lo + 35), fill=skin, outline=INK, width=3)
+        draw.ellipse((119, lo + 34, 177, lo + 75), fill=accent, outline=INK, width=3)
+        draw.line((152, lo + 41, 152, leg_y - 7), fill=tint(skin, 0.76), width=7)
         draw.polygon([(95, lo + 5), (143, lo + 33), (133, lo + 61), (92, lo + 35)], fill=accent)
         draw.polygon([(199, lo + 6), (155, lo + 25), (167, lo + 58), (209, lo + 34)], fill=accent)
         draw.line((152, lo + 36, 152, leg_y - 7), fill=shadow, width=6)
@@ -266,6 +368,18 @@ def character(
             (91, head_top + 24, 209, head_top + 91), 22, fill="#233753", outline=INK, width=3
         )
         eye_color, pupil = "#a0fff4", None
+    elif animal:
+        ear = spec.get("ear", accent)
+        draw.ellipse((67, head_top + 8, 116, head_top + 78), fill=skin, outline=INK, width=outlined)
+        draw.ellipse(
+            (186, head_top + 8, 235, head_top + 78), fill=skin, outline=INK, width=outlined
+        )
+        draw.ellipse(
+            (82, head_top - 12, 218, head_top + 116), fill=skin, outline=INK, width=outlined
+        )
+        draw.ellipse((95, head_top + 55, 205, head_top + 106), fill=accent, outline=INK, width=3)
+        draw.ellipse((137, head_top + 52, 168, head_top + 72), fill=ear, outline=INK, width=3)
+        eye_color, pupil = CREAM, "#242139"
     else:
         draw.ellipse(
             (86, head_top - 11, 209, head_top + 120), fill="#563b53", outline=INK, width=outlined
@@ -299,7 +413,7 @@ def character(
                 draw.ellipse((x - 3, eye_y - 4, x + 3, eye_y + 1), fill=CREAM)
         if expression in {"concerned", "surprised", "worried"}:
             draw.arc((x - 13, eye_y - 19, x + 12, eye_y - 5), 200, 325, fill=INK, width=3)
-    mouth(draw, 159 if not profile else 178, head_top + 81, cue, not robot)
+    mouth(draw, 159 if not profile else 178, head_top + 81, cue, not robot and not animal)
     return image if direction >= 0 else image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
 
@@ -312,11 +426,16 @@ def atomic_image(image: Image.Image, path: Path) -> None:
 class CharacterBible:
     """Build versioned reference sheets from a fixed, frame-independent rig."""
 
-    def __init__(self, config: dict, directory: Path):
+    def __init__(self, config: dict, directory: Path, sprite_directory: Path | None = None):
         self.characters = config["characters"]
         self.locations = config["locations"]
         self.style = config.get("style", "painted-cel")
-        if self.style not in {"painted-cel", "soft-dimensional", "dimensional-3d"}:
+        if self.style not in {
+            "painted-cel",
+            "soft-dimensional",
+            "dimensional-3d",
+            "broadcast-cutout",
+        }:
             raise ValueError("Choose painted-cel, soft-dimensional, or dimensional-3d.")
         if not 1 <= len(self.characters) <= 12 or not self.locations:
             raise ValueError(
@@ -325,7 +444,7 @@ class CharacterBible:
         for identity, actor in self.characters.items():
             self.validate_id(identity)
             if (
-                actor.get("kind") not in {"human", "robot"}
+                actor.get("kind") not in {"human", "robot", "hippo_hound", "voice_only"}
                 or not actor.get("name")
                 or not actor.get("voice_id")
             ):
@@ -347,7 +466,35 @@ class CharacterBible:
         self.root = directory / self.identity[:16]
         self.root.mkdir(parents=True, exist_ok=True)
         self.backgrounds = {name: self.root / f"set-{name}.png" for name in self.locations}
-        self.references = {name: self.root / f"cast-{name}.png" for name in self.characters}
+        self.visible_characters = {
+            name: actor for name, actor in self.characters.items() if actor["kind"] != "voice_only"
+        }
+        self.references = {name: self.root / f"cast-{name}.png" for name in self.visible_characters}
+        requested_sprites = (
+            Path(sprite_directory)
+            if sprite_directory
+            else Path(__file__).parent / "assets" / "characters"
+        )
+        self.sprite_root = requested_sprites / self.identity[:16]
+        try:
+            self.sprite_root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            fallback = (
+                Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+                / "CartoonStudio"
+                / "assets"
+                / "characters"
+                / self.identity[:16]
+            )
+            fallback.mkdir(parents=True, exist_ok=True)
+            self.sprite_root = fallback
+        self.sprites = {
+            name: {
+                state: self.sprite_root / name / f"{state}.png"
+                for state in ("idle_closed", "idle_open", "gesture_closed", "gesture_open")
+            }
+            for name in self.visible_characters
+        }
 
     @staticmethod
     def validate_id(identity: str) -> None:
@@ -368,6 +515,10 @@ class CharacterBible:
         angle: float | None = None,
     ) -> Image.Image:
         actor = self.characters[identity]
+        if actor["kind"] == "voice_only":
+            raise ValueError(f"Voice-only character {identity} has no visual rig.")
+        if self.style == "broadcast-cutout":
+            style = "painted-cel"
         if self.style == "dimensional-3d":
             from .geometry3d import character_3d
 
@@ -420,11 +571,42 @@ class CharacterBible:
                 sheet.alpha_composite(art.resize((260, 338), Image.Resampling.LANCZOS), (x + 9, 99))
                 draw.text((x + 13, 459), label, font=font(21), fill=CREAM)
             atomic_image(sheet, file)
+        for identity, states in self.sprites.items():
+            folder = states["idle_closed"].parent
+            folder.mkdir(parents=True, exist_ok=True)
+            poses = {
+                "idle_closed": ("X", 0.0),
+                "idle_open": ("D", 0.0),
+                "gesture_closed": ("X", 0.62),
+                "gesture_open": ("D", 0.62),
+            }
+            for state, (cue, gesture) in poses.items():
+                file = states[state]
+                valid = False
+                if file.is_file():
+                    try:
+                        with Image.open(file) as saved:
+                            valid = (
+                                saved.mode == "RGBA"
+                                and saved.size == (300, 390)
+                                and saved.getchannel("A").getextrema()[0] == 0
+                            )
+                    except (OSError, ValueError):
+                        valid = False
+                if not valid:
+                    atomic_image(self.draw_pose(identity, cue=cue, gesture=gesture), file)
         report = {
             "id": self.identity,
             "style": self.style,
             "characters": {key: str(value) for key, value in self.references.items()},
             "locations": {key: str(value) for key, value in self.backgrounds.items()},
+            "sprites": {
+                key: {state: str(file) for state, file in states.items()}
+                for key, states in self.sprites.items()
+            },
+            "voice_only": [
+                key for key, actor in self.characters.items() if actor["kind"] == "voice_only"
+            ],
         }
         (self.root / "bible.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report

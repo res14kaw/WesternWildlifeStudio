@@ -6,17 +6,22 @@ const voiceLeadMs=75;
 const voiceTailMs=145;
 
 function distributeChapterFrames(frames,speech,fps,minSeconds,maxSeconds) {
-  const minimum=Math.ceil(minSeconds*fps),maximum=Math.floor(maxSeconds*fps);
+  const minimum=Math.ceil(minSeconds*fps);
   const overhead=Math.ceil((voiceLeadMs+voiceTailMs+34)*fps/1000);
   const ratios=frames.map((size,index)=>speech[index]/(size-overhead));
   if(Math.max(...ratios)<=1.10) return frames;
+  const totalFrames=frames.reduce((sum,size)=>sum+size,0);
+  const averageMaximum=Math.ceil(totalFrames/frames.length);
+  const maximumBase=Math.max(Math.floor(maxSeconds*fps),averageMaximum);
+  const perSceneMaximum=speech.map(value=>Math.min(totalFrames-minimum*(frames.length-1),
+    Math.max(maximumBase,Math.ceil(value/1.1+overhead))));
 
   const adjusted=frames.map(()=>minimum);
-  let unassigned=frames.reduce((sum,value)=>sum+value,0)-minimum*frames.length;
+  let unassigned=totalFrames-minimum*frames.length;
   while(unassigned>0) {
     let next=-1,best=-Infinity;
     for(const [index,size] of adjusted.entries()) {
-      if(size>=maximum) continue;
+      if(size>=perSceneMaximum[index]) continue;
       const need=speech[index]/(size-overhead);
       const score=need+Math.max(0,frames[index]-size)*.00001;
       if(score>best) {next=index;best=score;}
@@ -112,7 +117,8 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
   const actionLed=pacing?.mode==='action';
   const minimum=actionLed?2:pacing?.minSceneSeconds===4?4:scenes.some(scene=>scene.chapterId)&&!legacyDeer?4:3;
   const maximum=actionLed?20:[5,6].includes(pacing?.maxSceneSeconds)?pacing.maxSceneSeconds:minimum===4?7:5;
-  if(!declared.every(duration=>Number.isFinite(duration)&&duration>=minimum&&duration<=maximum)||
+  if(!declared.every((duration,index)=>Number.isFinite(duration)&&duration>=minimum&&
+      (duration<=maximum||scenes[index].narrationWordTimed===true||scenes[index].narrationCutExtended===true))||
       Math.abs(declared.reduce((sum,duration)=>sum+duration,0)-seconds)>.5/fps) {
     throw new Error(`Narrated scenes must cover the program in ${minimum}–${maximum} second cuts.`);
   }
@@ -127,13 +133,15 @@ export function planNarrationTimeline(project,scenes,fps,cues,pacing) {
     for(let first=0;first<scenes.length;) {
       let end=first+1;
       while(end<scenes.length&&scenes[end].chapterId===scenes[first].chapterId) end++;
-      const frames=slots.slice(first,end).map(({startFrame,endFrame})=>endFrame-startFrame);
-      const speech=cues.slice(first,end).map(cue=>(cue.durationMs??0)*fps/1000);
-      const adjusted=distributeChapterFrames(frames,speech,fps,minimum,maximum);
-      let cursor=slots[first].startFrame;
-      for(const [index,size] of adjusted.entries()) {
-        slots[first+index]={startFrame:cursor,endFrame:cursor+size,budgetMs:size*1000/fps-voiceLeadMs-voiceTailMs};
-        cursor+=size;
+      if(!scenes.slice(first,end).some(scene=>scene.narrationCutExtended===true)) {
+        const frames=slots.slice(first,end).map(({startFrame,endFrame})=>endFrame-startFrame);
+        const speech=cues.slice(first,end).map(cue=>(cue.durationMs??0)*fps/1000);
+        const adjusted=distributeChapterFrames(frames,speech,fps,minimum,maximum);
+        let cursor=slots[first].startFrame;
+        for(const [index,size] of adjusted.entries()) {
+          slots[first+index]={startFrame:cursor,endFrame:cursor+size,budgetMs:size*1000/fps-voiceLeadMs-voiceTailMs};
+          cursor+=size;
+        }
       }
       first=end;
     }

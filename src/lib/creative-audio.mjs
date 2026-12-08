@@ -25,6 +25,82 @@ const voicePresets = {
   explainer:{edge:'en-US-BrianNeural',kokoro:'af_heart',rate:0,pitch:0},
 };
 
+export function shortenNarrationToWordBudget(value,maxWords) {
+  const source=String(value??'').trim();
+  const words=source.split(/\s+/u).filter(Boolean);
+  const limit=Math.max(1,Math.floor(maxWords));
+  if(words.length<=limit) return source;
+  const clauses=source.match(/[^.!?;,:—–]+[.!?;,:—–]*/gu)?.map(part=>part.trim()).filter(Boolean)??[];
+  const selected=[];
+  let used=0;
+  for(const clause of clauses) {
+    const size=clause.split(/\s+/u).filter(Boolean).length;
+    if(used+size>limit) break;
+    selected.push(clause);
+    used+=size;
+  }
+  if(selected.length&&used>=Math.max(2,Math.floor(limit*.55))) return selected.join(' ').trim();
+  return words.slice(0,limit).join(' ').replace(/[,:;—–]+$/u,'')+'…';
+}
+
+function updateChapterTimings(plan,fps) {
+  if(!Array.isArray(plan.chapters)||!plan.chapters.length) return;
+  const byId=new Map();
+  let cursor=0;
+  for(const scene of plan.scenes) {
+    const frames=Math.round(scene.durationSeconds*fps);
+    if(scene.chapterId) {
+      const chapter=byId.get(scene.chapterId)??{startFrame:cursor,durationFrames:0};
+      chapter.durationFrames+=frames;
+      byId.set(scene.chapterId,chapter);
+    }
+    cursor+=frames;
+  }
+  plan.chapters=plan.chapters.map(chapter=>{
+    const timing=byId.get(chapter.chapterId);
+    if(!timing) return chapter;
+    return {...chapter,startSeconds:timing.startFrame/fps,durationSeconds:timing.durationFrames/fps};
+  });
+}
+
+export function extendNarrationCuts(project,plan,timeline,cues,fps,paddingMs=350) {
+  if(!Number.isFinite(fps)||fps<=0||!Array.isArray(timeline?.slots)||!Array.isArray(plan?.scenes)) {
+    return {extended:[],addedFrames:0};
+  }
+  const additions=new Map();
+  for(const cue of cues) {
+    const scene=plan.scenes[cue.index],slot=timeline.slots[cue.index];
+    if(!scene||!slot||scene.editorDurationFrames!==undefined||!Number.isFinite(cue.durationMs)) continue;
+    const availableMs=Math.max(1,(slot.budgetMs??0)-34);
+    if(cue.durationMs/availableMs<=1.25) continue;
+    const currentFrames=slot.endFrame-slot.startFrame;
+    const targetFrames=Math.ceil((cue.durationMs+paddingMs)*fps/1000);
+    const beyondSafeTempoMs=Math.max(0,cue.durationMs-availableMs*1.25);
+    const extra=Math.max(0,targetFrames-currentFrames,Math.ceil(beyondSafeTempoMs*fps/1000));
+    if(extra>0) additions.set(cue.index,extra);
+  }
+  if(!additions.size) return {extended:[],addedFrames:0};
+
+  const extended=[];
+  let totalFrames=0;
+  for(const [index,scene] of plan.scenes.entries()) {
+    const slot=timeline.slots[index];
+    const currentFrames=slot?slot.endFrame-slot.startFrame:Math.round(scene.durationSeconds*fps);
+    const extra=additions.get(index)??0;
+    if(extra) {
+      scene.narrationCutExtended=true;
+      scene.narrationExtensionFrames=extra;
+      extended.push({sceneId:scene.sceneId??'scene-'+(index+1),previousSeconds:currentFrames/fps,
+        durationSeconds:(currentFrames+extra)/fps,addedFrames:extra});
+    }
+    scene.durationSeconds=(currentFrames+extra)/fps;
+    totalFrames+=currentFrames+extra;
+  }
+  project.durationSeconds=totalFrames/fps;
+  updateChapterTimings(plan,fps);
+  return {extended,addedFrames:totalFrames-timeline.slots.reduce((sum,slot)=>sum+slot.endFrame-slot.startFrame,0)};
+}
+
 function waveHeader(dataLength, sampleRate=rate, channels=2) {
   const blockAlign=channels*2;
   const header = Buffer.alloc(44);
@@ -195,7 +271,8 @@ async function prepareDirectedTake(project,plan,work,preset,cues) {
     narrationTake:{mode:'continuous',sceneTiming:'Kokoro phoneme durations',wordTiming:'estimated',durationMs:take.durationMs}};
 }
 
-async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider,timedBreaks}) {
+export async function createNarration(project,plan,work,timeline,{voice={},ownedNarration={},narrationCacheDir,preferredNarrationProvider,
+  timedBreaks=[],synthesize=synthesizeNarration}={}) {
   const drafts=plan.scenes.map((scene,index)=>({index,chapterId:scene.chapterId,
     sceneId:scene.sceneId,
     text:String(scene.narrationText??scene.narration??scene.caption??scene.heading??'').trim()}));
@@ -223,23 +300,52 @@ async function createNarration(project,plan,work,timeline,{voice={},ownedNarrati
     const cue=drafts.find(draft=>draft.sceneId===id);
     if(!cue) throw new Error('The selected voice recording does not match a saved scene.');
     if(!cue.text) throw new Error(`Save the narration transcript for scene ${cue.index+1} before using a voice recording.`);
-    await decodeOwnedNarration(cue,asset,work,timeline.slots?.[cue.index].budgetMs);
+    const locked=plan.scenes[cue.index]?.editorDurationFrames!==undefined;
+    await decodeOwnedNarration(cue,asset,work,locked?timeline.slots?.[cue.index].budgetMs:undefined);
     recorded.push(cue);
   }
 
   const generated=cues.filter(cue=>!cue.ownedAsset);
-  const provider=generated.length?await synthesizeNarration(generated,work,preset,{
+  let provider=generated.length?await synthesize(generated,work,preset,{
     offline:project.offline||undefined,cacheDir:narrationCacheDir,preferredProvider:preferredNarrationProvider,
   }):{voiceName:'Imported narration',voiceProvider:'owner-recording'};
   if(!timeline.legacy) timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts,plan.pacing);
+  const narrationExtensions=extendNarrationCuts(project,plan,timeline,cues,framesPerSecond(project));
+  if(narrationExtensions.extended.length) {
+    timeline=planNarrationTimeline(project,plan.scenes,framesPerSecond(project),drafts,plan.pacing);
+  }
+
+  for(const cue of generated) {
+    const scene=plan.scenes[cue.index];
+    const budgetMs=timeline.slots?.[cue.index]?.budgetMs;
+    const allowedMs=Math.max(1,(budgetMs??cue.durationMs)-34)*1.25;
+    if(scene?.editorDurationFrames===undefined||cue.durationMs<=allowedMs) continue;
+    for(let attempt=0;attempt<12&&cue.durationMs>allowedMs;attempt++) {
+      const wordCount=cue.text.split(/\s+/u).filter(Boolean).length;
+      const suggested=Math.floor(wordCount*allowedMs/cue.durationMs*.96);
+      const targetWords=Math.max(1,Math.min(wordCount-1,suggested));
+      const shorter=shortenNarrationToWordBudget(cue.text,targetWords);
+      if(shorter===cue.text) break;
+      cue.text=shorter;
+      scene.narrationText=shorter;
+      scene.caption=shorter;
+      const recovered=await synthesize([cue],work,preset,{
+        offline:project.offline||undefined,cacheDir:narrationCacheDir,
+        preferredProvider:provider.voiceProvider,
+      });
+      provider={...provider,...recovered,failures:[...(provider.failures??[]),...(recovered.failures??[])],
+        recoveries:[...(provider.recoveries??[]),'locked-cut-narration-shortening',...(recovered.recoveries??[])]};
+    }
+  }
   const recordedMs=recorded.reduce((sum,cue)=>sum+cue.durationMs,0);
   const generatedMs=generated.reduce((sum,cue)=>sum+cue.durationMs,0);
   const globalTempo=timeline.legacy?Math.max(1,generatedMs/(timeline.budgetMs-recordedMs)):1;
   await processCues(generated,async cue=>{
     const budget=timeline.slots?.[cue.index].budgetMs;
-    const tempo=Math.max(globalTempo,budget?cue.durationMs/(budget-34):1);
-    if(!Number.isFinite(tempo)||!timeline.legacy&&tempo>1.48) {
-      throw new Error('Narration for scene '+(cue.index+1)+' needs a shorter line to fit its cut.');
+    const tempo=timeline.legacy?globalTempo:Math.max(1,cue.durationMs/Math.max(1,(budget??cue.durationMs)-34));
+    if(!Number.isFinite(tempo)) throw new Error(`Narration timing for scene ${cue.index+1} is invalid.`);
+    if(!timeline.legacy&&tempo>1.48) {
+      throw new Error(`Narration for locked scene ${cue.index+1} still exceeds its cut after automatic shortening. Shorten the scene text or unlock the cut.`);
     }
     if(tempo>1) await normalizedSpeech(cue,work,tempo);
     const {words,aligned}=captionWords(cue.text,cue.words,cue.durationMs,tempo);
@@ -270,7 +376,7 @@ async function createNarration(project,plan,work,timeline,{voice={},ownedNarrati
     return {id,sha256,label,credit,license,url,kind:'audio',sceneId:cue.sceneId,timingSource:cue.timingSource};
   });
   return {...empty,...provider,cues,sceneTimings,ownedNarrationSources,tempo:Math.max(...cues.map(cue=>cue.tempo)),
-    narrationTake:directed?.narrationTake};
+    narrationTake:directed?.narrationTake,narrationExtensions:narrationExtensions.extended};
 }
 
 async function writePcmTrack(filename,duration,events) {
@@ -381,14 +487,16 @@ async function mixScore(score, voiceTrack, effects, duration, work, mixer, bedGa
 
 export async function createCreativeAudio(project, plan, work, options={}) {
   const mixer=audioMixInputs(options);
-  const duration = Number(project.durationSeconds);
+  let duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 3600) throw new Error('The soundtrack requires a valid video duration.');
   await mkdir(work, {recursive: true});
   const broadcast=project.productionMode==='universal_studio';
   const fps=framesPerSecond(project);
-  const timedBreaks=broadcast?timedBreaksFor(project.prompt,duration,fps):[];
+  let timedBreaks=broadcast?timedBreaksFor(project.prompt,duration,fps):[];
   const timeline=planNarrationTimeline(project,plan.scenes,fps,null,plan.pacing);
   const narration=await createNarration(project,plan,work,timeline,{...options,timedBreaks});
+  duration=Number(project.durationSeconds);
+  timedBreaks=broadcast?timedBreaksFor(project.prompt,duration,fps):[];
   const hasNarration=narration.cues.length>0;
   const voiceTrack=hasNarration
     ? await writePcmTrack(path.join(work,'narration-track.wav'),duration,narration.programCues??narration.cues) : null;
@@ -402,7 +510,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   const effects=broadcast&&!soft?sfxEvents(plan,narration.sceneTimings,fps,duration):[];
   const mixed=await mixScore(score,voiceTrack,effects,duration,work,mixer,bedGainDb,soft,timedBreaks,fps);
   const preview = path.join(work, 'creative-preview.m4a');
-  const waveformDurationSeconds = timeline.seconds;
+  const waveformDurationSeconds = duration;
   const {ffmpeg} = binaries();
   await run(ffmpeg, [...ffargs, '-i', mixed, '-t', String(waveformDurationSeconds),
     '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', preview]);
@@ -422,7 +530,7 @@ export async function createCreativeAudio(project, plan, work, options={}) {
   return {mixed,preview,waveform,waveformDurationSeconds,sceneTimings:narration.sceneTimings,timedBreaks,voiceover,
     failures:narration.failures,recoveries:narration.recoveries,ownedNarrationSources:narration.ownedNarrationSources,
     voiceFallbacks:narration.voiceFallbacks??[],
-    narrationTake:narration.narrationTake,
+    narrationTake:narration.narrationTake,narrationExtensions:narration.narrationExtensions??[],
     cachedNarrationCues:narration.cachedCues,
     music:{...ducking,bedGainDb,ducking:hasNarration,profile:mixer.music?'imported':soft?'soft-underscore':'original-score',
       originalSfx:effects.length,sfxCues:[...new Set(effects.map(cue=>cue.kind))],

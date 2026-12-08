@@ -46,8 +46,8 @@ test('measured speech expands a dense beat without moving chapter boundaries',()
   assert.equal(timeline.slots[1].endFrame,720);
   assert.equal(timeline.slots[2].startFrame,720);
   assert.equal(timeline.slots[3].endFrame,1440);
-  assert.ok(timeline.slots[0].endFrame>390 && timeline.slots[0].endFrame<=420);
-  assert.ok(Math.max(...raw.map(({durationMs},index)=>durationMs/timeline.slots[index].budgetMs))<1.30);
+  assert.ok(timeline.slots[0].endFrame>420 && timeline.slots[0].endFrame<=450);
+  assert.ok(Math.max(...raw.map(({durationMs},index)=>durationMs/(timeline.slots[index].budgetMs-34)))<=1.11);
 });
 
 test('uses valid source timestamps and identifies missing or non-monotonic boundaries', () => {

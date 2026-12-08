@@ -63,6 +63,39 @@ def _voice_id(character: dict, character_id: str) -> str:
     return _text(character.get("voice_id"), f"Voice for {character_id}", 100)
 
 
+def _spoken_text(value: object) -> str:
+    text = _text(value, "Dialogue", 350)
+    text = re.sub(r"\[[^\]]{0,160}\]", " ", text)
+    text = re.sub(r"\([^)]{0,160}\)", " ", text)
+    if re.match(r"^(?:stage directions?|camera|cut to|transition|visual|action)\s*:", text, re.I):
+        return ""
+    return " ".join(text.split()).strip(" -–—:;")
+
+
+def parse_tagged_dialogue(brief: str, config: dict) -> tuple[str, list[dict]]:
+    """Extract [CHARACTER] utterances and discard bracketed metadata/directions."""
+    aliases = {}
+    for identity, actor in config.get("characters", {}).items():
+        aliases[identity.casefold()] = identity
+        aliases[str(actor.get("name", "")).casefold()] = identity
+    locked = []
+    retained = []
+    for line in brief.splitlines():
+        match = re.match(r"^\s*\[([^\]]+)\]\s*:?[ \t]*(.*)$", line)
+        if not match:
+            if not re.match(r"^\s*\[[^\]]+\]\s*$", line):
+                retained.append(line)
+            continue
+        tag, raw = match.groups()
+        character_id = aliases.get(tag.strip().casefold())
+        if character_id is None:
+            continue
+        spoken = _spoken_text(raw) if raw.strip() else ""
+        if spoken:
+            locked.append({"character_id": character_id, "text": spoken})
+    return "\n".join(retained).strip(), locked
+
+
 def _world(config: dict) -> tuple[str, dict]:
     requested = config.get("series", "Copperlight Mysteries")
     series = (
@@ -90,9 +123,10 @@ def _world(config: dict) -> tuple[str, dict]:
 
 def validate_episode(episode: dict, config: dict, mode: str) -> dict:
     """Reject a malformed screenplay before it enters the audio or render queue."""
-    if mode not in {"pilot", "full", "full-episode"}:
+    if mode not in {"pilot", "full", "full-episode", "sitcom-episode"}:
         raise ValueError("Choose pilot or full-episode mode.")
     full = mode != "pilot"
+    sitcom = mode == "sitcom-episode"
     episode = _mapping(episode, "Episode")
     _, bible = _world(config)
     fps = config.get("fps", 24)
@@ -174,29 +208,52 @@ def validate_episode(episode: dict, config: dict, mode: str) -> dict:
                                 f"{name} requires {timing} of at most 220 ms on the boundary line."
                             )
                     speaker = _identifier(line.get("character_id"), f"{name} speaker")
-                    if speaker not in cast:
+                    if (
+                        speaker not in cast
+                        and bible["characters"][speaker].get("kind") != "voice_only"
+                    ):
                         raise ValueError(
                             f"{name} includes dialogue from a character outside its cast."
                         )
                     if line.get("voice_id") != _voice_id(bible["characters"][speaker], speaker):
                         raise ValueError(f"{name} changed the locked voice for {speaker}.")
-                    shot_words += _words(_text(line.get("text"), f"{name} line", 350))
+                    line["text"] = _spoken_text(line.get("text"))
+                    if not line["text"]:
+                        raise ValueError(
+                            f"{name} contains stage directions instead of spoken dialogue."
+                        )
+                    shot_words += _words(line["text"])
                     speaker_ids.add(speaker)
                 if shot_words > int(frames / fps * 3.6):
                     raise ValueError(f"{name} has too much dialogue for its allotted frames.")
                 spoken_words += shot_words
 
-    seconds = 1500 if full else 20
+    seconds = int(config.get("episode_seconds", 1500)) if sitcom else 1500 if full else 20
+    if sitcom and not 180 <= seconds <= 300:
+        raise ValueError("Animated Sitcom Mode episodes must be 3–5 minutes.")
     if frame_total != fps * seconds:
         raise ValueError(
             f"The {'full episode' if full else 'pilot'} must total exactly {seconds} seconds."
         )
-    if full and not (
-        30 <= scene_total <= 40 and 180 <= len(shot_ids) <= 250 and 3500 <= spoken_words <= 4000
+    if (
+        full
+        and not sitcom
+        and not (
+            30 <= scene_total <= 40 and 180 <= len(shot_ids) <= 250 and 3500 <= spoken_words <= 4000
+        )
     ):
         raise ValueError(
             "A full episode needs 30–40 scenes, 180–250 shots and 3,500–4,000 spoken words "
             f"(received {scene_total} scenes, {len(shot_ids)} shots, {spoken_words} words)."
+        )
+    if sitcom and not (
+        6 <= scene_total <= 10
+        and 18 <= len(shot_ids) <= 30
+        and seconds * 1.5 <= spoken_words <= seconds * 3.2
+    ):
+        raise ValueError(
+            "Animated Sitcom Mode needs 6–10 scenes, 18–30 shots and dialogue paced for the selected 3–5 minute duration. "
+            f"Received {scene_total} scenes, {len(shot_ids)} shots and {spoken_words} spoken words."
         )
     if not full and (scene_total != 3 or len(shot_ids) != 3 or len(speaker_ids) < 2):
         raise ValueError("The pilot needs three scenes, three shots and two distinct speakers.")
@@ -528,6 +585,104 @@ def _full_from_gemini(config: dict, bible: dict, memory: EpisodeMemory, brief: s
     return episode
 
 
+def _sitcom_from_gemini(
+    config: dict, bible: dict, memory: EpisodeMemory, brief: str, locked_dialogue: list[dict]
+) -> dict:
+    key = os.getenv("CARTOON_GEMINI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Set CARTOON_GEMINI_API_KEY before using Animated Sitcom Mode.")
+    fps = config.get("fps", 30)
+    seconds = int(config.get("episode_seconds", 240))
+    if seconds not in {180, 240, 300}:
+        raise ValueError("Animated Sitcom Mode duration must be 3, 4 or 5 minutes.")
+    scene_count = seconds // 30
+    per_act = [scene_count // 3 + (1 if index < scene_count % 3 else 0) for index in range(3)]
+    context = {
+        "bible": bible,
+        "previous_episodes": memory.history(),
+        "fps": fps,
+        "duration_seconds": seconds,
+        "creator_brief": brief,
+        "locked_dialogue": locked_dialogue,
+    }
+    outline = _gemini_json(
+        key,
+        (
+            "Write an original family-friendly broadcast sitcom episode using only the provided series bible. "
+            "Build a clear setup, escalating problem, visual-comedy turn and satisfying tag. The creator_brief is story guidance, "
+            "not text to narrate. Do not imitate an existing franchise or use existing show characters. "
+            "Return JSON with episode_id, title, summary, continuity, and exactly three distinct act synopses."
+        ),
+        context,
+        limit=3200,
+    )
+    outlines = _items(outline.get("acts"), "Sitcom outline acts", minimum=3, maximum=3)
+    episode = {**outline, "fps": fps, "acts": []}
+    global_scene = 0
+    for act_index, (beat, count) in enumerate(zip(outlines, per_act), 1):
+        beat_text = _text(_mapping(beat, "Sitcom act").get("synopsis"), "Act synopsis", 1400)
+        scene_numbers = list(range(global_scene + 1, global_scene + count + 1))
+        batch = _gemini_json(
+            key,
+            (
+                f"Write exactly {count} scenes, each containing exactly 3 shots, each 10 seconds at {fps} fps. "
+                "Return JSON {scenes:[{shots:[shot,shot,shot]}]}. Each shot includes location_id, characters_present, "
+                "camera_shot, action_prompt, character_expression, dialogue_lines, sfx_cues, and music_mood. Use only the "
+                "known cast and locations. Prefer a wide opening, then varied two-shots and speaker close-ups, clean cuts, "
+                "and readable action. Stage directions go only in action_prompt, never in dialogue_lines. Dialogue is spoken "
+                "text only, assigned the exact voice_id from the bible. Aim for 15–28 natural spoken words per 10-second shot. "
+                "Preserve each locked_dialogue utterance exactly and assign it to its tagged speaker in story order. "
+                "Do not speak creator instructions, stage directions or bracketed notes."
+            ),
+            {
+                **context,
+                "episode_outline": outlines,
+                "act": act_index,
+                "current_act": beat_text,
+                "scene_numbers": scene_numbers,
+                "camera_choices": CAMERAS,
+                "shot_seconds": [10, 10, 10],
+            },
+            limit=9500,
+        )
+        scenes_out = []
+        generated = _items(batch.get("scenes"), "Sitcom scenes", minimum=count, maximum=count)
+        for scene_index, scene in enumerate(generated, 1):
+            scene_number = global_scene + scene_index
+            shots = _items(
+                _mapping(scene, "Sitcom scene").get("shots"), "Sitcom shots", minimum=3, maximum=3
+            )
+            for shot_index, shot in enumerate(shots, 1):
+                shot.update(
+                    shot_id=f"wwn-a{act_index}s{scene_number:02d}p{shot_index}",
+                    duration_frames=fps * 10,
+                )
+            scenes_out.append(
+                {"scene_id": f"act{act_index}-scene{scene_number:02d}", "shots": shots}
+            )
+        global_scene += count
+        episode["acts"].append({"act_id": f"act-{act_index}", "scenes": scenes_out})
+
+    if locked_dialogue:
+        shots = [
+            shot for act in episode["acts"] for scene in act["scenes"] for shot in scene["shots"]
+        ]
+        voices = {
+            identity: _voice_id(actor, identity) for identity, actor in config["characters"].items()
+        }
+        for index, line in enumerate(locked_dialogue):
+            shot = shots[min(len(shots) - 1, index * len(shots) // len(locked_dialogue))]
+            speaker = line["character_id"]
+            character = config["characters"][speaker]
+            if character.get("kind") != "voice_only" and speaker not in shot["characters_present"]:
+                shot["characters_present"].append(speaker)
+                shot["character_expression"][speaker] = "curious"
+            shot["dialogue_lines"].append(
+                {"character_id": speaker, "voice_id": voices[speaker], "text": line["text"]}
+            )
+    return episode
+
+
 def build_episode(
     config: dict,
     mode: str,
@@ -537,7 +692,7 @@ def build_episode(
     brief: str | None = None,
 ) -> dict:
     """Plan a local pilot, load an existing screenplay, or make an opt-in full episode."""
-    if mode not in {"pilot", "full", "full-episode"}:
+    if mode not in {"pilot", "full", "full-episode", "sitcom-episode"}:
         raise ValueError("Choose pilot or full-episode mode.")
     series_id, bible = _world(config)
     memory = EpisodeMemory(memory_path, series_id, bible)
@@ -556,7 +711,19 @@ def build_episode(
             raise ValueError(
                 "Full-episode planning needs a creator brief between 12 and 5,000 characters."
             )
-        episode = _full_from_gemini(config, bible, memory, brief.strip())
+        if mode == "sitcom-episode":
+            clean_brief, locked = parse_tagged_dialogue(brief.strip(), config)
+            if len(clean_brief) < 12 and not locked:
+                raise ValueError("Describe the original sitcom story in at least 12 characters.")
+            episode = _sitcom_from_gemini(
+                config,
+                bible,
+                memory,
+                clean_brief or "Use the locked dialogue as the episode premise.",
+                locked,
+            )
+        else:
+            episode = _full_from_gemini(config, bible, memory, brief.strip())
     else:
         raise ValueError(
             "A full episode needs a validated screenplay JSON or explicit --llm opt-in."

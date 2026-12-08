@@ -47,9 +47,9 @@ function stripEnding(value) {
   return value.replace(/[.,;!?]+$/u, '');
 }
 
-function scene(heading, caption, visual, kind, labels) {
+function scene(heading, caption, visual, kind, labels,captionLimit=132) {
   const name = heading.replace(/^\s*scene\s+\d+\s*[:.)\u2013\u2014-]\s*/iu, '');
-  return {heading:text(name, 52), caption:text(caption, 132), visual:text(visual, 100), kind,
+  return {heading:text(name, 52), caption:text(caption, captionLimit), visual:text(visual, 100), kind,
     ...(labels?.length ? {labels:labels.slice(0, 4).map(label => text(label, 20))} : {})};
 }
 
@@ -487,6 +487,24 @@ function chooseAnchors(chapter,slots) {
   return {...chapter,anchors:[...curated,...sampled]};
 }
 
+function narrationWeightedSceneFrames(scenes,totalFrames,fps,minSceneSeconds) {
+  if(!scenes.length||scenes.length>Math.floor(totalFrames)) throw new Error('The requested runtime cannot fit the storyboard scenes.');
+  const minimum=Math.min(Math.ceil(minSceneSeconds*fps),Math.floor(totalFrames/scenes.length));
+  const spare=totalFrames-minimum*scenes.length;
+  const counts=scenes.map(({caption})=>wordsIn(caption).length);
+  const targets=counts.map(count=>Math.max(minimum,(Math.ceil(count/2.2)+1)*fps));
+  const weights=counts.map((count,index)=>count?Math.max(1,targets[index]-minimum):0);
+  if(!weights.some(Boolean)) weights.fill(1);
+  const weightTotal=weights.reduce((sum,value)=>sum+value,0);
+  const shares=weights.map(weight=>spare*weight/weightTotal);
+  const frames=shares.map(share=>minimum+Math.floor(share));
+  let unassigned=totalFrames-frames.reduce((sum,value)=>sum+value,0);
+  const order=shares.map((share,index)=>({index,remainder:share-Math.floor(share)}))
+    .sort((first,second)=>second.remainder-first.remainder||first.index-second.index);
+  for(let index=0;unassigned>0;index++,unassigned--) frames[order[index%order.length].index]++;
+  return frames;
+}
+
 function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSlots) {
   const seconds=project.durationSeconds;
   if(project.productionMode!=='universal_studio'||!Number.isInteger(seconds)||seconds<4) return plan;
@@ -518,13 +536,16 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSl
   const chapterPlan=[];
   const fps=framesPerSecond(project);
   const actionTotal=actionLed?sections.reduce((total,anchor)=>total+anchor.actionHold,0):0;
+  const wordTimedFrames=actionLed&&!illustrationSlots?null:narrationWeightedSceneFrames(sections,Math.round(seconds*fps),fps,4);
+  let wordTimedCursor=0;
   let elapsedWeight=0;
   const scenes=sections.map((anchor,index)=>{
-    const startFrame=illustrationSlots?Math.round(index*seconds*fps/count):null;
-    const endFrame=illustrationSlots?Math.round((index+1)*seconds*fps/count):null;
-    const startSeconds=startFrame!==null?startFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round(index*seconds/count);
+    const startFrame=wordTimedFrames?wordTimedCursor:null;
+    const endFrame=wordTimedFrames?wordTimedCursor+wordTimedFrames[index]:null;
+    if(wordTimedFrames) wordTimedCursor=endFrame;
+    const startSeconds=wordTimedFrames?startFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round(index*seconds/count);
     if(actionLed) elapsedWeight+=anchor.actionHold;
-    const endSeconds=endFrame!==null?endFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round((index+1)*seconds/count);
+    const endSeconds=wordTimedFrames?endFrame/fps:actionLed?Math.round(elapsedWeight*seconds*fps/actionTotal)/fps:Math.round((index+1)*seconds/count);
     const durationSeconds=endSeconds-startSeconds;
     const chapterStart=anchor.chapterId!==sections[index-1]?.chapterId;
     if(chapterStart) chapterPlan.push({chapterId:anchor.chapterId,title:anchor.chapterTitle,startSeconds,durationSeconds:0});
@@ -553,6 +574,7 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSl
       imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),...exactVisualEntities,...fallbackSearchTerms,subject+' photo',subject]),
       cameraMove,cameraMotion:cameraMove,transition,transitionType:transition,sfxCue,
       musicMood:anchor.musicMood??musicMoods[(chapterPlan.length-1+seed)%musicMoods.length],durationSeconds,
+      ...(!actionLed||illustrationSlots?{narrationWordTimed:true}:{}),
       ...(illustrationSlots?{editorDurationFrames:endFrame-startFrame}:{}),
     };
   });
@@ -677,21 +699,24 @@ function followsOrderedSteps(scenes,prompt) {
   });
 }
 
-function validatedPlan(plan, baseline, provider, prompt, universal, reviewVisualOrder) {
+function validatedPlan(plan, baseline, provider, prompt, universal, reviewVisualOrder,durationSeconds=60) {
   if (!plan || !styles.includes(plan.style) || typeof plan.title !== 'string' || !Array.isArray(plan.scenes) ||
       plan.scenes.length < 3 || plan.scenes.length > (universal?12:5)) return null;
   if (plan.scenes.some(item => !item || !kinds.includes(item.kind) || ['heading','caption','visual'].some(key => typeof item[key] !== 'string' || !item[key].trim()))) return null;
   const plannedDetails=universal?plan.scenes.map(item=>visualDetails(item.requiredVisualDetails)):[];
   if(plannedDetails.includes(null)) return null;
   const raw = [plan.title, ...plan.scenes.flatMap(({heading, caption, visual}) => [heading, caption, visual])].join(' ');
-  if (raw.length > 5200 || /https?:\/\/|www\.|\b(?:real footage|actual footage|authentic (?:audio|recording|footage)|recorded on location|copyright-free|public domain)\b/iu.test(raw)) return null;
+  if (raw.length > Math.max(5200,Math.min(24000,durationSeconds*42)) || /https?:\/\/|www\.|\b(?:real footage|actual footage|authentic (?:audio|recording|footage)|recorded on location|copyright-free|public domain)\b/iu.test(raw)) return null;
   if (crossesBridge.test(prompt) && plan.scenes.some(({heading, caption, visual}) =>
     [heading, caption, visual].some(value => travelsBelowBridge.test(value) || detachedBridgeMovement.test(value)))) return null;
   const anchors = new Set(meaningfulWords(baseline.title));
   if (anchors.size && !meaningfulWords(raw).some(word => anchors.has(word))) return null;
   const scenes = plan.scenes.map((item,index) => {
     const labels = Array.isArray(item.labels) ? item.labels.filter(label => typeof label === 'string' && label.trim()) : [];
-    const cleaned=scene(item.heading, item.caption, item.visual, item.kind, labels.length >= 2 ? labels : undefined);
+    const targetWords=Math.round(durationSeconds*2.2);
+    const captionLimit=universal&&durationSeconds>=90
+      ?Math.min(900,Math.max(132,Math.ceil(targetWords/12*6.5))):132;
+    const cleaned=scene(item.heading,item.caption,item.visual,item.kind,labels.length>=2?labels:undefined,captionLimit);
     if(!universal) return cleaned;
     const safeQueries=values=>queryList(Array.isArray(values)?values.filter(value=>typeof value==='string'&&!/https?:\/\/|www\./iu.test(value)):[]);
     return {...cleaned,
@@ -732,7 +757,8 @@ const broadcastInstruction = [
   'Beat one opens with a concrete surprise, tension, demonstration, or strong curiosity question. Start right on its action. Cap its narration at 10 words. No greeting, slow title intro, or preview of a preview.',
   'Use active verb-led shots, a specific escalating sequence, one memorable payoff, and a last image that answers the opening. For a list, keep each entry distinct with an observable reason.',
   'Write the narration as if one person were explaining it out loud to a curious friend. Use plain verbs and natural contractions where they fit. Keep spoken thoughts complete across cuts.',
-  'Use one short spoken line per beat, usually 9 to 13 words. Let a shot demonstrate the rest. Avoid repeated scene headings, preview phrases and artificial hype.',
+  'Use conversational spoken lines. For cuts under six seconds, aim for 9 to 13 words; for longer scenes, add enough natural spoken detail to fill the cut. Let shots demonstrate visual details. Avoid repeated headings, preview phrases and artificial hype.',
+  'Budget speech at about 2.2 spoken words per second of its scene cut. Keep every line natural and split long thoughts across beats.',
   'Give each beat its exact voiceover caption within 130 characters and a shot-specific visual direction. One to three short sentences can describe the shot and all explicit props, actions, colors, and positions. Preserve required details in the closing shot.',
   'For a nonfiction subject, use only grounded facts or identify an example as illustrative. Never invent dates, statistics, sources, quotations, or documentary footage claims.',
   'Respect the requested subject, setting, order, and spatial directions; match every visual to its spoken line. No unsupported medical, legal, finance, or provenance assertions.',
@@ -778,11 +804,16 @@ export async function createCreativePlan(project, {
     const grounded=guide||article?sourcedPlan(project,baseline,guide,article):null;
     if(grounded) return finalize(grounded);
   }
+  const targetSpokenWords=universal&&project.durationSeconds>=90&&
+    !/\b(?:no (?:narration|voice(?:over)?|speech|talking)|music only|instrumental only)\b/iu.test(project.prompt??'')
+    ?Math.round(project.durationSeconds*2.2):0;
+  const targetWordsInstruction=targetSpokenWords
+    ?` The requested runtime is ${project.durationSeconds} seconds: provide about ${targetSpokenWords} spoken words total at approximately 2.2 words per second, spread across the scenes. Use a natural pace and do not leave most of the requested runtime silent. Each caption may be up to ${Math.min(900,Math.max(132,Math.ceil(targetSpokenWords/12*6.5)))} characters so long-form narration is not cut short.`:'';
   const scriptInstruction=includeVisualDetails?broadcastInstruction+
     ' For each scene provide requiredVisualDetails, an array of up to six short, directly visible requirements explicitly asked for in the brief.'+
     ' Preserve exact colors, counts, object placement, and the pose that makes an important action readable.'+
-    ' Attach details to the scene where they must be visible. Keep crucial steps distinct, place the payoff in the last scene, and use [] for shots with no explicit requirements.':
-    universal?broadcastInstruction:instruction;
+    ' Attach details to the scene where they must be visible. Keep crucial steps distinct, place the payoff in the last scene, and use [] for shots with no explicit requirements.'+targetWordsInstruction:
+    universal?broadcastInstruction+targetWordsInstruction:instruction;
   const revision=text(visualRevision,1800);
   const revisionInstruction=revision?' Use visualRevision as feedback about missing coverage in the previous plan. Revise the storyboard to assign each prompt-required missing detail to the shot that should depict it. Keep the original brief and event order authoritative.':'';
   const illustrationInstruction=illustrationSlots?` Return exactly ${illustrationSlots} scenes. The user provided ${illustrationSlots} illustrations in shot order. Match each scene to one illustration by following the brief's event order. Keep narration within ${Math.max(3,Math.floor(project.durationSeconds*2.4/illustrationSlots))} words per scene.`:'';
@@ -801,7 +832,7 @@ export async function createCreativePlan(project, {
     useOllama,fetchImpl,maxTokens:includeVisualDetails?3200:universal?2400:1000,attempts,
     accept:(candidate,provider)=>illustrationSlots&&candidate?.scenes?.length!==illustrationSlots?null:
       validatedPlan(candidate,baseline,provider,project.prompt,universal,
-        reviewVisualOrder&&provider==='gemini'&&universal&&(project.sourceMode==='illustrated'||baseline.fictional)),
+        reviewVisualOrder&&provider==='gemini'&&universal&&(project.sourceMode==='illustrated'||baseline.fictional),project.durationSeconds),
   });
   return finalize(plan??{...baseline,...(attempts.length?{planningFallback:attempts}:{})});
 }

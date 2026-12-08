@@ -92,30 +92,67 @@ function requestedRuntime(value) {
   return null;
 }
 
-function durationAndStyle(raw, requestedFormat, storyboardSeconds) {
+function wordCount(value) {
+  return value.match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length??0;
+}
+
+function estimateAuthoredRuntime(raw, layout) {
+  const markers=layout?.markers??[];
+  const sceneCount=markers.length;
+  if(sceneCount===0) return null;
+
+  const sceneTexts=markers.map((marker,index)=>raw.slice(marker.bodyStart,markers[index+1]?.index??raw.length));
+  const narration=sceneTexts.flatMap(scene=>[...scene.matchAll(/\b(?:narration|voice[ -]?over|dialogue)\s*:\s*(?:"([^"]*)"|“([^”]*)”|([^\r\n.]+))/giu)]
+    .map(match=>match[1]??match[2]??match[3]??''));
+  const spokenWords=narration.reduce((total,line)=>total+wordCount(line),0);
+
+  // Prefer estimated speech length when a script labels its spoken lines. Keep
+  // at least 15 seconds per scene for visuals and transitions. If a numbered
+  // multi-scene brief has no usable narration text, use the safe 3-minute
+  // default, scaled up for larger scene counts.
+  if(spokenWords>0) return Math.max(sceneCount*15,Math.ceil(spokenWords*60/150+sceneCount*1.5));
+  return Math.max(180,sceneCount*18);
+}
+
+function durationAndStyle(raw, requestedFormat, storyboardSeconds, sourcePrompt, layout) {
   const normalized=raw.toLowerCase();
   const hasShort=Boolean(normalized.match(shortFormat));
   const hasLong=Boolean(normalized.match(longFormat));
   if(requestedFormat==='auto' && hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
   const duration=requestedRuntime(clearFormats);
-  const stated=duration?.seconds??storyboardSeconds;
+  const storyboardDuration=Number.isFinite(storyboardSeconds)&&storyboardSeconds>0&&storyboardSeconds<=2400?storyboardSeconds:null;
+  const estimated=estimateAuthoredRuntime(sourcePrompt,layout);
+  const stated=duration?.seconds??storyboardDuration??estimated;
   const cuesLong=stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
   const explicitFormat=requestedFormat==='auto'?(hasShort?'short':hasLong?'long':null):requestedFormat;
   const untimed=duration?clearFormats.slice(0,duration.start)+' '+clearFormats.slice(duration.end):clearFormats;
-  return {explicitFormat,cuesLong,stated,text:stated===null?untimed:untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'')};
+  return {explicitFormat,cuesLong,stated,hasExplicitDuration:Boolean(duration),sceneCount:layout?.markers?.length??0,
+    text:stated===null?untimed:untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'')};
 }
 
 function runtime(timing,raw,mode,deerFocus) {
   const universal=mode===UNIVERSAL_STUDIO;
   const deerPreset=universal&&deerFocus&&timing.stated===null;
-  const format=timing.explicitFormat??(universal&&!deerPreset||timing.cuesLong?'long':'short');
-  const durationSeconds=timing.stated??(universal&&!deerPreset?(format==='long'?120:60):format==='long'?900:42);
+  const inferredLong=timing.cuesLong||timing.sceneCount>0;
+  const format=timing.explicitFormat??(universal&&!deerPreset&&inferredLong||timing.cuesLong?'long':'short');
+  const fallbackSeconds=universal?(deerPreset?42:timing.sceneCount>0?180:format==='long'?180:60):format==='long'?900:42;
+  let durationSeconds=timing.stated;
+  if(!Number.isFinite(durationSeconds)||durationSeconds<=0) {
+    if(timing.hasExplicitDuration) {
+      const allowed=universal?'4 seconds to 40 minutes':format==='long'?'10 to 20 minutes':'30 to 58 seconds';
+      throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
+    }
+    durationSeconds=fallbackSeconds;
+  }
   const [minimum,maximum]=universal?[4,format==='long'?2400:180]:format==='long'?[600,1200]:[30,58];
   if(durationSeconds<minimum||durationSeconds>maximum) {
-    const allowed=universal?(format==='long'?'4 seconds to 40 minutes':'4 seconds to 3 minutes'):
-      format==='long'?'10 to 20 minutes':'30 to 58 seconds';
-    throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
+    if(timing.hasExplicitDuration) {
+      const allowed=universal?(format==='long'?'4 seconds to 40 minutes':'4 seconds to 3 minutes'):
+        format==='long'?'10 to 20 minutes':'30 to 58 seconds';
+      throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
+    }
+    durationSeconds=Math.min(maximum,Math.max(minimum,durationSeconds));
   }
   const vibe=/\b(?:asmr|ambient|ambience|soundscape)\b/iu.test(raw)?'ambient'
     :/\b(?:relax(?:ing|ation)?|calm(?:ing)?|soothing|sleep)\b/iu.test(raw)?'relaxing'
@@ -225,7 +262,7 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const mode=requestedProductionMode(requestedMode);
   const layout=authoredLayout(raw);
   const header=withoutTimedBreakDirections(layout?.opening.trim()||raw);
-  const timing=durationAndStyle(normalizeSpelling(header.replace(/[–—]/gu,'-')),requestedFormat,authoredRuntime(layout));
+  const timing=durationAndStyle(normalizeSpelling(header.replace(/[–—]/gu,'-')),requestedFormat,authoredRuntime(layout),raw,layout);
   const titled=raw.match(/\b(?:called|titled|(?:cartoon|film|story|episode|animation|documentary|video)\s*:)\s*["“]([^"”\r\n]{2,120})["”]/iu);
   const namedSubject=titled?tidy(titled[1]):null;
   const recordedWildlife=requiresSynchronizedWildlife(raw)?getLocation(timing.text):null;
