@@ -312,7 +312,9 @@ async function finishWildlifeMix(raw,duration,cacheDir) {
 
 export async function mux(visual, mixed, output, project, onProgress) {
   const loops = project.format === 'long'&&project.productionMode!=='kids_story' ? ['-stream_loop','-1'] : [];
-  const frameLimit = ['-frames:v',String(project.durationSeconds * 30)];
+  const frameCount=Math.round(Number(project.durationSeconds)*framesPerSecond(project));
+  if(!Number.isSafeInteger(frameCount)||frameCount<1) throw new Error('The video duration does not resolve to a valid integer frame count.');
+  const frameLimit = ['-frames:v',String(frameCount)];
   await run(binaries().ffmpeg,[...ffargs,'-v','error','-nostats','-progress','pipe:1',...loops,'-i',visual,'-i',mixed,'-map','0:v:0','-map','1:a:0','-c:v','copy',...frameLimit,'-c:a','aac','-b:a','256k','-ar','48000','-t',String(project.durationSeconds),'-movflags','+faststart',output],{onProgress});
 }
 
