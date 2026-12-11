@@ -41,3 +41,4 @@ client_secret*.json
 *.m4a
 *.zip
 *.7z
+temp-qc-*/
