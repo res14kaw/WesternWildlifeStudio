@@ -57,17 +57,17 @@ function numberValue(value) {
   return value.toLowerCase().split(/[- ]/u).reduce((sum,word)=>sum+(wordNumbers.get(word)??0),0);
 }
 
-function requestedRuntime(value) {
+function requestedRuntime(value,{explicitOnly=false}={}) {
   const amounts=[...value.matchAll(durationPattern)];
   const explicit=amounts.find(match=>/\b(?:run(?:ning)?[ -]?time|duration|total(?: length)?|overall(?: length)?)\s*(?:of|is|=|:)?\s*$/iu.test(value.slice(0,match.index)));
-  const main=explicit??amounts.find(match=>{
+  const main=explicit??(explicitOnly?null:amounts.find(match=>{
     const before=value.slice(0,match.index);
     const after=value.slice(match.index+match[0].length);
     // Local directions should never change the duration of the production.
     return !/\b(?:first|last|each|every|between|after|before|opening|closing|hold for)\s*$/iu.test(before)&&
       !/^\s*(?:(?:black|to black|audio|video|slow|long|brief|ad|out|in)\s+){0,4}(?:fades?|breaks?|acts?|transitions?|pauses?|shots?|beats?|silence|intro|outro|hold)\b/iu.test(after)&&
       !/[.:;\n]\s*(?:cast|act|scene|shot|transition|fade|opening|closing|music|pacing|theme|chapters?)\b/iu.test(before);
-  });
+  }));
   if(main) {
     const start=amounts.indexOf(main);
     const selected=[main];
@@ -85,8 +85,10 @@ function requestedRuntime(value) {
     !/[-–—]\s*$/u.test(value.slice(0,match.index))&&
     !/^\s*(?:[-–—]|,\s*\d)/u.test(value.slice(match.index+match[0].length))&&
     !/\b(?:at|from|until|after|before|fade|break)\s*$/iu.test(value.slice(0,match.index)));
-  if(clock.length===1) {
-    const match=clock[0];
+  const labeledClock=clock.find(match=>/\b(?:run(?:ning)?[ -]?time|duration|total(?: length)?|overall(?: length)?)\s*(?:of|is|=|:)?\s*$/iu.test(value.slice(0,match.index)));
+  const clockMatch=labeledClock??(!explicitOnly&&clock.length===1?clock[0]:null);
+  if(clockMatch) {
+    const match=clockMatch;
     return {start:match.index,end:match.index+match[0].length,seconds:Number(match[1])*60+Number(match[2])};
   }
   return null;
@@ -120,14 +122,23 @@ function durationAndStyle(raw, requestedFormat, storyboardSeconds, sourcePrompt,
   const hasLong=Boolean(normalized.match(longFormat));
   if(requestedFormat==='auto' && hasShort && hasLong) throw new Error('Choose either Short or landscape format.');
   const clearFormats=raw.replace(shortFormat,' ').replace(longFormat,' ');
-  const duration=requestedRuntime(clearFormats);
+  // Scene scripts often contain local cues such as "wait 3 seconds" or a
+  // "5-second opening shot". Those are not the total video runtime. For an
+  // authored layout, accept an unlabeled runtime only from the pre-scene
+  // brief, while still honoring an explicitly labeled total runtime anywhere.
+  const duration=layout
+    ? requestedRuntime(sourcePrompt,{explicitOnly:true})??requestedRuntime(layout.opening.replace(shortFormat,' ').replace(longFormat,' '))
+    : requestedRuntime(clearFormats);
   const storyboardDuration=Number.isFinite(storyboardSeconds)&&storyboardSeconds>0&&storyboardSeconds<=2400?storyboardSeconds:null;
   const estimated=estimateAuthoredRuntime(sourcePrompt,layout);
   const stated=duration?.seconds??storyboardDuration??estimated;
-  const cuesLong=stated>58 || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
+  // Science/process explainers ("how clouds come together") are long-form
+  // briefs with a two-minute default, not Shorts.
+  const explainer=/\bhow\b.{0,120}\b(?:come together|hunt|forms?|formed|forming|works?|happen\w*|develop\w*|are made|is made|change|changes|move|moves|grow|grows)\b/iu.test(normalized)&&!hasShort;
+  const cuesLong=stated>58 || explainer || /\b(?:documentary|extended|soundscape)\b/iu.test(normalized);
   const explicitFormat=requestedFormat==='auto'?(hasShort?'short':hasLong?'long':null):requestedFormat;
   const untimed=duration?clearFormats.slice(0,duration.start)+' '+clearFormats.slice(duration.end):clearFormats;
-  return {explicitFormat,cuesLong,stated,hasExplicitDuration:Boolean(duration),sceneCount:layout?.markers?.length??0,
+  return {explicitFormat,cuesLong,explainer,stated,hasExplicitDuration:Boolean(duration),sceneCount:layout?.markers?.length??0,
     text:stated===null?untimed:untimed.replace(/\b(?:in|within|for)\s+(?:an?\s*)?$/iu,'')};
 }
 
@@ -136,20 +147,24 @@ function runtime(timing,raw,mode,deerFocus) {
   const deerPreset=universal&&deerFocus&&timing.stated===null;
   const inferredLong=timing.cuesLong||timing.sceneCount>0;
   const format=timing.explicitFormat??(universal&&!deerPreset&&inferredLong||timing.cuesLong?'long':'short');
-  const fallbackSeconds=universal?(deerPreset?42:timing.sceneCount>0?180:format==='long'?180:60):format==='long'?900:42;
+  // The male-deer short preset only applies to short output; an explicit
+  // long-form male-deer life brief keeps the full-length 15-minute default.
+  const deerLongPreset=universal&&deerFocus&&timing.explicitFormat==='long'&&timing.stated===null;
+  const effectiveDeerPreset=deerPreset&&format==='short';
+  const fallbackSeconds=universal?(deerLongPreset?900:effectiveDeerPreset?42:timing.sceneCount>0?180:timing.explainer&&format==='long'?120:format==='long'?180:60):format==='long'?900:42;
   let durationSeconds=timing.stated;
   if(!Number.isFinite(durationSeconds)||durationSeconds<=0) {
     if(timing.hasExplicitDuration) {
-      const allowed=universal?'4 seconds to 40 minutes':format==='long'?'10 to 20 minutes':'30 to 58 seconds';
+      const allowed=universal?'4 seconds to 40 minutes':format==='long'?'8 to 20 minutes':'30 to 58 seconds';
       throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
     }
     durationSeconds=fallbackSeconds;
   }
-  const [minimum,maximum]=universal?[4,format==='long'?2400:180]:format==='long'?[600,1200]:[30,58];
+  const [minimum,maximum]=universal?[4,format==='long'?2400:180]:format==='long'?[480,1200]:[30,58];
   if(durationSeconds<minimum||durationSeconds>maximum) {
     if(timing.hasExplicitDuration) {
       const allowed=universal?(format==='long'?'4 seconds to 40 minutes':'4 seconds to 3 minutes'):
-        format==='long'?'10 to 20 minutes':'30 to 58 seconds';
+        format==='long'?'8 to 20 minutes':'30 to 58 seconds';
       throw new Error('Choose a '+(format==='long'?'long-form':'Shorts')+' duration from '+allowed+'.');
     }
     durationSeconds=Math.min(maximum,Math.max(minimum,durationSeconds));
@@ -259,7 +274,7 @@ function selectQueries({full,subject,setting,location,audioKind,audioContext,sty
 export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='auto') {
   const raw=normalizeVideoBrief(prompt);
   if(!['auto','short','long'].includes(requestedFormat)) throw new Error('Choose From prompt, Short or Full video.');
-  const mode=requestedProductionMode(requestedMode);
+  const mode=requestedProductionMode(requestedMode??'auto');
   const layout=authoredLayout(raw);
   const header=withoutTimedBreakDirections(layout?.opening.trim()||raw);
   const timing=durationAndStyle(normalizeSpelling(header.replace(/[–—]/gu,'-')),requestedFormat,authoredRuntime(layout),raw,layout);
@@ -302,8 +317,10 @@ export function parseOpenIntent(prompt, requestedFormat='auto', requestedMode='a
   const queryPlan=selectQueries({full:scene,subject:intent.primarySubject,setting,location,audioKind,audioContext,style});
   const display=runtime(timing,raw,productionMode,deerFocus);
   const sixtyFrames=/\b(?:60\s*(?:fps|frames? per second)|1080p\s*60)\b/i.test(raw);
-  const frameRate=productionMode===UNIVERSAL_STUDIO&&(display.format==='short'||sixtyFrames)?60:30;
-  return {...intent,...queryPlan,...display,frameRate,productionMode};
+  const thirtyFrames=/\b(?:30\s*(?:fps|frames? per second)|1080p\s*30)\b/i.test(raw);
+  const frameRate=productionMode===UNIVERSAL_STUDIO
+    ?(sixtyFrames?60:thirtyFrames?30:display.format==='short'?60:30):30;
+  return {...intent,...queryPlan,...display,frameRate,frameRateExplicit:sixtyFrames||thirtyFrames,productionMode};
 }
 
 export function needsWildlifeReprepare(project) {

@@ -1,7 +1,7 @@
 import {withoutTimedBreakDirections} from './timed-breaks.mjs';
 
 const clock = /(?:\bscene\s+\d+\s*[:.)–—-]?\s*)?[\[(]?\b(\d{1,2}(?::\d{2})?)\s*(?:[–—−-]|to)\s*(\d{1,2}:\d{2})[\s\])]*(?:[:.)–—-]\s*)?/giu;
-const numberedScene = /(?:^|[.\n])\s*scene\s+(\d+)\s*[:.)–—-]\s*/giu;
+const numberedScene = /(?:^|[.\n])\s*(?:\[\s*scene\s+(\d+)\s*\]|scene\s+(\d+)\s*[:.)–—-])\s*/giu;
 const animation = /\b(?:2d|animated|animation|cartoon|original story|storybook)\b/iu;
 const openingScore = /^(?:(?:intro(?:duction)?|opening(?: credits)?|titles?)\s+(?:with\s+)?)?(?:theme song|opening song|title music|opening music)\b/iu;
 const spokenLabel = /(?:^|[.!?\n;]\s*)\b(?:narration|voice[ -]?over|dialogue)\s*:\s*/iu;
@@ -28,7 +28,9 @@ export function authoredLayout(prompt) {
     // Keep the original marker span when whitespace concealed a quote.
     const trailingSpace=marker[0].match(/\s*$/u)?.[0].length??0;
     const end=marker.index+marker[0].length-trailingSpace;
-    return {index:marker.index,bodyStart:end,first:marker[1],last:marker[2]};
+    const first=timed?marker[1]:(marker[1]??marker[2]);
+    const last=timed?marker[2]:first;
+    return {index:marker.index,bodyStart:end,first,last};
   }),timed,
     endTimecode:timed?markers.at(-1)[2]:null};
 }

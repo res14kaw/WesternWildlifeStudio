@@ -1,0 +1,49 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "resolution",
+      "label": "Video is 1920x1080",
+      "passed": true,
+      "detail": "1920x1080 (h264)"
+    },
+    {
+      "name": "audio-stream",
+      "label": "MP4 has an audio stream",
+      "passed": true,
+      "detail": "aac 2ch"
+    },
+    {
+      "name": "zero-black-frames",
+      "label": "Zero black frames",
+      "passed": true,
+      "detail": "0 black segment(s) detected"
+    },
+    {
+      "name": "duration",
+      "label": "Positive duration",
+      "passed": true,
+      "detail": "133.800s"
+    },
+    {
+      "name": "thumbnail-1280x720",
+      "label": "Thumbnail is 1280x720",
+      "passed": true,
+      "detail": "1280x720"
+    }
+  ],
+  "width": 1920,
+  "height": 1080,
+  "hasAudio": true,
+  "blackFrameCount": 0,
+  "durationSeconds": 133.8,
+  "probe": {
+    "width": 1920,
+    "height": 1080,
+    "durationSeconds": 133.8,
+    "hasAudio": true
+  },
+  "sha256": "27e8973777279e43c351c17d82db674589aefa6315d5f0455a2bad3c492108cc",
+  "video": "S01E02-noah-starts-a-prayer-group-chat-and-grace-keeps-everyone-hon.mp4",
+  "thumbnail": "S01E02-noah-starts-a-prayer-group-chat-and-grace-keeps-everyone-hon-thumbnail-1280x720.png"
+}

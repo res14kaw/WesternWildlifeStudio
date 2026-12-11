@@ -7,11 +7,12 @@ import {
 import {AbsoluteFill, Easing, Img, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {useMemo} from 'react';
 import {BrandMark, BroadcastGrade, BroadcastMedia, Eyebrow, photosFor, publicUrl, sans, serif} from './visuals.jsx';
-import {broadcastVisualShots,shotLabel} from './subject-media.mjs';
+import {broadcastVisualShots,kenBurnsMove,MAX_VISUAL_CUT_SECONDS,shotLabel} from './subject-media.mjs';
 import {broadcastSceneSpans,sceneChapter} from './broadcast-scenes.mjs';
 import {captionPhrases,spokenCaption} from './caption-phrases.mjs';
 import {PaperGlideShot,usesPaperGlide} from './paper-glide.jsx';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
+import {composeWorld} from '../lib/sitcom-world.mjs';
 
 const palettes = {
   editorial: {bg:'#101925', stage:'#18283a', line:'#31475a', accent:'#e9bc80', text:'#fff7e7', soft:'#bdcbd6'},
@@ -258,6 +259,53 @@ function CloudRail({phase, palette}) {
   );
 }
 
+// Infinite-world panel: when a scene carries a composed world (sitcom sets,
+// or any scene with a location the old preset shortlist never knew), draw
+// its layered procedural backdrop — sky/wall, floor, architecture motifs,
+// furniture, sign and lighting — instead of a generic emblem. The road
+// scrolls with the scene phase inside a car interior.
+function ProceduralWorldPanel({scene, title, phase, palette}) {
+  const world = composeWorld({
+    name: scene.heading || title,
+    backdropPreset: scene.backdropPreset,
+    backdropPrompt: [scene.visual, scene.caption, scene.locationText].filter(Boolean).join(' '),
+    timeOfDay: scene.timeOfDay,
+    ...(scene.world && typeof scene.world === 'object' ? {world: scene.world} : {}),
+  });
+  const p = {...palette, ...world.palette};
+  const motifs = world.motifs || [];
+  const roadOff = (phase * 480) % 120;
+  return (
+    <svg viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice" aria-hidden width="100%" height="100%" style={{display:'block'}}>
+      <defs>
+        <linearGradient id={`gen-world-${world.seed}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={p.skyTop || palette.stage} /><stop offset="1" stopColor={p.skyBot || palette.bg} />
+        </linearGradient>
+      </defs>
+      <rect width="800" height="450" fill={`url(#gen-world-${world.seed})`} />
+      {!world.indoor && <circle cx="690" cy="68" r="34" fill={palette.accent} opacity="0.9" />}
+      <rect y="328" width="800" height="122" fill={p.floor || palette.stage} opacity="0.95" />
+      {(motifs.includes('pines') || motifs.includes('treesRow') || motifs.includes('oakTree')) && (
+        <g fill="#2F6B33">{[60, 230, 420, 610].map((x, i) => <polygon key={i} points={`${x},335 ${x + 55},150 ${x + 110},335`} />)}</g>)}
+      {motifs.includes('tent') && <polygon points="300,348 400,220 500,348" fill={p.accent} stroke={palette.bg} strokeWidth="4" />}
+      {(motifs.includes('buildingsRow') || motifs.includes('housesRow') || motifs.includes('storefronts')) && (
+        <g fill={palette.stage} stroke={palette.line} strokeWidth="3">{[30, 230, 430, 610].map((x, i) => <g key={i}><rect x={x} y={170 + (i % 2) * 26} width="150" height="165" /><rect x={x + 24} y={205 + (i % 2) * 26} width="34" height="44" fill={palette.accent} /></g>)}</g>)}
+      {motifs.includes('windshieldRoad') && (
+        <g><polygon points="0,450 800,450 800,352 0,352" fill="#343945" />
+        {[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} x={i * 150 - roadOff} y="398" width="72" height="10" fill={palette.accent} />)}
+        <rect y="330" width="800" height="30" fill="#26303E" /></g>)}
+      {(motifs.includes('pews') || motifs.includes('boothSeats') || motifs.includes('sofa')) && (
+        <g fill={p.accent} stroke={palette.bg} strokeWidth="4"><rect x="130" y="300" width="220" height="60" rx="16" /><rect x="450" y="300" width="220" height="60" rx="16" /></g>)}
+      {motifs.includes('lockers') && (
+        <g fill={palette.accent} opacity="0.85">{[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} x={40 + i * 124} y="180" width="96" height="160" />)}</g>)}
+      <rect x="270" y="92" width="260" height="52" rx="10" fill={palette.bg} opacity="0.82" stroke={palette.accent} strokeWidth="3" />
+      <text x="400" y="126" textAnchor="middle" fontFamily="Arial, sans-serif" fontSize="21" fontWeight="800" fill={palette.text}>{world.signText.slice(0, 24)}</text>
+      {world.timeOfDay === 'night' && <rect width="800" height="450" fill="#080C2A" opacity="0.32" />}
+      {world.timeOfDay === 'sunset' && <rect width="800" height="450" fill="#FB923C" opacity="0.14" />}
+    </svg>
+  );
+}
+
 function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
   const labels = labelList(scene);
   const Icon = motifFor(scene, title);
@@ -278,7 +326,8 @@ function PanelArtwork({scene, title, photo, phase, sequenceProgress, palette}) {
         opacity:.28,backgroundImage:`linear-gradient(${palette.line} 1px, transparent 1px), linear-gradient(90deg, ${palette.line} 1px, transparent 1px)`,
         backgroundSize:'42px 42px',backgroundPosition:`${phase * 20}px ${phase * -13}px`,
       }} />
-      {usesPhoto ? <>
+      {(scene.world || scene.worldSpec || scene.locationText) && !photo ? <ProceduralWorldPanel scene={scene} title={title} phase={phase} palette={palette} /> :
+      usesPhoto ? <>
         <Img src={publicUrl(photo.url)} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',
           objectPosition:`${Number.isFinite(photo.focusX) ? photo.focusX * 100 : 50}% ${Number.isFinite(photo.focusY) ? photo.focusY * 100 : 48}%`,
           transform:`translate(${(phase-.5)*3}%, ${(0.5-phase)*2}%) scale(${1.055+phase*.105})`}} />
@@ -369,7 +418,7 @@ function reviewedStoryShot(plan,shot) {
 }
 
 function storyCamera(camera,progress) {
-  if(camera==='hold') return 'none';
+  if(camera==='hold'||camera==='wide') return 'scale(1.012)';
   if(camera==='pan-left'||camera==='pan-right') {
     const direction=camera==='pan-left'?-1:1;
     return `translate3d(${direction*(progress-.5)*1.2}%, 0, 0) scale(1.024)`;
@@ -378,17 +427,23 @@ function storyCamera(camera,progress) {
   return `scale(${scale})`;
 }
 
-function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,title,chapterStart,reviewedStory=false}) {
+function BroadcastShot({project,scene,shot,elapsed,span,thumbnail,hold,palette,title,chapterStart,reviewedStory=false,cameraMove=null,segmentElapsed=null,segmentSpan=null}) {
   const {fps,width,height}=useVideoConfig();
   const portrait=height>width;
   const phase=thumbnail ? .32 : Math.max(0,Math.min(1,elapsed/span));
-  const smooth=Easing.inOut(Easing.sin)(Math.min(1,elapsed/Math.max(span,fps*4.5)));
+  // Reframed sub-cuts: when a segment override is supplied the camera move
+  // restarts at each ≤4s segment (wide, close-up-crop, slow pan-left,
+  // slow pan-right), so one asset never sits still for a whole long scene.
+  const segmentProgress=segmentSpan>0&&segmentElapsed!==null
+    ? Math.max(0,Math.min(1,segmentElapsed/segmentSpan)) : null;
+  const smooth=segmentProgress!==null?Easing.inOut(Easing.sin)(segmentProgress)
+    :Easing.inOut(Easing.sin)(Math.min(1,elapsed/Math.max(span,fps*4.5)));
   const {asset,clip}=shot;
   const contextual=shot.contextual;
-  const camera=scene.cameraMove??scene.cameraMotion;
+  const camera=cameraMove??scene.cameraMove??scene.cameraMotion;
   const x=(camera==='pan-left'?-1:camera==='pan-right'?1:0)*(smooth-.5)*2;
-  const zoom=camera==='pull-back'?1.045-smooth*.032:camera==='hold'?1.015:1.02+smooth*.037;
-  const y=camera==='hold'?0:(smooth-.5)*.85;
+  const zoom=camera==='pull-back'?1.045-smooth*.032:(camera==='hold'||camera==='wide')?1.015:(camera==='close-up-crop'||camera==='slow-zoom-in')?1.09+smooth*.07:1.02+smooth*.037;
+  const y=(camera==='hold'||camera==='wide')?0:(smooth-.5)*.85;
   const motion=reviewedStory?storyCamera(camera,smooth):`translate3d(${x}%, ${y}%, 0) scale(${zoom})`;
   const backgroundMotion=`translate3d(${-x*.63}%, ${-y*.4}%, 0) scale(${1.15+smooth*.03})`;
   const chapterTitle=chapterStart?scene.chapterTitle:null;
@@ -485,13 +540,23 @@ function BroadcastVideo({project,assets,thumbnail}) {
       ? scene.narrationText||speech?.text||scene.caption : '';
   const outgoing=spans[index-1];
   const reviewedStory=!thumbnail&&reviewedStoryShot(plan,shots[index]);
+  // Split long scenes into ≤4s reframed sub-cuts (wide / close-up-crop /
+  // slow pan-left / slow pan-right) so 1–3 asset videos always cut visually
+  // within the 3–4s pacing band. Short scenes keep their authored
+  // cameraMove untouched.
+  const kenBurnsFrameLimit=Math.max(1,Math.round(MAX_VISUAL_CUT_SECONDS*fps));
+  const kenBurnsSegment=thumbnail?0:Math.floor(elapsed/kenBurnsFrameLimit);
+  const kenBurnsElapsed=thumbnail?0:elapsed%kenBurnsFrameLimit;
+  const kenBurnsSpan=Math.max(1,Math.min(kenBurnsFrameLimit,span-kenBurnsSegment*kenBurnsFrameLimit));
+  const splitScene=!thumbnail&&span>kenBurnsFrameLimit;
   return <AbsoluteFill style={{background:palette.bg,overflow:'hidden'}}>
     {enter<1&&<BroadcastShot key={'departing-'+index} project={project} scene={outgoing.scene} shot={shots[index-1]}
       elapsed={outgoing.end-outgoing.start} span={outgoing.end-outgoing.start} thumbnail={false} hold palette={palette} title={title}
       reviewedStory={reviewedStoryShot(plan,shots[index-1])} />}
     <Sequence key={scene.sceneId??index} from={start} durationInFrames={thumbnail?1:span} style={{opacity:enter}}>
       <BroadcastShot project={project} scene={scene} shot={shots[index]} elapsed={elapsed} span={span} thumbnail={thumbnail}
-        palette={palette} title={title} chapterStart={chapterStart} reviewedStory={reviewedStory} />
+        palette={palette} title={title} chapterStart={chapterStart} reviewedStory={reviewedStory}
+        {...(splitScene?{cameraMove:kenBurnsMove(kenBurnsSegment),segmentElapsed:kenBurnsElapsed,segmentSpan:kenBurnsSpan}:{})} />
     </Sequence>
     {!thumbnail&&showSpeech&&<div style={{
       position:'absolute',left:height>width?76:105,right:height>width?182:180,bottom:height>width?253:109,

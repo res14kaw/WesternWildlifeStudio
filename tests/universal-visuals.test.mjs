@@ -172,7 +172,7 @@ test('Male Deer uses independent buck and stag searches and verifies Wikipedia l
   assert.ok(result.photos.every(asset=>asset.visualMatch==='subject-matched'));
   assert.ok(requests.some(({url,params,headers})=>url==='https://en.wikipedia.org/w/api.php'&&
     params.generator==='search'&&params.pilicense==='free'&&params.prop==='pageimages'&&params.pithumbsize===1280&&
-    headers['user-agent']==='WesternWildlifeStudio/1.0'));
+    headers['user-agent']==='WildCallsOfNorthAmericaStudio/1.5.22 (Desktop Wildlife Pipeline; contact@wildcalls.local)'));
   assert.ok(requests.some(({url,params})=>url==='https://commons.wikimedia.org/w/api.php'&&
     params.titles?.includes('File:Mule buck in forest.jpg')));
   assert.ok(requests.some(({params})=>params.gsrsearch?.startsWith('stag deer filetype:bitmap')));
@@ -403,7 +403,7 @@ test('auto mode fills an uncovered beat with a verified local image while retain
     ]}};
   const {clips,photos}=await prepareAssets(project,{pexels:'fixture-key'},{...ff,root});
   assert.deepEqual(clips.map(({sceneIds})=>sceneIds),[['drop']]);
-  assert.deepEqual(photos.map(({sceneIds,generated,width})=>[sceneIds,generated,width]),[[['bounce'],true,1920]]);
+  assert.deepEqual(photos.map(({sceneIds,generated,width})=>[sceneIds,generated,width]),[[['bounce'],true,1080]]);
   assert.equal((await readFile(photos[0].path)).subarray(0,8).toString('hex'),'89504e470d0a1a0a');
   const recorded=await prepareAssets({...project,sourceMode:'recorded'},{pexels:'fixture-key'},{...ff,root});
   assert.equal(recorded.photos.length,0);
@@ -631,7 +631,7 @@ test('Wikipedia PageImages discovers licensed Commons files even when Commons se
   const result=await discoverUniversalVisuals(intent,{},provider);
   assert.deepEqual(result.photos.map(photo=>photo.source),['https://commons.wikimedia.org/wiki/File:Sundial.jpg']);
   assert.ok(requests.some(({params,headers})=>params.generator==='search'&&params.gsrnamespace===6&&
-    params.iiprop==='url|size|mime|extmetadata'&&headers['user-agent']==='WesternWildlifeStudio/1.0'));
+    params.iiprop==='url|size|mime|extmetadata'&&headers['user-agent']==='WildCallsOfNorthAmericaStudio/1.5.22 (Desktop Wildlife Pipeline; contact@wildcalls.local)'));
   assert.deepEqual(requests.filter(({params})=>params.titles).map(({params})=>params.titles),
     ['File:Sundial.jpg|File:SundialUnlicensed.jpg']);
   assert.ok(result.discovery.some(row=>row.provider==='Wikimedia Commons'&&row.failure==='HTTP 503'));

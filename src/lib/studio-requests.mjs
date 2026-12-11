@@ -1,10 +1,12 @@
 import {
   cartoonProviderCredentials,checkProviderVault,createProject,enhance,importOwnedMedia,projectAction,projectDownload,refreshYoutubeUpload,
-  saveBrandPreset,savePostingCalendar,startYoutubeUpload,studioSnapshot,trends,updateSettings,vaultSnapshot,
+  saveBrandPreset,savePostingCalendar,sitcomBackdrop,sitcomDirect,sitcomPaintedBackground,sitcomRender,sitcomShowrunner,sitcomSynthesize,sitcomThumbnail,sitcomVoiceCatalogue,startYoutubeUpload,stripHeavyMediaForDirector,studioSnapshot,trends,updateSettings,vaultSnapshot,
 } from './studio.mjs';
 import {cancelCartoonJob,cartoonJobFile,cartoonJobStatus,cartoonRecentJob,startCartoonJob} from './cartoon-jobs.mjs';
 import {beginYoutubeOAuth,importYoutubeClient,youtubeStatus} from './youtube.mjs';
 import {watchForYoutubeDesktopExport,youtubeSetupStatus} from './youtube-setup.mjs';
+import {KOKORO_VOICES,localNarrationRuntime,synthesizeKokoroLines} from './universal-audio.mjs';
+import {openOutputFolder} from './renderer.mjs';
 
 export class StudioRouteError extends Error {
   constructor(message,status=400) {
@@ -12,6 +14,32 @@ export class StudioRouteError extends Error {
     this.status=status;
   }
 }
+
+// Request-size guard (mirrored in desktop/main.mjs at the IPC boundary):
+// every Studio request gets at least a 25 MB budget, and the media-heavy
+// sitcom render/thumbnail routes keep their larger 64 MB budget, so a
+// payload carrying base64 cast sprites or painted backdrops never fails
+// with "The Studio request is too large." The text-only AI Director is
+// stripped of sprite/backdrop base64 below before this guard is measured.
+export const STUDIO_REQUEST_MAX_BYTES=25*1024*1024;
+export const SITCOM_MEDIA_REQUEST_MAX_BYTES=64*1024*1024;
+export function studioRequestSizeLimit(route) {
+  return route==='sitcom/render'||route==='sitcom/thumbnail'?SITCOM_MEDIA_REQUEST_MAX_BYTES:STUDIO_REQUEST_MAX_BYTES;
+}
+
+// Worker-timeout budget (mirrored in desktop/main.mjs requestWorker, where
+// "The Studio worker timed out before completing this request." is thrown):
+// render/video jobs — above all 'sitcom/render' — get 30 minutes
+// (1800000 ms) so a full 6-minute (360s) 1080p Remotion render always
+// completes; every other Studio request keeps the 120s (120000 ms) budget.
+export const STUDIO_REQUEST_TIMEOUT_MS=120_000;
+export const STUDIO_RENDER_TIMEOUT_MS=1_800_000;
+export function studioRequestTimeoutMs(route) {
+  if(route==='sitcom/render'||route==='sitcom/thumbnail'||route==='owned-media/import') return STUDIO_RENDER_TIMEOUT_MS;
+  if(/^projects\/[^/]+\/(render|resume-render|reprepare)$/.test(String(route??''))) return STUDIO_RENDER_TIMEOUT_MS;
+  return STUDIO_REQUEST_TIMEOUT_MS;
+}
+export {stripHeavyMediaForDirector};
 
 export function createStudioRequests({offline=false,desktop=false,startConnection=beginYoutubeOAuth}={}) {
   const unavailable=()=>{throw new StudioRouteError('This action needs an internet connection.');};
@@ -33,10 +61,22 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       if(route==='vault') return vaultSnapshot();
       if(route==='trends') return trends();
       if(route==='youtube/status') return connectionStatus();
+      if(route==='kokoro/voices') return {voices:KOKORO_VOICES,onnxRuntimeAvailable:Boolean(localNarrationRuntime())};
+      if(route==='sitcom/voices') return {...sitcomVoiceCatalogue(),kokoroVoices:KOKORO_VOICES};
       if(desktop&&route==='cartoon/recent') return cartoonRecentJob();
     }
     if(method==='POST') {
       if(!input||typeof input!=='object'||Array.isArray(input)) throw new StudioRouteError('Expected a Studio request object.');
+      // The AI Director is text-only: drop heavy base64 sprite/backdrop
+      // strings from its context BEFORE sizing/dispatch so its payload
+      // stays tiny however much art the project carries.
+      if(route==='sitcom/direct') input=stripHeavyMediaForDirector(input);
+      let serialized;
+      try {serialized=JSON.stringify(input);}
+      catch {throw new StudioRouteError('The Studio request contains data that cannot be sent as JSON.');}
+      if(serialized.length>studioRequestSizeLimit(route)) {
+        throw new StudioRouteError('The Studio request is too large. Save fewer storyboard edits at once.',413);
+      }
       if(route==='projects') return createProject(offline?{...input,offline:true}:input);
       if(route==='settings') return updateSettings(input);
       if(desktop&&route==='cartoon/start') return startCartoonJob(input,cartoonProviderCredentials());
@@ -45,6 +85,19 @@ export function createStudioRequests({offline=false,desktop=false,startConnectio
       if(desktop&&route==='owned-media/import') return importOwnedMedia(input.files);
       if(desktop&&route==='owned-media/preset') return saveBrandPreset(input);
       if(route==='calendar') return savePostingCalendar(input);
+      if(route==='kokoro/synthesize') return synthesizeKokoroLines(input.lines,{rate:input.rate??0});
+      if(route==='sitcom/direct') return sitcomDirect({...input,offline});
+      if(route==='sitcom/showrunner') return sitcomShowrunner(input);
+      if(route==='sitcom/synthesize') return sitcomSynthesize(input);
+      if(route==='sitcom/backdrop') return sitcomBackdrop(input);
+      if(route==='sitcom/painted-background') return sitcomPaintedBackground(input);
+      if(route==='sitcom/scene-painted-background') return sitcomPaintedBackground(input);
+      if(route==='sitcom/render') return sitcomRender(input);
+      if(route==='sitcom/thumbnail') return sitcomThumbnail(input);
+      if(route==='sitcom/open-output') {
+        await openOutputFolder({video:input?.video});
+        return {opened:true};
+      }
       if(route==='trends') return trends(!offline);
       if(route==='enhance') return offline?unavailable():enhance(input.prompt,input.provider);
       if(route==='vault/check') return offline?unavailable():checkProviderVault();

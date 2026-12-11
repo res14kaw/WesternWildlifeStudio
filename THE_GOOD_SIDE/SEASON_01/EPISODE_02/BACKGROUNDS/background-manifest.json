@@ -1,0 +1,50 @@
+[
+  {
+    "scene": "Noah's Bedroom",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-0-painted-background-360458654.svg",
+    "seed": 360458654,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "scene": "Grind Coffee Shop",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-1-painted-background-9049422.svg",
+    "seed": 9049422,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "scene": "New Hope High School Hallway",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-2-painted-background-671199599.svg",
+    "seed": 671199599,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "scene": "Church Youth Room",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-3-painted-background-260341671.svg",
+    "seed": 260341671,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "scene": "New Hope Town Square",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-4-painted-background-64161414.svg",
+    "seed": 64161414,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "scene": "Front Porch",
+    "source": "procedural-svg-fallback",
+    "file": "C:\\Users\\res14\\WesternWildlifeStudio\\THE_GOOD_SIDE\\SEASON_01\\EPISODE_02\\BACKGROUNDS\\scene-5-painted-background-408462821.svg",
+    "seed": 408462821,
+    "width": 1920,
+    "height": 1080
+  }
+]

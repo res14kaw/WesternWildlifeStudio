@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "passed": true,
+  "errors": [],
+  "warnings": [],
+  "issues": [],
+  "speakers": [
+    "NOAH",
+    "GRACE",
+    "CALEB",
+    "GABRIEL",
+    "DUKE",
+    "PASTORMIKE"
+  ],
+  "canonSpeakers": [
+    "NOAH",
+    "GRACE",
+    "CALEB",
+    "GABRIEL",
+    "DUKE",
+    "PASTORMIKE"
+  ],
+  "proposedSpeakers": [],
+  "approvedProposedSpeakers": [],
+  "unknownSpeakers": [],
+  "approvedCastIds": [],
+  "rosterSize": 12,
+  "ensemble": "AMES, CALEB, DUKE, GABRIEL, GRACE, JAMES, JOSH, KAREN, KEV, MILES, NOAH, PASTORMIKE"
+}

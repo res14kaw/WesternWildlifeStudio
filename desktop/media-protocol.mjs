@@ -6,14 +6,14 @@ import {Readable} from 'node:stream';
 export const appOrigin='studio://app';
 const types={
   html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',
-  jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',avif:'image/avif',ico:'image/x-icon',
+  jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',avif:'image/avif',svg:'image/svg+xml',gif:'image/gif',bmp:'image/bmp',ico:'image/x-icon',
   mp4:'video/mp4',webm:'video/webm',ogv:'video/ogg',m4a:'audio/mp4',wav:'audio/wav',flac:'audio/flac',mp3:'audio/mpeg',
   ogg:'audio/ogg',opus:'audio/ogg',json:'application/json',txt:'text/plain; charset=utf-8',md:'text/plain; charset=utf-8',
   srt:'application/x-subrip; charset=utf-8',
 };
 const appCsp=[
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob: https:",
-  "media-src 'self' blob:", "connect-src 'self' blob:", "worker-src 'self' blob:", "font-src 'self'",
+  "media-src 'self' blob: data: studio:", "connect-src 'self' blob:", "worker-src 'self' blob:", "font-src 'self'",
   "form-action 'none'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
 ].join('; ');
 const safeSegment=/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;

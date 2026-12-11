@@ -1,0 +1,151 @@
+{
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "shots": [
+    {
+      "panel": 1,
+      "scene": "Noah's Bedroom",
+      "speaker": "NOAH",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 2,
+      "scene": "Noah's Bedroom",
+      "speaker": "GRACE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 3,
+      "scene": "Noah's Bedroom",
+      "speaker": "GRACE",
+      "shot": "close-up"
+    },
+    {
+      "panel": 4,
+      "scene": "Grind Coffee Shop",
+      "speaker": "GRACE",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 5,
+      "scene": "Grind Coffee Shop",
+      "speaker": "CALEB",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 6,
+      "scene": "Grind Coffee Shop",
+      "speaker": "CALEB",
+      "shot": "close-up"
+    },
+    {
+      "panel": 7,
+      "scene": "Grind Coffee Shop",
+      "speaker": "GRACE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 8,
+      "scene": "New Hope High School Hallway",
+      "speaker": "NOAH",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 9,
+      "scene": "New Hope High School Hallway",
+      "speaker": "GABRIEL",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 10,
+      "scene": "New Hope High School Hallway",
+      "speaker": "DUKE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 11,
+      "scene": "New Hope High School Hallway",
+      "speaker": "GABRIEL",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 12,
+      "scene": "New Hope High School Hallway",
+      "speaker": "DUKE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 13,
+      "scene": "New Hope High School Hallway",
+      "speaker": "NOAH",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 14,
+      "scene": "Church Youth Room",
+      "speaker": "NOAH",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 15,
+      "scene": "Church Youth Room",
+      "speaker": "GRACE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 16,
+      "scene": "Church Youth Room",
+      "speaker": "CALEB",
+      "shot": "close-up"
+    },
+    {
+      "panel": 17,
+      "scene": "New Hope Town Square",
+      "speaker": "GRACE",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 18,
+      "scene": "New Hope Town Square",
+      "speaker": "CALEB",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 19,
+      "scene": "New Hope Town Square",
+      "speaker": "GRACE",
+      "shot": "close-up"
+    },
+    {
+      "panel": 20,
+      "scene": "New Hope Town Square",
+      "speaker": "GRACE",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 21,
+      "scene": "Front Porch",
+      "speaker": "NOAH",
+      "shot": "wide-establishing"
+    },
+    {
+      "panel": 22,
+      "scene": "Front Porch",
+      "speaker": "NOAH",
+      "shot": "medium-two-shot"
+    },
+    {
+      "panel": 23,
+      "scene": "Front Porch",
+      "speaker": "PASTORMIKE",
+      "shot": "close-up"
+    },
+    {
+      "panel": 24,
+      "scene": "Front Porch",
+      "speaker": "GRACE",
+      "shot": "medium-two-shot"
+    }
+  ]
+}

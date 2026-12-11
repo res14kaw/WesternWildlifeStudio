@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const dispatch=createStudioRequests();
 const origins = new Set(['http://localhost:3456','http://127.0.0.1:3456','http://[::1]:3456']);
 const hosts = new Set(['localhost:3456','127.0.0.1:3456','[::1]:3456']);
-const types = {jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', avif:'image/avif', m4a:'audio/mp4', wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', ogv:'video/ogg', mp4:'video/mp4', webm:'video/webm', srt:'application/x-subrip; charset=utf-8'};
+const types = {jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', avif:'image/avif', svg:'image/svg+xml', gif:'image/gif', bmp:'image/bmp', m4a:'audio/mp4', wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', ogv:'video/ogg', mp4:'video/mp4', webm:'video/webm', srt:'application/x-subrip; charset=utf-8'};
 const json = (object, status = 200) => Response.json(object,{status,headers:{'Cache-Control':'no-store'}});
 
 async function mediaResponse(request,file,options) {

@@ -1,0 +1,148 @@
+[
+  {
+    "index": 1,
+    "name": "Church Youth Room",
+    "heading": "SCENE 1: Church Youth Room - Morning",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "youthRoom",
+    "backdropPrompt": "SCENE 1: Church Youth Room - Morning",
+    "backdropLabel": "Church Youth Room",
+    "seating": "sofaCircle",
+    "castIds": [
+      "NOAH",
+      "GRACE"
+    ],
+    "speakers": [
+      "NOAH",
+      "GRACE"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 3,
+    "estimatedSeconds": 21.5
+  },
+  {
+    "index": 2,
+    "name": "Noah's Bedroom",
+    "heading": "SCENE 2: Noah's Bedroom - Later That Morning",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "bedroom",
+    "backdropPrompt": "SCENE 2: Noah's Bedroom - Later That Morning",
+    "backdropLabel": "Bedroom",
+    "seating": "bedEdge",
+    "castIds": [
+      "NOAH",
+      "CALEB",
+      "GRACE"
+    ],
+    "speakers": [
+      "NOAH",
+      "CALEB",
+      "GRACE"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 3,
+    "estimatedSeconds": 14.9
+  },
+  {
+    "index": 3,
+    "name": "Grind Coffee Shop",
+    "heading": "SCENE 3: Grind Coffee Shop - Afternoon",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "cafe",
+    "backdropPrompt": "SCENE 3: Grind Coffee Shop - Afternoon",
+    "backdropLabel": "Coffee Shop / Café",
+    "seating": "cafeTables",
+    "castIds": [
+      "NOAH"
+    ],
+    "speakers": [
+      "NOAH",
+      "GABRIEL",
+      "DUKE"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 6,
+    "estimatedSeconds": 36.5
+  },
+  {
+    "index": 4,
+    "name": "New Hope High School Hallway",
+    "heading": "SCENE 4: New Hope High School Hallway - Golden Hour",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "hallway",
+    "backdropPrompt": "SCENE 4: New Hope High School Hallway - Golden Hour",
+    "backdropLabel": "High School Hallway",
+    "seating": "none",
+    "castIds": [
+      "GRACE",
+      "NOAH",
+      "CALEB"
+    ],
+    "speakers": [
+      "GRACE",
+      "NOAH",
+      "CALEB"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 4,
+    "estimatedSeconds": 19.9
+  },
+  {
+    "index": 5,
+    "name": "New Hope Town Square",
+    "heading": "SCENE 5: New Hope Town Square - Evening",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "townSquare",
+    "backdropPrompt": "SCENE 5: New Hope Town Square - Evening",
+    "backdropLabel": "New Hope Town Square",
+    "seating": "parkBench",
+    "castIds": [
+      "NOAH",
+      "CALEB",
+      "GRACE"
+    ],
+    "speakers": [
+      "NOAH",
+      "CALEB",
+      "GRACE"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 3,
+    "estimatedSeconds": 18.6
+  },
+  {
+    "index": 6,
+    "name": "Front Porch",
+    "heading": "SCENE 6: Front Porch - Nightfall",
+    "time": "",
+    "framing": "",
+    "backdropPreset": "houseExterior",
+    "backdropPrompt": "SCENE 6: Front Porch - Nightfall",
+    "backdropLabel": "House Exterior & Porch",
+    "seating": "porchSteps",
+    "castIds": [
+      "GRACE",
+      "NOAH",
+      "PASTORMIKE"
+    ],
+    "speakers": [
+      "GRACE",
+      "NOAH",
+      "PASTORMIKE"
+    ],
+    "shoulderLeftId": "GABRIEL",
+    "shoulderRightId": "DUKE",
+    "dialogueLines": 4,
+    "estimatedSeconds": 23.2
+  }
+]

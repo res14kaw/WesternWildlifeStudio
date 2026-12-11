@@ -3,11 +3,13 @@ import path from 'node:path';
 import * as util from 'node:util';
 import {geminiModel,geminiModelEndpoint} from './gemini-provider.mjs';
 
-const studioAgent='WesternWildlifeStudio/2.0 (local provider availability checks; commercial reuse and attribution)';
+// Compliant Wikimedia identity for the Commons/Wikipedia health probes;
+// other providers receive the same identifying pipeline agent.
+const studioAgent='WildCallsOfNorthAmericaStudio/1.5.22 (Desktop Wildlife Pipeline; contact@wildcalls.local)';
 const bearer=key=>({Authorization:'Bearer '+key});
 const token=key=>({Authorization:'Token '+key});
 const url=(base,params={})=>base+'?'+new URLSearchParams(params);
-const probe=(endpoint,valid,headers)=>({endpoint,valid,headers});
+const probe=(endpoint,valid,headers,timeoutMs)=>({endpoint,valid,headers,...(timeoutMs?{timeoutMs}:{})});
 const arrayAt=name=>value=>Array.isArray(value?.[name]);
 const recordAt=name=>value=>Boolean(value?.[name] && typeof value[name]==='object');
 const decodeJson=value=>Boolean(value && typeof value==='object' && !Array.isArray(value));
@@ -31,7 +33,11 @@ const catalog=[
     }),
   providerRecord('archive','Internet Archive','discovery','zero-key','https://archive.org/developers/',
     'Archive search. Selected assets need source-specific rights and provenance.',{
-      check:()=>probe(url('https://archive.org/advancedsearch.php',{q:'mediatype:audio AND title:"field recording"','fl[]':'identifier',rows:'1',output:'json'}),recordAt('response')),
+      // archive.org's advancedsearch endpoint is routinely slower than the
+      // 6s used for every other background probe, so it gets a longer budget;
+      // a timeout there is reported quietly (see checkProvider) and must
+      // never surface as an interruption.
+      check:()=>probe(url('https://archive.org/advancedsearch.php',{q:'mediatype:audio AND title:"field recording"','fl[]':'identifier',rows:'1',output:'json'}),recordAt('response'),undefined,20000),
     }),
   providerRecord('openverse','Openverse','discovery','zero-key','https://api.openverse.org/v1/',
     'Public image and audio discovery. Subject to anonymous rate limits.',{
@@ -236,7 +242,7 @@ async function checkProvider(item,settings,fetchImpl) {
       method:'GET',
       headers:{Accept:test.format==='xml'?'application/atom+xml, text/xml, */*':'application/json','User-Agent':studioAgent,...test.headers},
       redirect:key?'error':'follow',
-      signal:AbortSignal.timeout(6000),
+      signal:AbortSignal.timeout(test.timeoutMs??6000),
     });
     if(response.status===429) return report('limited','Provider rate limit reached.',429);
     if(response.status===402) return report('permission-needed','Provider requires a billing or access change. No purchase was made.',402);
@@ -251,6 +257,8 @@ async function checkProvider(item,settings,fetchImpl) {
     }
     return report(key?'connected':'ready',key?'Read-only check passed. Usage plans and content rights are checked separately.':'Read-only catalog check passed.',response.status);
   } catch {
+    // Background probe: network/timeout failures (archive.org included) are
+    // swallowed into a quiet 'unavailable' report — never thrown at the user.
     return report('unavailable','The endpoint is temporarily unreachable or returned non-catalog content.');
   }
 }

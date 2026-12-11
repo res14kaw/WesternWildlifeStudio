@@ -28,9 +28,41 @@ class DirectedTakeTooLong(ValueError):
     """The complete take did not fit at its natural rate."""
 
 
-def validate_script(voice: str, scenes: list[str], rate: int) -> None:
-    if not re.fullmatch(r"[ab][fm]_[a-z]+", voice):
+# Every voice shipped in the pinned voices-v1.0.bin follows
+# "<lang><f|m>_<name>" (af_*, bm_*, jf_*, zm_*, ...). Accept all of them and
+# let the engine reject a name that is not in the model, instead of rejecting
+# whole languages (or, worse, silently substituting another voice).
+VOICE_PATTERN = r"[a-z][fm]_[a-z0-9_]+"
+_LANGUAGE_BY_PREFIX = {
+    "a": "en-us",
+    "b": "en-gb",
+    "e": "es",
+    "f": "fr-fr",
+    "h": "hi",
+    "i": "it",
+    "j": "ja",
+    "p": "pt-br",
+    "z": "cmn",
+}
+
+
+def voice_language(voice: str) -> str:
+    return _LANGUAGE_BY_PREFIX.get(voice[0], "en-us")
+
+
+def validate_script(
+    voice: str, scenes: list[str], rate: int, voices: list[str] | None = None
+) -> None:
+    if not isinstance(voice, str) or not re.fullmatch(VOICE_PATTERN, voice):
         raise ValueError("Invalid Kokoro voice.")
+    if voices is not None and (
+        not isinstance(voices, list)
+        or len(voices) != len(scenes)
+        or any(
+            not isinstance(item, str) or not re.fullmatch(VOICE_PATTERN, item) for item in voices
+        )
+    ):
+        raise ValueError("Invalid Kokoro voice for a narration scene.")
     if type(rate) is not int or not -20 <= rate <= 20:
         raise ValueError("Invalid speech rate.")
     if not 1 <= len(scenes) <= 600 or any(
@@ -106,6 +138,7 @@ def synthesize_onnx(
     rate: int,
     model_home: Path,
     directed_budget_ms: int | None = None,
+    voices_for_scenes: list[str] | None = None,
 ):
     import onnxruntime as ort
     from kokoro_onnx import Kokoro
@@ -119,17 +152,24 @@ def synthesize_onnx(
         str(model), sess_options=options, providers=["CPUExecutionProvider"]
     )
     engine = Kokoro.from_session(session, voices_path=str(voices))
-    language = "en-gb" if voice.startswith("b") else "en-us"
     if directed_budget_ms is not None:
+        # A directed take is one continuous performance by one voice; a
+        # multi-voice script must go through the per-scene path below.
+        if voices_for_scenes and len(set(voices_for_scenes)) > 1:
+            raise DirectedTakeUnavailable("A directed take uses a single voice.")
         return synthesize_directed(
-            engine, directory, voice, scenes, rate, language, directed_budget_ms
+            engine, directory, voice, scenes, rate, voice_language(voice), directed_budget_ms
         )
     for index, phrase in enumerate(scenes):
+        # Route each scene to its own requested voice (and that voice's
+        # language). Falling back to one shared voice here is what made
+        # different characters sound identical.
+        scene_voice = voices_for_scenes[index] if voices_for_scenes else voice
         audio, sample_rate = engine.create(
             phrase,
-            voice=voice,
+            voice=scene_voice,
             speed=1 + rate / 100,
-            lang=language,
+            lang=voice_language(scene_voice),
             sentence_pause=0.19,
             clause_pause=0.09,
         )
@@ -139,17 +179,29 @@ def synthesize_onnx(
     return [[] for _ in scenes]
 
 
-def synthesize(directory: Path, voice: str, scenes: list[str], rate: int) -> list[list[dict]]:
+def synthesize(
+    directory: Path,
+    voice: str,
+    scenes: list[str],
+    rate: int,
+    voices_for_scenes: list[str] | None = None,
+) -> list[list[dict]]:
     from kokoro import KPipeline
 
-    pipeline = KPipeline(lang_code=voice[0], device="cpu")
+    # One pipeline per language prefix, created lazily: scenes keep the exact
+    # voice they asked for instead of collapsing onto the first scene's voice.
+    pipelines: dict[str, object] = {}
     marks = []
     for index, text in enumerate(scenes):
+        scene_voice = voices_for_scenes[index] if voices_for_scenes else voice
+        pipeline = pipelines.setdefault(
+            scene_voice[0], KPipeline(lang_code=scene_voice[0], device="cpu")
+        )
         offset = 0
         words = []
         with wave.open(str(directory / f"kokoro-{index}.wav"), "wb") as output:
             output.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-            for result in pipeline(text, voice=voice, speed=1 + rate / 100):
+            for result in pipeline(text, voice=scene_voice, speed=1 + rate / 100):
                 if result.audio is None:
                     raise ValueError("Kokoro returned no waveform.")
                 waveform = result.audio.detach().cpu().numpy().reshape(-1)
@@ -190,7 +242,10 @@ def main() -> int:
         manifest = Path(sys.argv[1]).resolve(strict=True)
         config = json.loads(manifest.read_text(encoding="utf-8"))
         voice, scenes, rate = config["voice"], config["scenes"], config["rate"]
-        validate_script(voice, scenes, rate)
+        # Optional per-scene voices: scene i is spoken by voices[i]. Absent
+        # (every existing caller), all scenes use the single `voice`.
+        voices_for_scenes = config.get("voices")
+        validate_script(voice, scenes, rate, voices_for_scenes)
         with redirect_stdout(sys.stderr):
             if config.get("modelHome"):
                 words = synthesize_onnx(
@@ -200,13 +255,14 @@ def main() -> int:
                     rate,
                     Path(config["modelHome"]),
                     config.get("directedBudgetMs"),
+                    voices_for_scenes,
                 )
             else:
                 # Misaki may fetch a pronunciation model when one is missing.
                 for package in ("kokoro", "en_core_web_sm"):
                     if importlib.util.find_spec(package) is None:
                         return 78
-                words = synthesize(manifest.parent, voice, scenes, rate)
+                words = synthesize(manifest.parent, voice, scenes, rate, voices_for_scenes)
     except DirectedTakeTooLong:
         return 79
     except DirectedTakeUnavailable:

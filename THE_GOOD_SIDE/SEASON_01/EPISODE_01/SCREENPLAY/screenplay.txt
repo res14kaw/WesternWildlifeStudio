@@ -1,0 +1,65 @@
+TITLE: THE GOOD SIDE — The Holy Group Chat
+
+[SCENE 1 | LOCATION: New Hope Youth Room | TIME: Sunday morning | FRAMING: wide-establishing]
+[PASTORMIKE pose=holdingCup prop="Coffee cup" emotion=sincere eyeLine=partner] Before we go, who can coordinate youth night? A group chat can handle rides; prayer requests stay private unless the person says otherwise.
+[NOAH pose=sitting prop="Phone" emotion=nervous eyeLine=PASTORMIKE] I made a chat called Holy Group Chat. It has a welcome message, two rules, and a poll asking whether people prefer polls.
+[GRACE pose=leaning prop=none emotion=smug eyeLine=NOAH] You made a poll before there was a group?
+[NOAH pose=gesturing prop="Phone" emotion=embarrassed eyeLine=GRACE] It is still in my notes. I have not invited anyone. I am practicing responsible technology with an irresponsible amount of preparation.
+[PASTORMIKE pose=standing prop="Coffee cup" emotion=determined eyeLine=NOAH] Good. Ask first, and share someone's private story only with their permission. People should be able to say no.
+[NOAH pose=standing prop="Phone" emotion=determined eyeLine=GRACE] Agreed. Ask before adding, share only what they approve, and no one has to explain a no.
+
+[SCENE 2 | LOCATION: New Hope Church Lobby | TIME: Sunday late morning | FRAMING: medium-two-shot]
+[CALEB pose=walking prop="Phone" emotion=excited eyeLine=NOAH] I suggest “Holy Group Chat: Officially Official, Version Two, Now With Fewer Notifications.”
+[GRACE pose=leaning prop=none emotion=smug eyeLine=CALEB] It has not had a first notification.
+[NOAH pose=gesturing prop="Phone" emotion=nervous eyeLine=GRACE] Grace, would you like to join? It is for youth-night details. You can mute it or leave whenever you want.
+[GRACE pose=standing prop=none emotion=sincere eyeLine=NOAH] Yes. Thanks for asking. And the privacy rule is real, not decoration under a mountain of emojis.
+[NOAH pose=standing prop="Phone" emotion=happy eyeLine=GRACE] It is real. I even used a period. The most serious punctuation mark I own.
+[CALEB pose=gesturing prop="Phone" emotion=happy eyeLine=NOAH] I would like to join too. I accept the invitation and the punctuation.
+
+[SCENE 3 | LOCATION: Church Front Steps | TIME: Sunday noon | FRAMING: wide-establishing]
+[NOAH pose=leaning prop="Phone" emotion=nervous eyeLine=shoulder-left] My thumb is hovering over “add all.” It would save time, but I have not asked everybody.
+[GABRIEL pose=standing prop=none emotion=sincere eyeLine=shoulder-left] A quick tap is not worth choosing for someone else. Ask each person and let the answer be theirs.
+[DUKE pose=gesturing prop=none emotion=smug eyeLine=shoulder-right] Add everyone and call it community. The notification badges can sort out the theology.
+[NOAH pose=standing prop="Phone" emotion=shocked eyeLine=shoulder-right] That is not a setting.
+[GABRIEL pose=gesturing prop=none emotion=determined eyeLine=shoulder-left] You already know the kind thing. Do it, even if it takes longer.
+[DUKE pose=leaning prop=none emotion=sad eyeLine=NOAH] Fine. I will spend the extra minute updating my terrible product roadmap.
+
+[SCENE 4 | LOCATION: Noah's Bedroom | TIME: Sunday evening | FRAMING: close-up]
+[NOAH pose=sitting prop="Phone" emotion=nervous eyeLine=prop] “Welcome. This is for rides, times, and helping each other.” Clear. Can a sentence wear a seat belt?
+[GRACE pose=standing prop=none emotion=smug eyeLine=NOAH] It arrived safely. Send it.
+[CALEB pose=leaning prop="Phone" emotion=excited eyeLine=NOAH] I joined. I named my phone “Caleb's Phone” so I can find it if I lose it.
+[NOAH pose=gesturing prop="Phone" emotion=shocked eyeLine=CALEB] If you lose the phone, how will you read the name?
+[GRACE pose=leaning prop="Phone" emotion=shocked eyeLine=prop] The Confessional posted a screenshot of your welcome message: “New Hope's most carefully worded group chat.”
+[NOAH pose=standing prop="Phone" emotion=embarrassed eyeLine=GRACE] I did not share it publicly. The embarrassing joke was still in my notes.
+
+[SCENE 5 | LOCATION: New Hope High School Hallway | TIME: Monday morning | FRAMING: medium-two-shot]
+[CALEB pose=walking prop="Phone" emotion=frustrated eyeLine=NOAH] Someone saw the post and asked if our chat has a terms-of-service quiz.
+[NOAH pose=standing prop="Phone" emotion=nervous eyeLine=CALEB] Nothing personal was in the message, but seeing it somewhere else still feels strange.
+[GRACE pose=leaning prop=none emotion=sincere eyeLine=NOAH] That feeling makes sense. A screenshot can travel farther than its sender expects.
+[CALEB pose=gesturing prop="Phone" emotion=excited eyeLine=GRACE] We could ask everyone who took it, one at a time, beside a dramatic lamp.
+[GRACE pose=standing prop=none emotion=determined eyeLine=CALEB] No interrogation. We do not know who shared it, and a guess could hurt someone innocent.
+[NOAH pose=gesturing prop="Phone" emotion=determined eyeLine=GRACE] I will ask the group not to repost screenshots, report anything harmful, and talk to an adult if it gets personal.
+
+[SCENE 6 | LOCATION: New Hope Church Media Booth | TIME: Monday afternoon | FRAMING: close-up]
+[CALEB pose=standing prop="Tablet" emotion=excited eyeLine=NOAH] The post cropped out the top of the phone. No name, no time, and no magic label that says “Caleb did it.”
+[NOAH pose=leaning prop="Tablet" emotion=nervous eyeLine=prop] I was hoping for a clue less like a mystery and more like a labeled folder.
+[GRACE pose=gesturing prop="Tablet" emotion=determined eyeLine=NOAH] Several people could have seen the message. We should not accuse anyone from a crop.
+[PASTORMIKE pose=holdingCup prop="Coffee cup" emotion=sincere eyeLine=partner] If a post becomes threatening or personal, show an adult and use the platform's report tools. Do not retaliate.
+[CALEB pose=leaning prop="Tablet" emotion=smug eyeLine=PASTORMIKE] So no pixel-enhancing, questioning the router, or asking the coffee machine for a statement?
+[PASTORMIKE pose=standing prop="Coffee cup" emotion=happy eyeLine=CALEB] The coffee machine has enough trouble keeping a secret from the floor.
+
+[SCENE 7 | LOCATION: New Hope Youth Room | TIME: Monday evening | FRAMING: wide-establishing]
+[NOAH pose=standing prop="Phone" emotion=embarrassed eyeLine=partner] I started the chat before asking everyone. I'm sorry. I should have asked first, and I will remove anyone who would rather not be there.
+[GRACE pose=leaning prop=none emotion=sincere eyeLine=NOAH] Thanks. I joined because I wanted to. I also want to leave without having to give a speech.
+[PASTORMIKE pose=holdingCup prop="Coffee cup" emotion=determined eyeLine=partner] Three rules: ask before adding, share only what the person approved, and assume a screenshot can leave the chat.
+[NOAH pose=gesturing prop="Phone" emotion=happy eyeLine=PASTORMIKE] I am pinning the rules. A pin will not make me remember, but at least the message will have a home.
+[CALEB pose=gesturing prop="Phone" emotion=excited eyeLine=partner] Can I pin “Caleb gets one poll per week”?
+[GRACE pose=leaning prop=none emotion=smug eyeLine=CALEB] You may propose it. We will vote in person, without a poll.
+
+[SCENE 8 | LOCATION: New Hope Church Front Porch | TIME: Monday night | FRAMING: close-up]
+[NOAH pose=standing prop="Phone" emotion=nervous eyeLine=prop] The Confessional posted again: “New Hope's new group has rules already. Let's see who remembers them.”
+[GRACE pose=leaning prop="Phone" emotion=determined eyeLine=NOAH] We remember. We do not have to answer an anonymous post to prove it.
+[CALEB pose=standing prop=none emotion=smug eyeLine=GRACE] I wrote a reply about our no-poll rule. I am choosing growth and not sending it.
+[PASTORMIKE pose=holdingCup prop="Coffee cup" emotion=sincere eyeLine=camera] A good group is not the one with the most members. It is the one where people trust how their words will be treated.
+[NOAH pose=gesturing prop="Phone" emotion=determined eyeLine=partner] We will keep the chat for rides and times. For support, ask what someone wants shared and who they want involved.
+[GRACE pose=standing prop=none emotion=smug eyeLine=NOAH] A group chat with boundaries. The most shocking plot twist in New Hope.

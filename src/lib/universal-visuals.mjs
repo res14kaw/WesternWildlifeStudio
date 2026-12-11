@@ -7,7 +7,9 @@ export {broadcastVisualRejection} from './visual-quality.mjs';
 const maxBytes = 24 * 1024 * 1024;
 const maxArchiveBytes = 64 * 1024 * 1024;
 const stockWatermark = /\b(?:watermark(?:ed|s)?|preview only|stock footage preview|comp image)\b/i;
-const wikimediaHeaders = {'user-agent':'WesternWildlifeStudio/1.0'};
+// Keep in sync with WIKIMEDIA_USER_AGENT in asset-engine.mjs: every
+// wikimedia.org request identifies the desktop wildlife pipeline.
+const wikimediaHeaders = {'user-agent':'WildCallsOfNorthAmericaStudio/1.5.22 (Desktop Wildlife Pipeline; contact@wildcalls.local)'};
 const commonsApi = 'https://commons.wikimedia.org/w/api.php';
 const wikipediaApi = 'https://en.wikipedia.org/w/api.php';
 const archiveApi = 'https://archive.org/advancedsearch.php';
@@ -58,6 +60,50 @@ const puertoRicoJelly={
 // This image shows a bare torso; the file's generic sleeping-baby caption does not describe that crop.
 const unsuitableInfantPhotos = new Set(["File:Sleeping baby, Baby's dreams, Moscow, Russia.jpg"]);
 const excluded = /\b(?:ai[- ]generated|created with ai|generative ai|artificial intelligence|midjourney|dall[. -]?e|stable diffusion|clipart|rendering|animation|reconstruction|collage|wallpaper|mockup|tshirt|logo|specimen|taxidermy|artist.s impression)\b/i;
+// Strict real-animal photo gate for wildlife subjects: reject any image
+// whose title, description or categories match these pet/human/fake terms.
+// Keep in sync with PET_OR_FAKE_PHOTO_TERMS in wildlife.mjs and
+// asset-engine.mjs.
+export const PET_OR_FAKE_PHOTO_TERMS = Object.freeze([
+  'dog','puppy','canis lupus familiaris','pet','life jacket','lifejacket','vest',
+  'collar','leash','costume','plush','toy','statue','sculpture','drawing',
+  'illustration','logo','indoor',
+]);
+export const petOrFakePhotoPattern = /\b(?:dogs?|pupp(?:y|ies)|canis lupus familiaris|pets?|life jackets?|lifejackets?|vests?|collars?|leash(?:es)?|costumes?|plush|toys?|statues?|sculptures?|drawings?|illustrations?|logos?|indoors?)\b/i;
+export function hasPetOrFakePhotoTerms(value) {
+  return petOrFakePhotoPattern.test(norm(value));
+}
+// Exact common/wild names for wildlife photo searches (e.g. 'gray wolf',
+// 'timber wolf') — never a bare genus word such as 'lupus' on its own.
+export const WILD_PHOTO_NAME_ALIASES = Object.freeze({
+  'canis lupus': Object.freeze(['gray wolf','timber wolf','grey wolf','gray wolves','timber wolves','grey wolves']),
+  'canis latrans': Object.freeze(['coyote']),
+});
+const isExactWildWolfNameUniversal = (name) => /^(?:gray|grey|timber) wolves?$/.test(norm(name));
+export function wildPhotoSearchNames(value) {
+  const common = typeof value === 'string' ? value :
+    String(value?.common ?? value?.subject ?? value?.primarySubject ?? value?.primary_subject ?? '');
+  const scientific = typeof value === 'string'
+    ? (norm(value) === 'canis lupus' ? 'Canis lupus' : '') : String(value?.scientific ?? '');
+  const subjectKey = norm(common);
+  const isWolfSubject = subjectKey !== 'canis lupus familiaris' && norm(scientific) !== 'canis lupus familiaris' &&
+    (norm(scientific) === 'canis lupus' || subjectKey === 'lupus' || subjectKey === 'canis lupus' ||
+      subjectKey === 'wolf' || subjectKey === 'wolves' || isExactWildWolfNameUniversal(common));
+  const aliases = isWolfSubject ? WILD_PHOTO_NAME_ALIASES['canis lupus'] :
+    (WILD_PHOTO_NAME_ALIASES[norm(scientific)] ?? []);
+  const seen = new Map();
+  // Wolf subjects search by their exact wild names only ('gray wolf',
+  // 'timber wolf', ...): a bare common name such as 'Lupus'/'Wolf' (in any
+  // case) is never emitted as a query term. The binomial stays last.
+  const ordered = isWolfSubject
+    ? [isExactWildWolfNameUniversal(common) ? common : '', ...aliases, scientific]
+    : [common, ...aliases, scientific];
+  for (const name of ordered) {
+    const trimmed = String(name ?? '').trim();
+    if (trimmed && norm(trimmed) !== 'lupus') seen.set(norm(trimmed), trimmed);
+  }
+  return [...seen.values()];
+}
 const documentaryDiagram=/\b(?:illustration|diagram|map showing)\b/i;
 const unsuitable = /\b(?:screenshot|nsfw|gore|injured animal|held in hand|mist.netting|banding demonstration)\b/i;
 const soundActions = /\b(?:babbling|cooing|chirping|hooting|howling|roaring|snoring)\b/gi;
@@ -167,20 +213,47 @@ function queryProfile(intent, plain) {
   const alternates = sourceQueries.map(value => asVisual(plain(typeof value === 'string' ? value : value.text ?? value.query)))
     .filter(query => query.length > 2);
   const infantPortrait = isBaby && coreInfantSubject(subject);
+  // Exact wild names for the wolf (never bare 'lupus'), and a wildlife flag
+  // that switches on the strict real-animal photo gate + iNaturalist-first
+  // ranking in qualifies()/discovery below. The wolf is recognised however
+  // the brief phrases it — 'Gray Wolf', 'wolf', 'wolves', 'Canis lupus' or a
+  // bare 'Lupus', via the subject or the species record — so the pet/fake
+  // gate and the exact-name Commons queries can never be bypassed by phrasing.
+  // An explicitly domestic 'Canis lupus familiaris' brief is not a wild wolf.
+  const speciesScientific = typeof intent.species === 'string' ? intent.species :
+    String(intent.species?.scientific ?? '');
+  const subjectText = [rawSubject,intent.subject,intent.primarySubject,intent.primary_subject,
+    intent.species?.common,speciesScientific,subject].filter(Boolean).join(' ');
+  const explicitDomesticDog = /\bcanis lupus familiaris\b/i.test(subjectText);
+  const wolfSubject = !explicitDomesticDog && (norm(speciesScientific) === 'canis lupus' ||
+    /\blupus\b/i.test(subjectText) ||
+    /\b(?:gray|grey|timber)?\s*(?:wolves|wolf)\b/i.test(subjectText));
+  const wildlifeSubject = Boolean(intent.species) || intent.productionMode === 'wildlife_youtube' || wolfSubject ||
+    /\b(?:animals?|wildlife|wolves|wolf|canids?|coyotes?|deer|bucks?|stags?|bears?|eagles?|hawks?|falcons?|owls?|fox(?:es)?|bison|buffalo|elk|wapiti|moose|pronghorn|bighorn|mountain lions?|cougars?|gorillas?|monkeys?|apes?|jellyfish|frogs?|bullfrogs?|crickets?|robins?|hummingbirds?|mallards?|geese|goose|turkeys?|raccoons?|squirrels?|cows?|cattle|horses?|sheep|roosters?)\b/i
+      .test(subjectText);
   const additions = maleDeer ? (deerTaxon?[subject,deerTaxon.label+' stag',deerTaxon.label+' buck']:
     ['male deer','stag deer','white-tailed deer buck','deer wildlife']) :
+    wolfSubject ? ['gray wolf','timber wolf','grey wolf'] :
     eagleIsBird ? ['eagle bird of prey','eagle bird'] :
     westernGorillaReference ? ['western lowland gorilla','Gorilla gorilla gorilla'] :
       (livelyInfant ? ['smiling infant','laughing baby','happy baby portrait'] :
         infantPortrait ? ['baby infant','newborn baby photograph','sleeping newborn infant'] : []);
   const preferred=intent.productionMode===UNIVERSAL_STUDIO&&Array.isArray(intent.preferredVisualQueries)
     ? intent.preferredVisualQueries.slice(0,2).map(value=>asVisual(plain(value))) : [];
-  const queries = [...new Map([...(maleDeer?[]:preferred),...additions,subject,...alternates].filter(Boolean).map(value => [norm(value), value])).values()].slice(0,7);
+  // For a wild wolf, drop every inexact query form (bare 'lupus', 'wolf',
+  // 'wolves' and the bare binomial): Commons and the other catalogs are only
+  // ever queried with the exact wild names added above. For every other
+  // subject the bare-'lupus' form is still dropped.
+  const bareWolfQuery = value => {
+    const key = norm(value);
+    return key === 'lupus' || (wolfSubject && (key === 'canis lupus' || key === 'wolf' || key === 'wolves'));
+  };
+  const queries = [...new Map([...(maleDeer?[]:preferred),...additions,subject,...alternates].filter(Boolean).filter(value => !bareWolfQuery(value)).map(value => [norm(value), value])).values()].slice(0,7);
   const wordVariants = [subject,...queries].map(words).filter(list => list.length > 0);
   const core = words(subject);
   const location = intent.location?.label ?? '';
   const settingTokens=words(setting).filter(token=>!core.includes(token));
-  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,
+  return {subject, setting, settingTokens, location, queries, wordVariants, core, eagleIsBird, isBaby, infantPortrait, livelyInfant, westernGorillaReference,cloudFormation,wildlife:wildlifeSubject,animalSubject:wildlifeSubject,wolfSubject,scientific:speciesScientific,
     projectMissionTerms:[rawSubject,intent.prompt],
     crossotaBrief,kennedyBiography:kennedyBiography.test(rawSubject+' '+(intent.prompt??'')),
     retroEventRequested:kennedyRetrospective.test(norm(intent.prompt))||kennedyRelatives.test(norm(intent.prompt)),
@@ -203,6 +276,14 @@ function qualifies(candidate, profile) {
       excluded.test(detail)||unsuitable.test(detail)||unrelatedKennedyDepiction(candidate,profile)||
       apolloMissionConflict(intendedIdentity,stableIdentity)||
       (profile.beatSearch?.preference!=='diagram'&&documentaryDiagram.test(detail))) return [];
+  // Strict real-animal gate for wildlife subjects: title, description and
+  // categories/keywords must carry no pet/human/fake terms. The gate also
+  // switches on for any wolf/lupus subject or query, however the profile was
+  // built, so a domestic pet, a dog in a life jacket, a costume, a statue or
+  // an illustration can never qualify as a wild wolf photograph.
+  const wildlifeGate = profile.wildlife || profile.wolfSubject ||
+    /\b(?:canis\s+)?lupus\b|\bwolves?\b/i.test([profile.subject,...(profile.queries ?? [])].join(' '));
+  if (wildlifeGate && hasPetOrFakePhotoTerms(detail + ' ' + (candidate.keywords ?? '') + ' ' + (candidate.categories ?? ''))) return [];
   if(profile.crossotaBrief&&/\b(?:ctenophor\w*|comb jell\w*|siphonophor\w*|atolla|sea gooseberr\w*)\b/i.test(candidate.label)&&
      !/\b(?:ctenophor\w*|comb jell\w*|siphonophor\w*|atolla|sea gooseberr\w*)\b/i.test(profile.beatSearch?.query??''))return [];
   const missionIdentity=[...apolloMissionIds(stableIdentity)].map(number=>'Apollo '+number).join(', ');
@@ -253,6 +334,9 @@ function qualifies(candidate, profile) {
   if (profile.explicitLight && /\b(?:deep sea|ocean|marine|jellyfish)\b/.test(norm(profile.subject)) &&
     !/\b(?:fish|jelly|jellyfish|ctenophore|marine|ocean|squid|octopus|krill|seamount|sea animal)s?\b/.test(norm(lead))) return [];
   let score = (exact ? 25 : 0) + (exactTitle ? 15 : 0) + coreHits * 5 + alternate.length * 4 + titleHits * 8 + (altExact ? 3 : 0);
+  // Wildlife photos: research-grade iNaturalist observations outrank
+  // Wikimedia Commons and every other catalog at an equal subject match.
+  if (profile.wildlife && candidate.provider === 'iNaturalist') score += 40;
   if (profile.isBaby && (infantPhotoReferences.includes(candidate.fileTitle) || infantClothing.test(metadata))) score += 20;
   if (profile.explicitLight && hasEvidence) score += 53;
   if (profile.location && norm(candidate.location).includes(norm(profile.location))) score += 13;
@@ -317,12 +401,24 @@ function commonsPlace(description) {
   return explicit?.[1]?.trim() ?? namedSite?.[1]?.trim() ?? '';
 }
 
+// Wikimedia Commons (and Wikipedia lead-image) searches for a wild wolf must
+// use an exact wild name: a bare 'lupus'/'wolf'/'Canis lupus' term — alone or
+// inside a longer scene query — is rewritten to 'gray wolf', whose Commons
+// results the strict pet/fake gate in qualifies() then re-checks.
+function wildCommonsQuery(query, profile) {
+  if (!query || !profile?.wolfSubject) return query;
+  const key = norm(query);
+  if (key === 'lupus' || key === 'lupu' || key === 'wolf' || key === 'wolves' || key === 'wolve' || key === 'canis lupus') return 'gray wolf';
+  return String(query).replace(/\bcanis\s+lupus\b/gi,'gray wolf').replace(/\blupus\b/gi,'gray wolf');
+}
+
 async function commons(kind, query, profile, tools, options, referenceTitles) {
   const {getJson, plain, openLicense} = tools;
   const hdFilter=options.quality?(options.archival?' filew:>719 fileh:>719 fileres:>959':' filew:>1079 fileh:>1079 fileres:>1439'):'';
   const fileType=kind==='clip'?'video':options.diagram?'drawing':'bitmap';
+  const searchQuery = wildCommonsQuery(query,profile);
   const selection = referenceTitles ? {titles:referenceTitles.join('|')} : {
-    generator:'search',gsrnamespace:6,gsrlimit:options.archival?12:18,gsrsearch:query+' filetype:'+fileType+hdFilter,
+    generator:'search',gsrnamespace:6,gsrlimit:options.archival?12:18,gsrsearch:searchQuery+' filetype:'+fileType+hdFilter,
   };
   const photoSize = kind === 'photo' && (profile.isBaby||profile.maleDeer||options.archival) ? {iiurlwidth:1920} : {};
   const body = await getJson(commonsApi,{
@@ -356,6 +452,7 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
     const clipReference = (meta.Credit?.value ?? '').match(/(?:watch\?v=|youtu\.be\/)([a-z0-9_-]{11})/i)?.[1];
     const fieldExcerpt=clipPresentation({equivalence:'commons-video-'+clipReference,duration:info.duration});
     return qualifies({...license,provider:'Wikimedia Commons',source,mediaUrl,credit,label,description,
+      categories:plain(meta.Categories?.value ?? ''),
       keywords:plain([meta.Categories?.value,meta.DateTimeOriginal?.value].filter(Boolean).join(' ')),fileTitle:page.title,
       location:commonsPlace(description),...fieldExcerpt,
       width:useThumbnail?info.thumbwidth:info.width,height:useThumbnail?info.thumbheight:info.height,
@@ -381,7 +478,7 @@ async function commons(kind, query, profile, tools, options, referenceTitles) {
 }
 
 async function wikipediaLeadImages(query,profile,tools,options) {
-  const terms=profile.maleDeer?(profile.deerTaxon?.label??'intitle:deer'):query;
+  const terms=profile.maleDeer?(profile.deerTaxon?.label??'intitle:deer'):wildCommonsQuery(query,profile);
   const body=await tools.getJson(wikipediaApi,{
     action:'query',format:'json',formatversion:2,generator:'search',gsrsearch:terms,gsrnamespace:0,gsrlimit:8,
     prop:'pageimages',piprop:'name|thumbnail',pilicense:'free',pithumbsize:1280,pilimit:8,
@@ -396,9 +493,17 @@ async function wikipediaLeadImages(query,profile,tools,options) {
 
 async function openverse(query, profile, tools, options) {
   const {getJson, plain, openLicense} = tools;
-  const body = await getJson(openverseApi,{
-    q:query,page_size:16,license:'cc0,by,by-sa,pdm',...(options.diagram?{}:{category:'photograph'}),size:'large',mature:'false',
-  },options);
+  let body;
+  try {
+    // 8-second timeout guard: a slow Openverse never aborts production; the
+    // job simply contributes no candidates and other catalogs carry on.
+    body = await getJson(openverseApi,{
+      q:wildCommonsQuery(query,profile),page_size:16,license:'cc0,by,by-sa,pdm',...(options.diagram?{}:{category:'photograph'}),size:'large',mature:'false',
+    },{...options,attempts:1,deadline:options.deadline??AbortSignal.timeout(8000)});
+  } catch(error) {
+    if(error?.name==='TimeoutError'||error?.name==='AbortError'||error?.providerReason==='timed out') return [];
+    throw error;
+  }
   return (body.results ?? []).flatMap(item => {
     const license = openLicense(item.license_url);
     const mediaUrl = safeUrl(item.url);
@@ -410,6 +515,7 @@ async function openverse(query, profile, tools, options) {
     if (previewWidth && previewWidth < 1080) return [];
     return qualifies({...license,provider:'Openverse / '+plain(item.provider),source:item.foreign_landing_url,
       mediaUrl:item.url,credit:plain(item.creator),label:plain(item.title),location:'',
+      description:plain(item.description),categories:plain(item.categories),
       keywords:(item.tags ?? []).map(tag=>plain(tag.name)).join(' '),width:item.width,height:item.height,
     },profile);
   });
@@ -423,6 +529,11 @@ async function inaturalist(query, profile, tools, options) {
   },options);
   return (body.results ?? []).flatMap(obs => {
     if (obs.quality_grade !== 'research' || obs.captive || unsuitable.test(plain(obs.description))) return [];
+    // Research-grade and captive:false are not enough on their own: the
+    // observation text and its taxon (including a domestic subspecies such
+    // as Canis lupus familiaris) must carry no pet/human/fake terms.
+    if ((profile.wildlife || profile.wolfSubject) && hasPetOrFakePhotoTerms(
+      plain(obs.description) + ' ' + plain(obs.taxon?.name) + ' ' + plain(obs.taxon?.preferred_common_name))) return [];
     return (obs.photos ?? []).flatMap(photo => {
       const license = openLicense(photo.license_code === 'cc0' ? 'cc0' :
         photo.license_code === 'cc-by' || photo.license_code === 'cc-by-sa'
@@ -437,7 +548,7 @@ async function inaturalist(query, profile, tools, options) {
         .split(',').map(part=>part.trim()).filter(part=>!/\d{2,}|\b(?:st|street|rd|road|lane|avenue|ave)\b/i.test(part)).join(', ');
       return qualifies({...license,provider:'iNaturalist',source:'https://www.inaturalist.org/photos/'+photo.id,
         mediaUrl:image,credit,label,location,description:plain(obs.description),
-        keywords:plain(obs.taxon?.name),width:size.width,height:size.height,
+        keywords:plain(obs.taxon?.name) + ' ' + plain(obs.taxon?.preferred_common_name),width:size.width,height:size.height,
       },profile);
     });
   });
@@ -445,7 +556,7 @@ async function inaturalist(query, profile, tools, options) {
 
 async function nasa(query, kind, profile, tools, options) {
   const {getJson, plain} = tools;
-  const data = await getJson(nasaApi,{q:query,media_type:kind==='clip'?'video':'image',page_size:12},options);
+  const data = await getJson(nasaApi,{q:wildCommonsQuery(query,profile),media_type:kind==='clip'?'video':'image',page_size:12},options);
   const inspected = (data.collection?.items ?? []).flatMap(row => {
     const item = row.data?.[0];
     if (!item || !/^[a-z0-9_-]{3,96}$/i.test(item.nasa_id) || !item.center) return [];
@@ -477,7 +588,7 @@ async function pexels(query, kind, key, profile, tools, options) {
   const broadcast=Boolean(options.quality);
   const data = await getJson(kind==='photo'?'https://api.pexels.com/v1/search':
     (broadcast&&!options.archival?'https://api.pexels.com/v1/videos/search':'https://api.pexels.com/videos/search'),
-    {query,per_page:10,...(kind==='clip'?{min_width:broadcast?1080:1920,min_height:1080,max_duration:60}:{size:'large'})},
+    {query:wildCommonsQuery(query,profile),per_page:10,...(kind==='clip'?{min_width:broadcast?1080:1920,min_height:1080,max_duration:60}:{size:'large'})},
     {...options,headers:{Authorization:key}});
   return (kind==='photo'?data.photos:data.videos)?.flatMap(item => {
     const isPhoto=kind==='photo';
@@ -502,7 +613,7 @@ async function pixabay(query, kind, key, profile, tools, options) {
   const broadcast=Boolean(options.quality);
   const request=broadcast?(tools.getPixabayJson??getJson):getJson;
   const data=await request(kind==='photo'?'https://pixabay.com/api/':'https://pixabay.com/api/videos/',{
-    q:query.slice(0,100),key,safesearch:'true',per_page:10,
+    q:wildCommonsQuery(query,profile).slice(0,100),key,safesearch:'true',per_page:10,
     ...(kind==='photo'?{image_type:'photo',min_width:1080,min_height:1080}:{video_type:'film',min_width:broadcast?1080:1920,min_height:1080}),
   },options);
   return (data.hits ?? []).flatMap(item=>{
@@ -583,7 +694,8 @@ function qualifyBeat(candidate,profile,lead,metadata) {
   const exact=profile.beatSearch.exact&&(!apolloMissionIds(profile.beatSearch.missionTerms).size||Boolean(candidate.missionIdentity));
   const score=65+anchor.filter(token=>prominent.has(token)).length*5+Number(!candidate.shareAlike)*8+
     anchor.filter(token=>beatVocabulary(candidate.label).includes(token)).length*12+
-    Number(Math.max(candidate.width,candidate.height)>=1920)*5+Number(exact)*15;
+    Number(Math.max(candidate.width,candidate.height)>=1920)*5+Number(exact)*15+
+    Number(profile.wildlife&&candidate.provider==='iNaturalist')*40;
   return [{...candidate,archival:true,score,visualMatch:exact?'subject-matched':'related-scene',
     ...(exact?{}:{visualNote:'Illustrative context. This source does not establish the exact event described in the narration.'})}];
 }
@@ -651,15 +763,20 @@ function sceneLookups(intent,kind) {
 }
 
 async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipSceneIds=new Set()) {
-  const deadline=AbortSignal.timeout(9500);
+  const deadline=AbortSignal.timeout(8000);
   const options={attempts:1,deadline};
   const sourceJobs=[];
   function job(provider,query,find,sceneIds=[]) {
     if(query) sourceJobs.push({provider,query,find,sceneIds});
   }
-  const primary=profile.queries[0]??profile.subject;
+  const primary=profile.queries[0]??(profile.wolfSubject?'gray wolf':profile.subject);
   const pexelsKey=settings.pexels??settings.pexelsKey??settings.pexelsApiKey;
   const pixabayKey=settings.pixabay??settings.pixabayKey??settings.pixabayApiKey;
+  // Wildlife photos first: the research-grade iNaturalist job is queued (and
+  // therefore requested) ahead of every Wikimedia Commons job below, and the
+  // qualifies() bonus ranks its wild observations ahead of Commons results;
+  // Commons only fills any remaining slots, under the strict pet/fake gate.
+  if(kind==='photo'&&profile.wildlife) job('iNaturalist',primary,opts=>inaturalist(primary,profile,tools,opts));
   for(const {query,sceneIds} of profile.maleDeer?[]:sceneLookups(intent,kind)) {
     const pending=sceneIds.filter(id=>!skipSceneIds.has(id));
     if(!pending.length||norm(query)===norm(primary)) continue;
@@ -678,7 +795,10 @@ async function broadcastCatalogRows(intent,profile,kind,settings,tools,skipScene
     const query=variants.length===1?variants[0]:'('+variants.map(value=>'('+value+')').join(' OR ')+')';
     job('Wikimedia Commons',query,opts=>commons(kind,query,profile,tools,opts));
     const head=profile.core.at(-1);
-    if(kind==='clip'&&head&&!variants.includes(head)) {
+    // For a wild wolf the exact-name variants above already cover the search;
+    // the bare head token ('wolf', or the stemmed 'lupu' from 'Canis lupus')
+    // must never become a Commons query of its own.
+    if(kind==='clip'&&head&&!profile.wolfSubject&&!variants.includes(head)) {
       job('Wikimedia Commons',head,opts=>commons(kind,head,profile,tools,opts));
     }
   }
@@ -909,9 +1029,17 @@ async function searchVisualBeat(group,index,profile,settings,tools,deadline,look
   const checkArchive=index<16&&/archival|history|documentary/i.test(profile.genre??'')&&preference!=='diagram';
   const collectArchive=()=>collect('Internet Archive',preferredKind,primary,true,
     (specific,options)=>internetArchiveVisuals(primary,preferredKind,specific,tools,options));
+  // Wildlife photo beats try research-grade iNaturalist wild observations
+  // first; Wikimedia Commons (below) is only the fallback for beats
+  // iNaturalist could not cover, and every candidate passes the strict
+  // pet/fake gate in qualifies()/qualifyBeat() either way.
+  if(profile.wildlife&&preferredKind==='photo') {
+    await collect('iNaturalist','photo',primary,true,
+      (specific,options)=>inaturalist(primary,specific,tools,options),{archival:false});
+  }
   // All unique beats get an independent precise Commons search. Additional providers are
   // spent on unmatched beats and capped for long plans rather than fanned out 150 times.
-  await commonsBeat(preferredKind,primary,true);
+  if(!candidates.length)await commonsBeat(preferredKind,primary,true);
   if(!candidates.length&&alternative)await commonsBeat(preferredKind,alternative,true);
   if(!candidates.length&&checkArchive&&preferredKind==='clip')await collectArchive();
   if(!candidates.length)await commonsBeat(preference==='diagram'?'photo':secondKind,primary,true,false);
@@ -1034,7 +1162,7 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     const groups=profile.maleDeer?[]:visualBeatGroups(intent);
     return groups.length?discoverBeatVisuals(intent,settings,tools,profile,groups):discoverBroadcastVisuals(intent,settings,tools,profile);
   }
-  const [primary = profile.subject] = profile.queries;
+  const [primary = profile.wolfSubject ? 'gray wolf' : profile.subject] = profile.queries;
   const secondary = profile.queries.filter(query=>query !== primary).slice(0,6);
   const pexelsKey = settings.pexels ?? settings.pexelsKey ?? settings.pexelsApiKey;
   const pixabayKey = settings.pixabay ?? settings.pixabayKey ?? settings.pixabayApiKey;
@@ -1057,9 +1185,11 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     ...groups.flatMap((query,index)=>(index===0?formats.filter(kind=>kind==='clip'):formats).map(kind=>commonsJob(kind,query))),
   ];
   const jobs = [
+    // Wildlife photos: iNaturalist research-grade observations first, ahead
+    // of Openverse/Wikimedia Commons in the discovery order and ranking.
+    {provider:'iNaturalist',kind:'photo',query:primary,find:()=>inaturalist(primary,profile,tools,options)},
     ...[primary,...secondary.slice(0,2)].map(query =>
       ({provider:'Openverse',kind:'photo',query,find:()=>openverse(query,profile,tools,options)})),
-    {provider:'iNaturalist',kind:'photo',query:primary,find:()=>inaturalist(primary,profile,tools,options)},
     ...formats.map(kind=>({provider:'NASA Image and Video Library',kind,query:primary,
       find:()=>nasa(primary,kind,profile,tools,options)})),
     ...(pexelsKey ? formats.map(kind=>({provider:'Pexels',kind,query:primary,
@@ -1084,8 +1214,22 @@ export async function discoverUniversalVisuals(intent, settings = {}, tools) {
     }
     return results;
   };
-  const [wikimedia, independent] = await Promise.all([collectCommons(),Promise.all(jobs.map(execute))]);
-  const found=[...wikimedia,...independent];
+  // Wildlife photos: the research-grade iNaturalist job runs to completion
+  // before any Wikimedia Commons request is issued; Commons and the other
+  // catalogs then supply the fallback pool, and the qualifies() bonus ranks
+  // iNaturalist wild observations ahead of that pool in validation order.
+  let wikimedia;
+  let independent;
+  if(profile.wildlife) {
+    const inatJob=jobs.find(job=>job.provider==='iNaturalist');
+    const otherJobs=jobs.filter(job=>job!==inatJob);
+    const inatRows=inatJob?[await execute(inatJob)]:[];
+    [wikimedia,independent]=await Promise.all([collectCommons(),Promise.all(otherJobs.map(execute))]);
+    independent=[...inatRows,...independent];
+  } else {
+    [wikimedia,independent]=await Promise.all([collectCommons(),Promise.all(jobs.map(execute))]);
+  }
+  const found=profile.wildlife?[...independent,...wikimedia]:[...wikimedia,...independent];
   const photos = rank(found.filter(entry=>entry.kind==='photo').flatMap(entry=>entry.assets)).slice(0,12);
   const clips = rank(found.filter(entry=>entry.kind==='clip').flatMap(entry=>entry.assets)).slice(0,3);
   const verifyClip=async ()=>{

@@ -121,3 +121,801 @@ body {
   color: #FBBF24;
   border: 1px solid rgba(245, 158, 11, 0.3);
 }
+
+/* ---- Sitcom Studio 2.0: cast manager, AI Director, scenes, live stage ---- */
+
+.sitcom-input, .sitcom-select {
+  background: #0D0F17;
+  border: 1px solid #23293D;
+  color: #F3F4F6;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sitcom-input:focus, .sitcom-select:focus {
+  outline: none;
+  border-color: var(--studio-accent-amber);
+}
+
+.sitcom-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: #9CA3AF;
+}
+
+.sitcom-range {
+  width: 100%;
+  accent-color: var(--studio-accent-amber);
+  margin: 2px 0;
+}
+
+.sitcom-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #23293D;
+  background: #181C28;
+  color: #9CA3AF;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sitcom-chip:hover { color: #F3F4F6; border-color: #F59E0B; }
+
+.sitcom-icon-button {
+  background: #181C28;
+  border: 1px solid #23293D;
+  color: #F3F4F6;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sitcom-icon-button:hover { border-color: #F59E0B; }
+.sitcom-icon-button.danger:hover { border-color: #EF4444; color: #FCA5A5; }
+
+/* AI Director prompt bar (above the stage) */
+.sitcom-director-bar {
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 12px 14px;
+  background:
+    linear-gradient(#12151E, #12151E) padding-box,
+    linear-gradient(135deg, #F59E0B, #06B6D4) border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sitcom-director-row { display: flex; gap: 8px; align-items: center; }
+
+.sitcom-director-input {
+  flex: 1;
+  min-width: 0;
+  background: #0D0F17;
+  border: 1px solid #23293D;
+  color: #F3F4F6;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.sitcom-director-input:focus { outline: none; border-color: #F59E0B; }
+
+/* Live 16:9 stage preview */
+.sitcom-stage {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  background: #050608;
+  border: 1px solid #23293D;
+  border-radius: 10px;
+  user-select: none;
+}
+
+.stage-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+.stage-backdrop > svg, .stage-backdrop > img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+/* Cinematic camera: the whole stage world (backdrop + cast + props) is
+   reframed per dialogue beat; transform-origin tracks the active speaker. */
+.stage-camera-world {
+  position: absolute;
+  inset: 0;
+  transition: transform 0.38s cubic-bezier(0.33, 1, 0.68, 1);
+  will-change: transform;
+}
+
+.stage-shot-wide, .stage-shot-wide-establishing { transform: scale(1.02); }
+.stage-shot-medium { transform: scale(1.18); }
+.stage-shot-medium-two-shot { transform: scale(1.3); }
+.stage-shot-close-up { transform: scale(1.62); }
+.stage-shot-over-shoulder { transform: scale(1.42); }
+.stage-shot-aerial { transform: scale(1.1); }
+.stage-camera-wide-establishing { transform: scale(0.99); }
+.stage-camera-medium-two-shot { transform: scale(1.18) translate(-1%, 2%); }
+.stage-camera-dramatic-zoom { animation: sitcom-dramatic-zoom 6s ease-in-out infinite alternate; }
+.stage-camera-gabriel-duke-split { transform: scale(1.06); }
+.stage-shot-dramatic-zoom { animation: sitcom-dramatic-zoom 6s ease-in-out infinite alternate; }
+.stage-shot-gabriel-duke-split { transform: scale(1.18); }
+
+.stage-weather { position: absolute; inset: 0; pointer-events: none; }
+
+.weather-rain {
+  background: repeating-linear-gradient(105deg, transparent 0 14px, rgba(174, 194, 224, 0.35) 14px 15px, transparent 15px 28px);
+  background-size: 120px 120px;
+  animation: sitcom-weather-slide 0.5s linear infinite;
+}
+
+.weather-snow {
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.9) 1.5px, transparent 2.5px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.6) 1px, transparent 2px);
+  background-size: 54px 54px, 36px 36px;
+  animation: sitcom-weather-slide 6s linear infinite;
+}
+
+.weather-fog {
+  background: linear-gradient(180deg, rgba(203, 213, 225, 0.12), rgba(203, 213, 225, 0.42) 70%, rgba(203, 213, 225, 0.55));
+  backdrop-filter: blur(1px);
+}
+
+.weather-night { background: rgba(8, 12, 42, 0.38); }
+.weather-sunset { background: linear-gradient(180deg, rgba(251, 146, 60, 0.10), rgba(234, 88, 12, 0.28)); }
+
+@keyframes sitcom-weather-slide {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: -28px 120px, -14px 72px; }
+}
+
+.stage-prop {
+  position: absolute;
+  transform: translate(-50%, -92%);
+  cursor: grab;
+  touch-action: none;
+  text-align: center;
+  z-index: 3;
+}
+
+.stage-prop:active { cursor: grabbing; }
+
+.stage-prop-icon {
+  display: block;
+  line-height: 1;
+  filter: drop-shadow(0 4px 4px rgba(0, 0, 0, 0.45));
+}
+
+/* Full-body characters: height is set inline as a fixed 58% of the stage
+   for every character (equally proportioned, matching the render); feet
+   anchor at the placement point, and no label or debug pill rides on the
+   character — only the clean subtitle strip rides on the picture. */
+.stage-character {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  aspect-ratio: 1 / 2;
+  cursor: grab;
+  touch-action: none;
+  text-align: center;
+  z-index: 4;
+  animation: sitcom-walk-in 0.95s cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+.stage-character:active { cursor: grabbing; }
+
+/* Walk in from the nearest stage edge with stride bobbing, then settle. */
+@keyframes sitcom-walk-in {
+  0% { margin-left: calc(var(--enter-dir, -1) * 36vw); margin-top: 0; }
+  25% { margin-top: -7px; }
+  50% { margin-top: 0; }
+  75% { margin-top: -7px; }
+  100% { margin-left: 0; margin-top: 0; }
+}
+
+/* Squash-and-stretch speaking gesture on the figure itself. */
+.stage-character.speaking .stage-avatar-wrap,
+.stage-shoulder.speaking .stage-avatar-wrap {
+  animation: sitcom-squash 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes sitcom-squash {
+  from { transform: scale(1.045, 0.955); }
+  to { transform: scale(0.965, 1.045); }
+}
+
+/* Automatic horizontal flip toward the active speaker. The transform
+   transition sweeps scaleX through 0, so the turn reads as a smooth
+   conversation flip instead of an instant mirror pop. */
+.stage-character .stage-avatar-wrap > svg,
+.stage-character .stage-avatar-wrap > img,
+.stage-shoulder .stage-avatar-wrap > svg,
+.stage-shoulder .stage-avatar-wrap > img,
+.stage-sprite-figure {
+  transition: transform 0.22s ease-in-out;
+}
+.stage-character.facing-left .stage-avatar-wrap > svg,
+.stage-character.facing-left .stage-avatar-wrap > img,
+.stage-shoulder.facing-left .stage-avatar-wrap > svg,
+.stage-shoulder.facing-left .stage-avatar-wrap > img {
+  transform: scaleX(-1);
+}
+
+/* Clean TV subtitles: crisp cinema-outlined text in a soft gradient strip
+   along the very bottom edge — characters' feet stay clear of it. */
+.stage-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.42) 52%, rgba(0, 0, 0, 0.72));
+  padding: 20px 7% 8px;
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  z-index: 6;
+  pointer-events: none;
+  text-shadow: 1.5px 1.5px 0 rgba(0, 0, 0, 0.9), -1.5px 1.5px 0 rgba(0, 0, 0, 0.9), 1.5px -1.5px 0 rgba(0, 0, 0, 0.9), -1.5px -1.5px 0 rgba(0, 0, 0, 0.9), 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.stage-caption-speaker { color: #FBBF24; font-weight: 800; }
+
+/* Clean sitcom establishing location card at scene openings (mirrors the
+   burned-in card in the 1080p render): fades in over the wide shot, holds
+   ~1.5s, fades out — keyed by line index so each new scene replays it. */
+.stage-location-card {
+  position: absolute;
+  left: 3.5%;
+  bottom: 17%;
+  z-index: 6;
+  max-width: 72%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: linear-gradient(135deg, rgba(8, 10, 16, 0.82), rgba(8, 10, 16, 0.62));
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  border-left: 4px solid #FBBF24;
+  border-radius: 10px;
+  padding: 8px 14px 10px;
+  pointer-events: none;
+  animation: stage-location-card 2.4s ease forwards;
+}
+
+.stage-location-card-eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.28em;
+  color: #FBBF24;
+}
+
+.stage-location-card-name {
+  font-size: clamp(16px, 2.6vw, 26px);
+  font-weight: 900;
+  line-height: 1.12;
+  color: #FFFFFF;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.8);
+}
+
+@keyframes stage-location-card {
+  0% { opacity: 0; transform: translateY(8px); }
+  15% { opacity: 1; transform: translateY(0); }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* No debug pill overlay on the stage and no watermark badge — only the
+   clean subtitle strip rides on the picture (clean TV frame). */
+
+/* Show format pills + portrait (9:16) stage */
+.format-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #23293D;
+  background: #181C28;
+  color: #9CA3AF;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.format-pill:hover { color: #F3F4F6; border-color: #F59E0B; }
+.format-pill.selected { background: linear-gradient(135deg, #F59E0B, #D97706); border-color: #F59E0B; color: #111827; }
+
+.sitcom-stage.portrait {
+  aspect-ratio: 9 / 16;
+  width: min(100%, 430px);
+  margin: 0 auto;
+}
+
+.sitcom-stage.portrait .stage-caption { font-size: 15px; font-weight: 700; }
+.sitcom-stage.portrait .stage-avatar { width: 54px; height: 54px; }
+
+/* Uploaded character sprites + floating shoulder angels */
+.stage-sprite-img {
+  height: 100%;
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+  filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.55));
+}
+
+.stage-character.speaking .stage-sprite-img { filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.9)) drop-shadow(0 6px 6px rgba(0, 0, 0, 0.55)); }
+
+/* Gabriel/Duke pop in elastically beside Noah's shoulders (height set
+   inline), then hover with a gentle float. */
+.stage-shoulder {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  aspect-ratio: 1 / 2;
+  text-align: center;
+  z-index: 5;
+  pointer-events: none;
+  animation: sitcom-shoulder-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both, sitcom-shoulder-float 2.2s ease-in-out infinite alternate;
+}
+
+@keyframes sitcom-shoulder-pop {
+  from { transform: translate(-50%, -100%) scale(0.01); }
+  to { transform: translate(-50%, -100%) scale(1); }
+}
+
+@keyframes sitcom-shoulder-float {
+  from { margin-top: 0; }
+  to { margin-top: -5px; }
+}
+
+/* Animated custom sprites: idle sway (margin-based so it never fights the
+   inline lip-driven transform); speaking squash/bob comes from the inline
+   lip-amplitude transform on .stage-sprite-figure plus the wrap squash. */
+.stage-sprite-figure {
+  animation: sitcom-sprite-sway 2.8s ease-in-out infinite alternate;
+}
+
+@keyframes sitcom-sprite-sway {
+  from { margin-left: 0; }
+  to { margin-left: 2px; }
+}
+
+/* Cast manager cards */
+.cast-card {
+  background: #181C28;
+  border: 1px solid #23293D;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cast-card.editing { border-color: #F59E0B; }
+.cast-card.drag-over { border-color: #06B6D4; background: #10222B; outline: 2px dashed rgba(6, 182, 212, 0.6); outline-offset: -4px; }
+
+.cast-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 14px;
+  color: #111827;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+}
+
+.cast-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cast-swatch.selected { border-color: #F3F4F6; }
+
+/* ---- Multi-show universe: show switcher bar + season vault ---- */
+.show-switcher-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #10131C;
+  border-bottom: 1px solid #23293D;
+}
+.show-switcher-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #FBBF24;
+}
+.show-switcher-select { width: 200px; flex: none; }
+.show-switcher-name { width: 170px; flex: none; }
+.show-switcher-new { width: 230px; flex: none; }
+.show-switcher-season { width: 110px; flex: none; }
+.show-switcher-episode { width: 220px; flex: none; }
+.show-switcher-meta { font-size: 11px; color: #9CA3AF; }
+
+.season-vault-list {
+  background: #181C28;
+  border: 1px solid #23293D;
+  border-radius: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.season-vault-season { border: 1px solid #23293D; border-radius: 7px; background: #12151E; }
+.season-vault-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: none;
+  border: none;
+  color: #F3F4F6;
+  font-weight: 800;
+  font-size: 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+  text-align: left;
+}
+.season-vault-header:hover { color: #FBBF24; }
+.season-vault-episode {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: #D1D5DB;
+  cursor: pointer;
+  border-top: 1px solid #1B2030;
+}
+.season-vault-episode:hover { background: #1A1F2E; }
+.season-vault-episode.active { background: #261E14; color: #FBBF24; font-weight: 700; }
+
+/* ---- Scale systems: atlas, expressions, lip-sync, split screen ---- */
+.atlas-panel {
+  background: #181C28;
+  border: 1px solid #23293D;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.expression-selected {
+  background: linear-gradient(135deg, #F59E0B, #D97706) !important;
+  border-color: #F59E0B !important;
+  color: #111827 !important;
+  font-weight: 800;
+}
+
+.stage-camera-wide-establishing { transform: scale(0.99); }
+.stage-camera-medium-two-shot { transform: scale(1.18) translate(-1%, 2%); }
+.stage-camera-dramatic-zoom { animation: sitcom-dramatic-zoom 6s ease-in-out infinite alternate; }
+.stage-camera-gabriel-duke-split { transform: scale(1.06); }
+
+@keyframes sitcom-dramatic-zoom {
+  from { transform: scale(1.32) translate(-2%, 2%); }
+  to { transform: scale(1.92) translate(-5%, 4%); }
+}
+
+.time-day { background: transparent; }
+.time-sunset { background: linear-gradient(180deg, rgba(251, 146, 60, 0.12), rgba(234, 88, 12, 0.30)); }
+.time-night { background: rgba(6, 10, 38, 0.42); }
+.time-neon {
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.20), rgba(6, 182, 212, 0.20) 60%, rgba(245, 158, 11, 0.12));
+  backdrop-filter: saturate(1.7) contrast(1.08);
+}
+
+.stage-avatar-wrap {
+  position: relative;
+  display: block;
+  height: 100%;
+  line-height: 0;
+  transform-origin: 50% 100%;
+}
+.stage-character.speaking .stage-avatar-wrap,
+.stage-shoulder.speaking .stage-avatar-wrap {
+  transform: translateY(calc(var(--lip, 0) * -3px));
+}
+
+.stage-expression-badge {
+  position: absolute;
+  top: -5px;
+  right: -9px;
+  font-size: 15px;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 2;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7));
+}
+
+.stage-split-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, #FACC15, #F59E0B 45%, #F97316);
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.75);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.stage-split-vs {
+  position: absolute;
+  left: 50%;
+  top: 10%;
+  transform: translateX(-50%);
+  z-index: 6;
+  background: rgba(5, 6, 8, 0.82);
+  border: 1px solid #F59E0B;
+  border-radius: 999px;
+  padding: 4px 16px;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #FBBF24;
+  pointer-events: none;
+}
+
+.stage-shoulder.split-large { z-index: 6; }
+
+/* ---- Soundboard, mixer & Shorts slicer ---- */
+.sfx-panel, .shorts-panel {
+  background: #181C28;
+  border: 1px solid #23293D;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sfx-grid { display: flex; flex-direction: column; gap: 6px; }
+
+.sfx-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: #12151E;
+  border: 1px solid #23293D;
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+
+.sfx-item-label { font-size: 12px; font-weight: 600; color: #F3F4F6; }
+
+.short-card {
+  background: #12151E;
+  border: 1px solid #23293D;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.short-script-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: monospace;
+  font-size: 10px;
+  background: #0D0F17;
+  border: 1px solid #23293D;
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 170px;
+  overflow: auto;
+  color: #F3F4F6;
+  margin: 6px 0 0;
+}
+
+/* ---- Minimalist 4-button studio + Advanced Studio Drawer ------------------
+   Default view: slim header, one large centered 16:9 stage and ONLY four
+   big primary actions. Everything else (cast, voices, seasons, soundboard,
+   script tabs, audit log) lives in the collapsible drawer below, closed by
+   default; inside the drawer the old three-column dock layout returns. */
+.studio-obsidian-container.minimalist-studio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: none;
+  grid-template-rows: none;
+}
+
+.minimalist-header { flex: none; gap: 12px; flex-wrap: wrap; }
+.minimalist-title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.minimalist-logo {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: linear-gradient(135deg, #F59E0B, #06B6D4);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.minimalist-show { font-size: 13px; font-weight: 700; }
+.minimalist-header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.advanced-drawer-toggle { padding: 8px 14px; font-size: 12px; font-weight: 700; }
+
+/* AI Supervisor HUD: live watchdog badge + Auto-Fix / Instant Edit command
+   bar + Undo Last Fix, riding in the top header. */
+.ai-supervisor-hud { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ai-supervisor-badge {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: 0.02em;
+  color: #A7F3D0; background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.45);
+}
+.ai-supervisor-dot { width: 8px; height: 8px; border-radius: 50%; background: #34D399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.9); flex: none; }
+.ai-supervisor-count { color: #6EE7B7; font-weight: 700; }
+.ai-supervisor-command { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ai-supervisor-input { width: min(340px, 52vw); font-size: 12px; padding: 7px 10px; }
+.ai-supervisor-message { flex: 1 1 100%; font-size: 12px; color: #FDE68A; }
+
+.minimal-stage-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 24px 28px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(245, 158, 11, 0.08), transparent 55%),
+    radial-gradient(circle at 85% 100%, rgba(6, 182, 212, 0.07), transparent 50%),
+    #0D0F17;
+}
+.minimal-stage-area .sitcom-stage { width: min(1120px, 100%); flex: none; }
+.minimal-stage-area .sitcom-stage.portrait { width: min(430px, 100%); }
+
+.primary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(250px, 360px));
+  gap: 16px;
+  justify-content: center;
+  width: min(1120px, 100%);
+}
+.primary-action-button {
+  min-height: 68px;
+  padding: 18px 22px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #111827;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+.primary-action-button:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.08); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.4); }
+.primary-action-button:active:not(:disabled) { transform: translateY(0); }
+.primary-action-button:disabled { opacity: 0.55; cursor: wait; }
+.primary-action-1 { background: linear-gradient(135deg, #FBBF24, #F59E0B 55%, #D97706); }
+.primary-action-2 { background: linear-gradient(135deg, #67E8F9, #06B6D4 55%, #0891B2); color: #06202B; }
+.primary-action-3 { background: linear-gradient(135deg, #C4B5FD, #8B5CF6 55%, #7C3AED); color: #FFFFFF; }
+.primary-action-4 { background: linear-gradient(135deg, #6EE7B7, #10B981 55%, #059669); color: #052E22; }
+
+/* Big readable action buttons: Paint All Scenes, Apply Script, Render 1080p
+   MP4, Download MP4, Export Best 30s Short and Save Thumbnail. Paired with
+   .studio-button / .studio-button-cyan for the high-contrast gradients, this
+   keeps them large (>=14px), bold and easy to hit in the main action area. */
+.big-action-button {
+  font-size: 16px;
+  font-weight: 800;
+  padding: 14px 22px;
+  min-height: 52px;
+  letter-spacing: 0.01em;
+  border-radius: 10px;
+}
+.big-action-button:disabled { opacity: 0.55; cursor: wait; }
+
+.custom-idea-row { display: flex; gap: 10px; width: min(1120px, 100%); }
+.custom-idea-row .sitcom-director-input { flex: 1; min-width: 0; }
+.minimal-status { font-size: 13px; color: #9CA3AF; text-align: center; max-width: 1120px; }
+.minimal-status-ok { color: #34D399; }
+.minimal-status a { color: #FBBF24; font-weight: 700; }
+
+/* Render Mode toggle (Google AI Motion vs Fast 2D Stage) */
+.render-mode-toggle {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  width: min(1120px, 100%);
+}
+.render-mode-label { font-size: 13px; font-weight: 800; letter-spacing: 0.04em; color: #FBBF24; text-transform: uppercase; }
+.render-mode-button {
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid #23293D;
+  background: #181C28;
+  color: #9CA3AF;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.render-mode-button:hover { color: #F3F4F6; border-color: #F59E0B; }
+.render-mode-button.selected {
+  background: linear-gradient(135deg, #F59E0B, #D97706);
+  border-color: #F59E0B;
+  color: #111827;
+  box-shadow: 0 6px 18px rgba(245, 158, 11, 0.35);
+}
+.render-mode-button.selected[aria-pressed="true"] { filter: brightness(1.05); }
+.render-mode-note { font-size: 12px; color: #9CA3AF; text-align: center; max-width: 1120px; line-height: 1.45; }
+
+.advanced-studio-drawer {
+  flex: none;
+  height: min(64vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: #0B0E15;
+  border-top: 2px solid #F59E0B;
+  min-height: 0;
+}
+.advanced-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: #12151E;
+  border-bottom: 1px solid #23293D;
+  font-size: 12px;
+  color: #9CA3AF;
+  flex: none;
+}
+.advanced-drawer-head strong { color: #FBBF24; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; }
+.advanced-studio-drawer .show-switcher-bar { flex: none; }
+.advanced-drawer-grid {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr) 320px;
+  flex: 1;
+  min-height: 0;
+}
+.advanced-drawer-grid > aside,
+.advanced-drawer-grid > main { min-height: 0; }
+
+@media (max-width: 1100px) {
+  .advanced-drawer-grid { grid-template-columns: 1fr; overflow-y: auto; }
+  .advanced-drawer-grid > aside,
+  .advanced-drawer-grid > main { overflow-y: visible; }
+  .advanced-studio-drawer { height: min(75vh, 900px); }
+}
+@media (max-width: 720px) {
+  .primary-actions { grid-template-columns: 1fr; }
+  .minimal-stage-area { padding: 16px; }
+  .custom-idea-row { flex-direction: column; }
+}
+

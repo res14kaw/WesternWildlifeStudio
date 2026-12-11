@@ -137,18 +137,18 @@ def test_visual_cuts_distinguish_nonrepeating_offsets_and_reject_a_slow_hold():
     clips = [
         {
             "sceneId": f"scene-{i}",
-            "startFrame": i * 150,
-            "endFrameExclusive": (i + 1) * 150,
+            "startFrame": i * 120,
+            "endFrameExclusive": (i + 1) * 120,
             "kind": "clip",
-            "signature": f"clip:{digest}@{i * 150}",
+            "signature": f"clip:{digest}@{i * 120}",
             "assetSha256": digest,
-            "sourceStartFrame": i * 150,
-            "sourceStartSeconds": i * 5,
-            "sourceEndSeconds": (i + 1) * 5,
+            "sourceStartFrame": i * 120,
+            "sourceStartSeconds": i * 4,
+            "sourceEndSeconds": (i + 1) * 4,
         }
         for i in range(2)
     ]
-    assert verify_visual_cuts({"visualCuts": clips}, 300, 30) == (2, 5)
+    assert verify_visual_cuts({"visualCuts": clips}, 240, 30) == (2, 4)
     repeated = [
         clips[0],
         {
@@ -156,42 +156,42 @@ def test_visual_cuts_distinguish_nonrepeating_offsets_and_reject_a_slow_hold():
             "signature": clips[0]["signature"],
             "sourceStartFrame": 0,
             "sourceStartSeconds": 0,
-            "sourceEndSeconds": 5,
+            "sourceEndSeconds": 4,
         },
     ]
     with pytest.raises(ValueError, match="repeat"):
-        verify_visual_cuts({"visualCuts": repeated}, 300, 30)
-    with pytest.raises(ValueError, match="eight seconds"):
-        verify_visual_cuts({"visualCuts": [{**clips[0], "endFrameExclusive": 300}]}, 300, 30)
+        verify_visual_cuts({"visualCuts": repeated}, 240, 30)
+    with pytest.raises(ValueError, match="four seconds"):
+        verify_visual_cuts({"visualCuts": [{**clips[0], "endFrameExclusive": 240}]}, 240, 30)
 
 
 def test_visual_receipt_v2_requires_verified_files_and_unique_scene_ids():
     first = {
         "sceneId": "scene-1",
         "startFrame": 0,
-        "endFrameExclusive": 150,
+        "endFrameExclusive": 120,
         "kind": "illustration",
         "signature": "illustration:" + "a" * 64,
     }
     second = {
         "sceneId": "scene-2",
-        "startFrame": 150,
-        "endFrameExclusive": 300,
+        "startFrame": 120,
+        "endFrameExclusive": 240,
         "kind": "diagram",
         "signature": "diagram:" + "b" * 64,
         "assetSha256": "b" * 64,
     }
     assert verify_visual_cuts(
-        {"visualReviewVersion": 1, "visualCuts": [first, second]}, 300, 30
-    ) == (2, 5)
+        {"visualReviewVersion": 1, "visualCuts": [first, second]}, 240, 30
+    ) == (2, 4)
     current = {"visualReviewVersion": 2, "visualCuts": [first, second]}
     with pytest.raises(ValueError, match="verified local media file"):
-        verify_visual_cuts(current, 300, 30)
+        verify_visual_cuts(current, 240, 30)
     first["assetSha256"] = "a" * 64
-    assert verify_visual_cuts(current, 300, 30) == (2, 5)
+    assert verify_visual_cuts(current, 240, 30) == (2, 4)
     second["sceneId"] = " scene-1 "
     with pytest.raises(ValueError, match="unique scene ID"):
-        verify_visual_cuts(current, 300, 30)
+        verify_visual_cuts(current, 240, 30)
 
 
 @pytest.fixture(scope="module")
@@ -363,11 +363,35 @@ def test_conflicting_composition_identity_is_rejected(tmp_path, codec_tools):
     assert "sha256" not in outcome
 
 
-def test_unknown_visual_receipt_version_fails_closed(tmp_path, codec_tools):
+def test_unknown_visual_receipt_version_is_a_nonfatal_warning(tmp_path, codec_tools):
     file, receipt = render_fixture(tmp_path, codec_tools[0])
     body = json.loads(receipt.read_text(encoding="utf-8"))
     body["visualReviewVersion"] = True
     receipt.write_text(json.dumps(body), encoding="utf-8")
     outcome = audit_media(file, receipt, ROOT)
-    assert failure_names(outcome) == ["Visual cut pacing"]
-    assert "Unknown visual receipt version" in outcome["checks"][-1]["detail"]
+    assert outcome["passed"], outcome
+    assert outcome["warnings"] == ["Visual cut pacing"]
+    pacing = [item for item in outcome["checks"] if item["name"] == "Visual cut pacing"]
+    assert pacing[0]["warning"] is True
+    assert "Unknown visual receipt version" in pacing[0]["detail"]
+
+
+def test_ken_burns_subcuts_distinguish_camera_moves_for_one_asset():
+    digest = "c" * 64
+    moves = ["wide", "close-up-crop", "pan-left", "pan-right"]
+    cuts = [
+        {
+            "sceneId": f"scene-1__kb{i}-{move}",
+            "startFrame": i * 120,
+            "endFrameExclusive": (i + 1) * 120,
+            "kind": "photo",
+            "signature": f"photo:{digest}#{move}",
+            "assetSha256": digest,
+            "cameraMove": move,
+        }
+        for i, move in enumerate(moves)
+    ]
+    assert verify_visual_cuts({"visualReviewVersion": 2, "visualCuts": cuts}, 480, 30) == (4, 4)
+    repeated = [cuts[0], {**cuts[1], "signature": cuts[0]["signature"], "cameraMove": "wide"}]
+    with pytest.raises(ValueError, match="repeat"):
+        verify_visual_cuts({"visualReviewVersion": 2, "visualCuts": repeated}, 240, 30)

@@ -1,0 +1,106 @@
+{
+  "engineChain": [
+    "edge-tts",
+    "windows-sapi",
+    "kokoro"
+  ],
+  "cast": [
+    {
+      "id": "NOAH",
+      "name": "Noah",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-US-ChristopherNeural",
+      "sapiVoices": [
+        "Christopher",
+        "Guy",
+        "Eric",
+        "David",
+        "Mark"
+      ],
+      "sapiVoice": "Christopher",
+      "kokoroVoice": "am_adam",
+      "speed": 15,
+      "pitch": 1.12
+    },
+    {
+      "id": "GRACE",
+      "name": "Grace",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-US-AriaNeural",
+      "sapiVoices": [
+        "Aria",
+        "Jenny",
+        "Sara",
+        "Zira"
+      ],
+      "sapiVoice": "Aria",
+      "kokoroVoice": "af_sarah",
+      "speed": 15,
+      "pitch": 1.12
+    },
+    {
+      "id": "CALEB",
+      "name": "Caleb",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-US-GuyNeural",
+      "sapiVoices": [
+        "Guy",
+        "Christopher",
+        "Eric",
+        "David"
+      ],
+      "sapiVoice": "Guy",
+      "kokoroVoice": "am_michael",
+      "speed": 15,
+      "pitch": 1.12
+    },
+    {
+      "id": "GABRIEL",
+      "name": "Gabriel",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-GB-SoniaNeural",
+      "sapiVoices": [
+        "Sonia",
+        "Aria",
+        "Jenny",
+        "Libby"
+      ],
+      "sapiVoice": "Sonia",
+      "kokoroVoice": "bf_emma",
+      "speed": 15,
+      "pitch": 1.12
+    },
+    {
+      "id": "DUKE",
+      "name": "Duke",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-GB-RyanNeural",
+      "sapiVoices": [
+        "Ryan",
+        "Daniel",
+        "George",
+        "David"
+      ],
+      "sapiVoice": "Ryan",
+      "kokoroVoice": "am_fenrir",
+      "speed": 5,
+      "pitch": 0.85
+    },
+    {
+      "id": "PASTORMIKE",
+      "name": "Pastor Mike",
+      "canonStatus": "CANON",
+      "edgeVoice": "en-US-BrianNeural",
+      "sapiVoices": [
+        "Brian",
+        "David",
+        "Mark",
+        "Daniel"
+      ],
+      "sapiVoice": "Brian",
+      "kokoroVoice": "am_eric",
+      "speed": 0,
+      "pitch": 1
+    }
+  ]
+}

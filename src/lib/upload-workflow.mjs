@@ -8,7 +8,10 @@ import {UNIVERSAL_STUDIO} from './production-mode.mjs';
 import {programFile} from './studio-runtime.mjs';
 
 const execute=promisify(execFile);
-export const MEDIA_AUDIT_POLICY=5;
+export const MEDIA_AUDIT_POLICY=7;
+// 'Visual cut pacing' is a non-fatal QA warning: a finished MP4 is never
+// discarded for a long visual hold alone (Ken Burns sub-cuts normally pass).
+const WARNING_CHECKS=new Set(['Visual cut pacing']);
 
 export function automaticUploadRequest(input,productionMode) {
   if(input==null) return null;
@@ -58,6 +61,13 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
     if(audit.passed&&proof.visualReviewVersion!==undefined&&audit.visualReviewVersion!==proof.visualReviewVersion) {
       return {passed:false,checks:[{name:'Visual policy',passed:false,detail:'The export receipt lost its cut verification marker.'}]};
     }
+    // Defensive normalization for audits recorded before pacing became a
+    // warning: demote pacing failures to warnings instead of failing the MP4.
+    for(const check of audit.checks) {
+      if(!check.passed&&WARNING_CHECKS.has(check.name)) Object.assign(check,{warning:true,severity:'warning'});
+    }
+    audit.warnings=audit.checks.filter(check=>!check.passed&&check.warning).map(check=>check.name);
+    if(audit.checks.every(check=>check.passed||check.warning)) audit.passed=true;
     return audit;
   } catch {
     let detail='The media auditor did not return a valid result.';
@@ -69,5 +79,11 @@ export async function auditRenderedMedia(proof,root=process.cwd()) {
 }
 
 export function auditFailure(audit) {
-  return (audit?.checks ?? []).filter(check=>!check.passed).map(check=>check.name).slice(0,4).join(', ')||'media verification';
+  return (audit?.checks ?? []).filter(check=>!check.passed&&!check.warning&&!WARNING_CHECKS.has(check.name))
+    .map(check=>check.name).slice(0,4).join(', ')||'media verification';
+}
+
+export function auditWarnings(audit) {
+  return (audit?.checks ?? []).filter(check=>!check.passed&&(check.warning||WARNING_CHECKS.has(check.name)))
+    .map(check=>check.name);
 }

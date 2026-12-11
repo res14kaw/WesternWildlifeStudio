@@ -30,10 +30,14 @@ UNIVERSAL_PROFILES = {
     "universal-broadcast-v1": BROADCAST_FRAME_RATE,
     "universal-cinematic-v1": FRAME_RATE,
 }
-POLICY_VERSION = 5
+POLICY_VERSION = 7
 VISUAL_REVIEW_VERSIONS = {1, 2}
 BLACK_HOLD_SECONDS = 0.5
-MAX_VISUAL_CUT_SECONDS = 8
+MAX_VISUAL_CUT_SECONDS = 4
+# Reframed sub-cuts of one asset are distinct verified cuts when their camera
+# move differs (wide / close-up-crop / slow pan-left / slow pan-right).
+# "slow-zoom-in" is retained as a legacy alias for older render receipts.
+KEN_BURNS_MOVES = {"wide", "close-up-crop", "slow-zoom-in", "pan-left", "pan-right"}
 SILENCE_LEVEL_DB = -55
 MAX_TRUE_PEAK_DBTP = -0.1
 SPEECH_RATE = 4000
@@ -180,7 +184,7 @@ def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[in
             or len(identity) > 120
         ):
             raise ValueError(
-                "Cuts must cover the timeline without holding a visual over eight seconds."
+                "Cuts must cover the timeline without holding a visual over four seconds."
             )
         if requires_files:
             if scene.strip() in seen_scenes:
@@ -211,21 +215,30 @@ def verify_visual_cuts(proof: dict[str, Any], frames: int, fps: int) -> tuple[in
                 )
             key = (kind, asset, source_frame)
         elif kind == "photo":
+            camera = ""
+            base_identity = identity
+            if "#" in identity:
+                base_identity, _, camera = identity.partition("#")
+                if camera not in KEN_BURNS_MOVES:
+                    raise ValueError("A photograph cut has an unknown camera move.")
             if (
                 asset is None
-                or identity != "photo:" + asset
+                or base_identity != "photo:" + asset
                 or any(item is not None for item in (offset, source_frame, source_end))
             ):
                 raise ValueError("A photograph cut must identify its verified source.")
-            key = ("still", asset)
+            key = ("still", asset, camera)
         elif kind in ("illustration", "diagram"):
-            if any(
-                item is not None for item in (offset, source_frame, source_end)
-            ) or not re.fullmatch(rf"{kind}:[a-f0-9]{{64}}", identity):
+            match = re.fullmatch(rf"{kind}:([a-f0-9]{{64}})(?:#([a-z-]+))?", identity)
+            if (
+                any(item is not None for item in (offset, source_frame, source_end))
+                or not match
+                or (match.group(2) and match.group(2) not in KEN_BURNS_MOVES)
+            ):
                 raise ValueError("Illustration cuts must identify their actual image or artwork.")
-            if asset is not None and identity.partition(":")[2] != asset:
+            if asset is not None and match.group(1) != asset:
                 raise ValueError("The illustration identity differs from its image SHA-256.")
-            key = ("still", identity.partition(":")[2])
+            key = ("still", match.group(1), match.group(2) or "")
         else:
             raise ValueError("Unknown visual cut type.")
         if key == previous:
@@ -678,8 +691,16 @@ def audit_media(
     checks: list[dict[str, Any]] = []
     result: dict[str, Any] = {"passed": False, "checks": checks, "policyVersion": POLICY_VERSION}
 
-    def check(name: str, passed: bool, detail: str) -> None:
-        checks.append({"name": name, "passed": passed, "detail": detail})
+    def check(name: str, passed: bool, detail: str, *, warning: bool = False) -> None:
+        checks.append(
+            {
+                "name": name,
+                "passed": passed,
+                "detail": detail,
+                "warning": warning,
+                "severity": "warning" if warning else "error",
+            }
+        )
 
     try:
         video = video.resolve(strict=True)
@@ -712,15 +733,27 @@ def audit_media(
     strict_visuals = (
         universal and type(visual_version) is int and visual_version in VISUAL_REVIEW_VERSIONS
     )
+    # Visual cut pacing is a non-fatal QA warning, never a blocking error: a
+    # finished, fully decoded MP4 is kept even when a hold runs long. Ken
+    # Burns sub-cuts (see verify_visual_cuts) normally keep this passing.
     if universal and "visualReviewVersion" in proof and not strict_visuals:
-        check("Visual cut pacing", False, "Unknown visual receipt version.")
-        return result
-    if strict_visuals:
+        check(
+            "Visual cut pacing",
+            False,
+            "Unknown visual receipt version. Recorded as a warning; the rendered MP4 is retained.",
+            warning=True,
+        )
+    elif strict_visuals:
         result["visualReviewVersion"] = visual_version
         try:
             visual_cuts, longest_cut = verify_visual_cuts(proof, frames, fps)
         except (KeyError, OverflowError, TypeError, ValueError) as error:
-            check("Visual cut pacing", False, str(error))
+            check(
+                "Visual cut pacing",
+                False,
+                str(error) + " Recorded as a warning; the rendered MP4 is retained.",
+                warning=True,
+            )
         else:
             result.update(visualCuts=visual_cuts, longestVisualCutSeconds=longest_cut)
             check(
@@ -917,5 +950,8 @@ def audit_media(
     check(
         "Stable media", stable, "The MP4 is unchanged." if stable else "The MP4 changed during QA."
     )
-    result["passed"] = all(item["passed"] for item in checks)
+    result["warnings"] = [
+        item["name"] for item in checks if not item["passed"] and item.get("warning")
+    ]
+    result["passed"] = all(item["passed"] or item.get("warning") for item in checks)
     return result

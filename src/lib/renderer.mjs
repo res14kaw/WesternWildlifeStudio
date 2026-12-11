@@ -8,7 +8,7 @@ import path from 'node:path';
 import {balanceProgram,binaries,mediaReceipt,mux,probe,run} from './media.mjs';
 import {projectSubject,verifiedSubject} from './wildlife.mjs';
 import {framesPerSecond,sceneWindow,STUDIO_FPS,VISUAL_LOOP_SECONDS} from './scene-timing.mjs';
-import {broadcastVisualShots,localVisualPath,shotLabel} from '../video/subject-media.mjs';
+import {broadcastVisualShots,kenBurnsSegments,localVisualPath,shotLabel} from '../video/subject-media.mjs';
 import {broadcastRenderChunks,broadcastSceneSpans} from '../video/broadcast-scenes.mjs';
 import {withDesktopRenderMedia} from './desktop-render-media.mjs';
 import {bundleDigest,fileDigest,openRenderCheckpoints,renderFingerprint} from './render-checkpoints.mjs';
@@ -45,7 +45,7 @@ export function chromePath() {
   ].find(candidate=>candidate&&existsSync(candidate));
 }
 
-async function serveBundle() {
+export async function serveBundle() {
   const compiled=process.env.WWS_REMOTION_BUNDLE||path.join(appRoot,'dist-desktop','render-bundle');
   if(desktopApp&&existsSync(path.join(compiled,'index.html'))) return compiled;
   bundlePromise??=import('@remotion/bundler').then(({bundle})=>bundle({entryPoint:path.join(appRoot,'src/video/index.jsx'),
@@ -72,7 +72,7 @@ function renderingProps(project) {
     return {timeline,brandStyle:project.brandStyle};
   }
   const {species,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
-    watermark,coverTitle,coverSide,frameRate}=project;
+    watermark,coverTitle,coverSide,frameRate,fieldGuide,listeningCue,onScreenCue,overlayText,hook,narrationScript}=project;
   const requiresSubjectVisuals=productionMode==='universal_studio'&&project.requiresSubjectVisuals===true;
   const subject=project.subject?verifiedSubject(project,project.assets):undefined;
   const toPublic=({path:_discard,cachePath:_cachePath, ...record})=>({
@@ -92,9 +92,11 @@ function renderingProps(project) {
   }:generatedPlan;
   const generated=boundPlan?{generatedPlan:boundPlan,generatedAudio}:{};
   return {brandStyle:project.brandStyle,project:{species,subject,setting,format,durationSeconds,title,chapters,location,vibe,season,trend,productionMode,
-    watermark,coverTitle,coverSide,...(productionMode==='universal_studio'&&frameRate?{frameRate}:{}),
+    watermark,coverTitle,coverSide,fieldGuide:fieldGuide??project.assets.fieldGuide,listeningCue,onScreenCue,overlayText,hook,narrationScript,
+    ...(productionMode==='universal_studio'&&frameRate?{frameRate}:{}),
     ...(requiresSubjectVisuals?{requiresSubjectVisuals}:{})},
     assets:{photos,clips,call,ambience,waveform:project.assets.waveform,fieldShort:project.assets.fieldShort,
+      fieldGuide:project.assets.fieldGuide,fieldGuideAudio:project.assets.fieldGuideAudio,
       synchronizedField:project.assets.synchronizedField,...generated}};
 }
 
@@ -503,14 +505,36 @@ async function renderBroadcast(project,work,emit,register,signal) {
   },signal);
   const plan=props.assets.generatedPlan;
   const spans=broadcastSceneSpans(plan.scenes,props.assets.generatedAudio?.sceneTimings,frameCount);
-  const visualCuts=spans.map(({start,end,scene})=>{
+  // Expand every scene span into reframed sub-cuts of at most four seconds
+  // (wide, close-up-crop, slow pan-left, slow pan-right, cycling). Videos built from only
+  // 1–3 visual assets therefore still generate a verified multi-cut timeline:
+  // each segment gets a unique scene id and a move-qualified signature, and
+  // clip segments advance their source window so no two neighbours repeat.
+  const visualCuts=spans.flatMap(({start,end,scene})=>{
     const shot=scene.subjectVisual;
     const assetSha256=shot.asset.sha256;
-    const sourceFrame=shot.clip?Math.round(shot.sourceStartSeconds*fps):null;
-    return {sceneId:scene.sceneId,startFrame:start,endFrameExclusive:end,kind:shot.kind,
-      signature:shot.kind+':'+assetSha256+(shot.clip?'@'+sourceFrame:''),assetSha256,
-      sourceStartFrame:sourceFrame,sourceStartSeconds:shot.sourceStartSeconds??null,sourceEndSeconds:shot.sourceEndSeconds??null,
-      label:shotLabel(shot),calloutBadge:scene.calloutBadge??null};
+    const segments=kenBurnsSegments(start,end,fps);
+    const playbackRate=Number(shot.playbackRate)>0?Number(shot.playbackRate):1;
+    const baseSourceSeconds=shot.clip?Number(shot.sourceStartSeconds)||0:null;
+    return segments.map((segment,segmentIndex)=>{
+      const move=segment.move;
+      const qualified=segments.length>1;
+      let sourceFrame=null,sourceStartSeconds=null,sourceEndSeconds=null,signature;
+      if(shot.clip) {
+        const advance=(segment.startFrame-start)/fps*playbackRate;
+        sourceStartSeconds=baseSourceSeconds+advance;
+        sourceEndSeconds=sourceStartSeconds+(segment.endFrameExclusive-segment.startFrame)/fps*playbackRate;
+        sourceFrame=Math.round(sourceStartSeconds*fps);
+        signature=shot.kind+':'+assetSha256+'@'+sourceFrame;
+      } else {
+        signature=shot.kind+':'+assetSha256+(qualified?'#'+move:'');
+      }
+      return {sceneId:qualified?scene.sceneId+'__kb'+segmentIndex+'-'+move:scene.sceneId,
+        startFrame:segment.startFrame,endFrameExclusive:segment.endFrameExclusive,kind:shot.kind,
+        signature,assetSha256,cameraMove:move,kenBurnsSegment:segmentIndex,kenBurnsSegments:segments.length,
+        sourceStartFrame:sourceFrame,sourceStartSeconds,sourceEndSeconds,
+        label:shotLabel(shot),calloutBadge:scene.calloutBadge??null};
+    });
   });
   return {output,chunks,plan,visualCuts,checkpoint};
 }

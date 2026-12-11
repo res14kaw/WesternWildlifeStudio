@@ -290,13 +290,15 @@ test('the guided format choice controls defaults, chapters and duration validati
   const full=await resolvePrompt('Coyote', 'long');
   assert.equal(full.format,'long');
   assert.equal(full.durationSeconds,900);
-  assert.equal(full.chapters.length,3);
+  assert.ok(full.chapters.length>=3);
+  assert.match(full.title,/Listen for the/);
   const short=await resolvePrompt('Cinematic Coyote', 'short');
   assert.equal(short.format,'short');
   assert.equal(short.durationSeconds,42);
-  assert.deepEqual(short.chapters,[]);
+  assert.ok(short.chapters.length>=3);
+  assert.equal(short.chapters[0].seconds,0);
   assert.throws(()=>parsePrompt('Coyote for 15 minutes','short'),/30 to 58 seconds/);
-  assert.throws(()=>parsePrompt('Coyote for 42 seconds','long'),/10 to 20 minutes/);
+  assert.throws(()=>parsePrompt('Coyote for 42 seconds','long'),/8 to 20 minutes/);
   assert.throws(()=>parsePrompt('Coyote','vertical'),/Choose From prompt/);
 });
 
@@ -321,7 +323,7 @@ test('plain eagle and open bird briefs get accurate species labels instead of ge
   assert.equal(baby.kind,'topic');
   const recorded={label:'Infant gabbling',audioRole:'featured',credit:'Recordist',license:'Public domain',source:'https://example.com/recording'};
   const seo=seoFor(baby,{photos:[],ambience:recorded});
-  assert.match(seo.title,/Real Recorded Sound/);
+  assert.match(seo.title,/Listen for the Coo/);
   assert.match(seo.description,/Featured sound\nRecordist/);
   assert.doesNotMatch(seo.description,/Ambience\nRecordist/);
 });

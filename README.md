@@ -30,6 +30,18 @@ Universal Studio defaults to a two-minute landscape export at 1080p30 when you o
 
 The studio verifies commercial reuse terms, media and source credits before using assets. In Auto, prompts such as **Create a 42-second Coyote Short in California** use the wildlife pipeline. A named wildlife Short or a brief asking for recorded animal calls requires a matching recording. The app pauses if it cannot verify one. Wildlife videos may pair visuals with a separately sourced recording. General prompts use a separate visual and sound search. Illustrative imagery is labeled. Review the final picture and sound before release.
 
+## THE GOOD SIDE — one-command CREATE EPISODE
+
+Type `CREATE EPISODE: The Good Side — Episode <N> — <Premise>` in the Studio Director input, or run it headless:
+
+```powershell
+npm.cmd run create-episode -- "CREATE EPISODE: The Good Side — Episode 2 — Noah starts a prayer group chat"
+npm.cmd run create-episode -- "CREATE EPISODE: The Good Side — Episode 2 — <Premise>" --plan-only
+npm.cmd run create-episode -- "CREATE EPISODE: The Good Side — Episode 2 — Miles joins the youth group" --approve-proposed
+```
+
+The 9-step pipeline writes the multi-scene screenplay, validates continuity against the official 12-character ensemble (Ames, Caleb, Duke, Gabriel, Grace, James, Josh, Karen, Kev, Miles, Noah, Pastor Mike — with Ames/James/Josh/Karen/Kev/Miles flagged **PROPOSED / NOT CANON** until approved), builds the scene list/storyboard, loads reusable Krita/painted 1920x1080 backgrounds from `THE_GOOD_SIDE/BACKGROUNDS/`, synthesizes distinct Kokoro/SAPI/Edge voices, computes lip-sync cues, renders the 1920x1080 widescreen episode with ducked music/stingers, runs QC (resolution, audio stream, zero black frames), and exports the MP4 + 1280x720 thumbnail to `THE_GOOD_SIDE/SEASON_01/EPISODE_<NN>/FINAL_EXPORT/`. The master folder tree (`SERIES_BIBLE`, `CHARACTER_DATABASE`, `CHARACTER_REFERENCES/<ID>/`, `VOICE_LIBRARY/<ID>/`, `BACKGROUNDS/`, `PROPS`, `MUSIC`, `SOUND_EFFECTS`, `SEASON_01/EPISODE_01..12`) is scaffolded automatically (`--scaffold-only`); drop painted plates, edge-keyed sprites, or OpenToonz/Blender sources in and they are picked up on the next run.
+
 ## Review and plan releases
 
 **Build preview** opens the cached photos or footage, audio, source credits and license before rendering. Open the scene or source selector to check the match. A prepared project can replace one visual when it has another verified match. Older projects may show saved references for only part of the video. Their exact MP4 remains the reference for what appeared on screen.

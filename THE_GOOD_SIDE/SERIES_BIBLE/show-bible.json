@@ -1,0 +1,266 @@
+{
+  "show": "THE GOOD SIDE",
+  "ensemble": [
+    {
+      "id": "AMES",
+      "name": "Ames",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#38BDF8",
+      "portrait": "",
+      "voice": "am_puck",
+      "edgeVoice": "en-US-AndrewNeural",
+      "sapiVoices": [
+        "Andrew",
+        "David",
+        "Mark"
+      ],
+      "speed": 0,
+      "pitch": 1,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "CALEB",
+      "name": "Caleb",
+      "role": "18 · Walking Disaster",
+      "personality": "Walking disaster with golden-retriever energy. Trips over kindness on his way to help.",
+      "outfit": "Backwards cap, hoodie, scuffed sneakers",
+      "color": "#06B6D4",
+      "portrait": "",
+      "voice": "am_michael",
+      "edgeVoice": "en-US-GuyNeural",
+      "sapiVoices": [
+        "Guy",
+        "Christopher",
+        "Eric",
+        "David"
+      ],
+      "speed": 15,
+      "pitch": 1.12,
+      "teen": true,
+      "canonStatus": "CANON",
+      "status": "CANON"
+    },
+    {
+      "id": "DUKE",
+      "name": "Duke",
+      "role": "Little Shoulder Devil",
+      "personality": "Noah's little shoulder devil. Tempts with snacks, shortcuts and zero regrets.",
+      "outfit": "Tiny red cape, little horns, mischievous grin",
+      "color": "#FB923C",
+      "portrait": "😈",
+      "voice": "am_fenrir",
+      "edgeVoice": "en-GB-RyanNeural",
+      "sapiVoices": [
+        "Ryan",
+        "Daniel",
+        "George",
+        "David"
+      ],
+      "speed": 5,
+      "pitch": 0.85,
+      "shoulderSlot": "right",
+      "anchorCastId": "NOAH",
+      "canonStatus": "CANON",
+      "status": "CANON"
+    },
+    {
+      "id": "GABRIEL",
+      "name": "Gabriel",
+      "role": "Little Shoulder Angel",
+      "personality": "Noah's little shoulder angel. Sweet, earnest, and dangerously sincere.",
+      "outfit": "Tiny white robe, golden halo, little wings",
+      "color": "#FACC15",
+      "portrait": "😇",
+      "voice": "bf_emma",
+      "edgeVoice": "en-GB-SoniaNeural",
+      "sapiVoices": [
+        "Sonia",
+        "Aria",
+        "Jenny",
+        "Libby"
+      ],
+      "speed": 15,
+      "pitch": 1.12,
+      "teen": true,
+      "shoulderSlot": "left",
+      "anchorCastId": "NOAH",
+      "canonStatus": "CANON",
+      "status": "CANON"
+    },
+    {
+      "id": "GRACE",
+      "name": "Grace",
+      "role": "17 · Sarcastic Realist",
+      "personality": "Dry, sarcastic realist with a soft center. Sees through every scheme in half a second.",
+      "outfit": "Denim jacket, ponytail, eye-roll-ready",
+      "color": "#34D399",
+      "portrait": "",
+      "voice": "af_sarah",
+      "edgeVoice": "en-US-AriaNeural",
+      "sapiVoices": [
+        "Aria",
+        "Jenny",
+        "Sara",
+        "Zira"
+      ],
+      "speed": 15,
+      "pitch": 1.12,
+      "teen": true,
+      "canonStatus": "CANON",
+      "status": "CANON"
+    },
+    {
+      "id": "JAMES",
+      "name": "James",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#A78BFA",
+      "portrait": "",
+      "voice": "am_liam",
+      "edgeVoice": "en-AU-WilliamNeural",
+      "sapiVoices": [
+        "William",
+        "Daniel",
+        "David"
+      ],
+      "speed": 0,
+      "pitch": 0.97,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "JOSH",
+      "name": "Josh",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#4ADE80",
+      "portrait": "",
+      "voice": "am_onyx",
+      "edgeVoice": "en-US-EricNeural",
+      "sapiVoices": [
+        "Eric",
+        "Guy",
+        "Christopher",
+        "David"
+      ],
+      "speed": 10,
+      "pitch": 1.05,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "KAREN",
+      "name": "Karen",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#E8798B",
+      "portrait": "",
+      "voice": "af_nicole",
+      "edgeVoice": "en-US-AvaNeural",
+      "sapiVoices": [
+        "Ava",
+        "Jenny",
+        "Zira"
+      ],
+      "speed": 5,
+      "pitch": 1.08,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "KEV",
+      "name": "Kev",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#C084FC",
+      "portrait": "",
+      "voice": "am_echo",
+      "edgeVoice": "en-US-DavisNeural",
+      "sapiVoices": [
+        "Davis",
+        "Guy",
+        "Mark"
+      ],
+      "speed": 8,
+      "pitch": 1.02,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "MILES",
+      "name": "Miles",
+      "role": "Proposed ensemble member",
+      "personality": "PROPOSED / NOT CANON — character details pending approval.",
+      "outfit": "TBD pending approval",
+      "color": "#2DD4BF",
+      "portrait": "",
+      "voice": "am_santa",
+      "edgeVoice": "en-US-JasonNeural",
+      "sapiVoices": [
+        "Jason",
+        "David",
+        "Daniel"
+      ],
+      "speed": -5,
+      "pitch": 0.9,
+      "canonStatus": "PROPOSED / NOT CANON",
+      "status": "PROPOSED / NOT CANON"
+    },
+    {
+      "id": "NOAH",
+      "name": "Noah",
+      "role": "17 · The Overthinker",
+      "personality": "Anxious, kind-hearted overthinker. Rehearses conversations in his head, then blurts out the honest version.",
+      "outfit": "Flannel over a band tee, messy hair, glasses",
+      "color": "#F59E0B",
+      "portrait": "",
+      "voice": "am_adam",
+      "edgeVoice": "en-US-ChristopherNeural",
+      "sapiVoices": [
+        "Christopher",
+        "Guy",
+        "Eric",
+        "David",
+        "Mark"
+      ],
+      "speed": 15,
+      "pitch": 1.12,
+      "teen": true,
+      "canonStatus": "CANON",
+      "status": "CANON"
+    },
+    {
+      "id": "PASTORMIKE",
+      "name": "Pastor Mike",
+      "role": "42 · Relatable Youth Pastor",
+      "personality": "Relatable youth pastor who speaks fluent teen. Dad jokes, real talk, zero judgment.",
+      "outfit": "Button-down with rolled sleeves, warm smile",
+      "color": "#F472B6",
+      "portrait": "",
+      "voice": "am_eric",
+      "edgeVoice": "en-US-BrianNeural",
+      "sapiVoices": [
+        "Brian",
+        "David",
+        "Mark",
+        "Daniel"
+      ],
+      "speed": 0,
+      "pitch": 1,
+      "canonStatus": "CANON",
+      "status": "CANON"
+    }
+  ],
+  "formats": {
+    "episode": "1920x1080 16:9",
+    "thumbnail": "1280x720"
+  },
+  "createEpisode": "CREATE EPISODE: The Good Side — Episode <N> — <Premise>"
+}

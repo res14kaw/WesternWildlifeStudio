@@ -3,6 +3,39 @@ import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {broadcastVisualRejection} from '../lib/visual-quality.mjs';
 import {normalizeCacheUrl} from '../lib/cache-media.mjs';
 
+// Multi-cut reframed pacing: a still (or a short clip) held for a whole
+// scene is auto-sliced into crisp verified sub-cuts of at most four seconds,
+// each reframed with its own camera move (wide -> close-up-crop -> slow
+// pan-left -> slow pan-right ...). With only 1–3 visual assets a long scene
+// therefore still cuts like a tightly edited Short instead of holding one
+// framed image until the scene ends, and every cut passes Media QA pacing.
+export const KEN_BURNS_MOVES = Object.freeze(['wide', 'close-up-crop', 'pan-left', 'pan-right']);
+export const MAX_VISUAL_CUT_SECONDS = 4;
+
+export function kenBurnsMove(index) {
+  const count = KEN_BURNS_MOVES.length;
+  return KEN_BURNS_MOVES[((Math.trunc(Number(index)) || 0) % count + count) % count];
+}
+
+export function kenBurnsSegments(startFrame, endFrameExclusive, fps, {maxSeconds = MAX_VISUAL_CUT_SECONDS} = {}) {
+  const start = Math.trunc(Number(startFrame));
+  const end = Math.trunc(Number(endFrameExclusive));
+  const rate = Number(fps) > 0 ? Number(fps) : 30;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start) return [];
+  const maximum = Math.max(1, Math.round(maxSeconds * rate));
+  const segments = [];
+  for (let segmentStart = start, index = 0; segmentStart < end; segmentStart += maximum, index++) {
+    segments.push({
+      startFrame: segmentStart,
+      endFrameExclusive: Math.min(segmentStart + maximum, end),
+      move: kenBurnsMove(index),
+      cameraMove: kenBurnsMove(index),
+      segmentIndex: index,
+    });
+  }
+  return segments;
+}
+
 export function clipWindow(asset) {
   const duration = Number(asset?.durationSeconds ?? asset?.duration) || 0;
   const start = Math.min(duration, Math.max(0, Number(asset?.inPointSeconds) || 0));

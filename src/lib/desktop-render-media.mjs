@@ -7,6 +7,10 @@ import path from 'node:path';
 
 const mimeTypes=new Map(Object.entries({
   '.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.avif':'image/avif',
+  // Sitcom painted backgrounds materialize as local files before validation,
+  // and the procedural painterly fallback is an .svg plate (Pollinations can
+  // also return .gif) — both are verified local render media, not failures.
+  '.svg':'image/svg+xml','.gif':'image/gif','.bmp':'image/bmp',
   '.mp4':'video/mp4','.webm':'video/webm','.ogv':'video/ogg',
   '.wav':'audio/wav','.flac':'audio/flac','.m4a':'audio/mp4','.mp3':'audio/mpeg','.ogg':'audio/ogg','.opus':'audio/ogg',
 }));

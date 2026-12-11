@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
@@ -9,6 +9,7 @@ import {framesPerSecond} from './scene-timing.mjs';
 import {audioMixInputs} from './project-mix.mjs';
 import {fieldShortCue,fieldShortProof,planFieldShort} from './field-short.mjs';
 import {planSynchronizedField} from './synchronized-field.mjs';
+import {fieldGuideScript,planFieldGuideAudio} from './field-guide.mjs';
 
 export function binaries() {
   return {
@@ -161,6 +162,87 @@ export async function balanceProgram(input, cacheDir) {
   throw new Error('This source mix could not reach −14 LUFS without exceeding the peak ceiling.');
 }
 
+// Synthesize the Field Guide narration lines with the local Kokoro voice.
+// Returns measured WAV files, or null when the runtime is unavailable —
+// the caller then falls back to the plain call/ambience mix rather than
+// failing the whole prepare.
+async function synthesizeGuideNarration(project, cacheDir) {
+  try {
+    const script=project.narrationScript?.length?project.narrationScript:fieldGuideScript(project);
+    const lines=script.filter(line=>line?.text?.trim()).slice(0,5);
+    if(!lines.length) return null;
+    const {synthesizeKokoroLines}=await import('./universal-audio.mjs');
+    const result=await synthesizeKokoroLines(lines.map(line=>({voice:'af_heart',text:line.text})),{rate:0});
+    const files=[]; const durations=[];
+    for(const [index,line] of result.lines.entries()) {
+      const file=path.join(cacheDir,'field-guide-narration-'+index+'.wav');
+      await writeFile(file,Buffer.from(line.wavBase64,'base64'));
+      const info=await probe(file);
+      const seconds=Number(info.format?.duration);
+      if(!Number.isFinite(seconds)||seconds<=0) return null;
+      files.push(file); durations.push(seconds);
+    }
+    return {script:lines,files,durations,voice:'af_heart',provider:'kokoro',engine:result.engine??null};
+  } catch { return null; }
+}
+
+async function createFieldGuideMix(project,assets,cacheDir,mixer,guide) {
+  const duration=Number(project.durationSeconds);
+  const musicBed=assets.ambience.audioRole==='music';
+  const callLength=await sourceDuration(assets.call);
+  const onset=await strongestOnset(assets.call,callLength);
+  const available=callLength-onset;
+  const clipTarget=Math.min(available,project.format==='short'?6:10);
+  if(!Number.isFinite(clipTarget)||clipTarget<0.6) throw new Error('The featured recording has no usable audio excerpt for the field-guide mix.');
+  const plan=planFieldGuideAudio({durationSeconds:duration,format:project.format,
+    narrationDurations:guide.durations,callClipSeconds:clipTarget});
+  const bed=await bedLoop(assets.ambience,cacheDir);
+  const bedGain=(musicBed?mixer.musicDb:mixer.ambienceDb)-19;
+  const cutoff=musicBed?35:60;
+  const trim='atrim=duration='+duration+',asetpts=PTS-STARTPTS';
+  const fades=',afade=t=in:d=0.06,afade=t=out:st='+seconds(duration-0.1)+':d=0.10';
+  const inputs=loopInput(bed,duration);
+  const graph=['[0:a]'+trim+',highpass=f='+cutoff+',volume='+bedGain+'dB'+fades+'[bed]'];
+  const labels=['[bed]'];
+  const callEvents=plan.events.filter(event=>event.type==='call');
+  inputs.push('-ss',seconds(onset),'-t',seconds(clipTarget),'-i',assets.call.path);
+  const callInput=1;
+  if(callEvents.length>1) graph.push('['+callInput+':a]aresample=48000,aformat=channel_layouts=stereo,asplit='+callEvents.length
+    +callEvents.map((_,index)=>'[guidecall'+index+']').join(''));
+  callEvents.forEach((event,index)=>{
+    const source=callEvents.length>1?'[guidecall'+index+']':'['+callInput+':a]';
+    const fade=Math.min(.18,event.durationSeconds*.2);
+    graph.push(source+'aresample=48000,aformat=channel_layouts=stereo,atrim=0:'+seconds(event.durationSeconds)
+      +',asetpts=PTS-STARTPTS,highpass=f=80,volume='+((index===0?0:-2)+mixer.voiceDb)+'dB'
+      +',afade=t=in:d=0.025,afade=t=out:st='+seconds(Math.max(0,event.durationSeconds-fade))+':d='+seconds(fade)
+      +',adelay='+Math.round(event.startSeconds*1000)+':all=1[guideeventcall'+index+']');
+    labels.push('[guideeventcall'+index+']');
+  });
+  guide.files.forEach((file,index)=>{
+    inputs.push('-i',file);
+    const inputIndex=2+index;
+    const event=plan.events.find(item=>item.type==='narration'&&item.narrationIndex===index);
+    if(!event) return;
+    graph.push('['+inputIndex+':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:'+seconds(event.durationSeconds)
+      +',asetpts=PTS-STARTPTS,volume='+mixer.voiceDb+'dB,adelay='+Math.round(event.startSeconds*1000)+':all=1[guideeventnarr'+index+']');
+    labels.push('[guideeventnarr'+index+']');
+  });
+  graph.push(labels.join('')+'amix=inputs='+labels.length+':normalize=0:duration=first,alimiter=limit=0.85:attack=5:release=75:level=disabled[out]');
+  const raw=path.join(cacheDir,'unnormalized-guide.flac');
+  await run(binaries().ffmpeg,[...ffargs,'-xerror','-abort_on','empty_output',...inputs,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[out]','-t',String(duration),'-c:a','flac',raw]);
+  const finished=await finishWildlifeMix(raw,duration,cacheDir);
+  const fieldGuideAudio={
+    provider:'kokoro',voice:guide.voice,engine:guide.engine,loudnessLufs:-14,
+    callCount:plan.callCount,narrationCount:plan.narrationCount,
+    events:plan.events.map(event=>event.type==='narration'
+      ? {...event,narrationId:guide.script[event.narrationIndex]?.id??null,
+         label:guide.script[event.narrationIndex]?.label??null,
+         text:guide.script[event.narrationIndex]?.text??null}
+      : {...event}),
+  };
+  return {...finished,callOffset:plan.firstCallSeconds??onset,fieldGuideAudio};
+}
+
 export async function createMix(project, assets, cacheDir, options={}) {
   const duration = Number(project.durationSeconds);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The audio mix requires a positive duration.');
@@ -170,6 +252,19 @@ export async function createMix(project, assets, cacheDir, options={}) {
   if(project.requiresSynchronizedWildlife) throw new Error('Rebuild this project with verified picture and sound from the same recording.');
   const cue=fieldShortCue(project,assets.call);
   if(cue&&!mixer.music&&!mixer.ambience) return createFieldShortMix(assets.call,cue,duration,cacheDir,mixer.voiceDb);
+  // Educational Field Guide mix: Kokoro narration voiced between isolated
+  // calls over a ducked bed, for any species project with a verified call.
+  // The curated source-only field Short above keeps its original-sound
+  // invariant; if narration synthesis is unavailable this falls through to
+  // the standard call mix below. Owner-supplied replacement beds keep the
+  // standard mix so their levels are respected exactly.
+  if(project.species&&assets.call&&assets.ambience&&!mixer.music&&!mixer.ambience&&options.skipFieldGuideNarration!==true) {
+    const guide=await synthesizeGuideNarration(project,cacheDir);
+    if(guide) {
+      try { return await createFieldGuideMix(project,assets,cacheDir,mixer,guide); }
+      catch { /* fall through to the standard call mix */ }
+    }
+  }
   const musicBed=assets.ambience.audioRole==='music';
   const replacement=musicBed?mixer.music:mixer.ambience;
   const bed = await bedLoop(replacement?{...replacement,audioRole:musicBed?'music':'ambience'}:assets.ambience,cacheDir);

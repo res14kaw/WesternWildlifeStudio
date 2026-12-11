@@ -1,0 +1,100 @@
+{
+  "edge": {
+    "AMES": "en-US-AndrewNeural",
+    "CALEB": "en-US-GuyNeural",
+    "DUKE": "en-GB-RyanNeural",
+    "GABRIEL": "en-GB-SoniaNeural",
+    "GRACE": "en-US-AriaNeural",
+    "JAMES": "en-AU-WilliamNeural",
+    "JOSH": "en-US-EricNeural",
+    "KAREN": "en-US-AvaNeural",
+    "KEV": "en-US-DavisNeural",
+    "MILES": "en-US-JasonNeural",
+    "NOAH": "en-US-ChristopherNeural",
+    "PASTORMIKE": "en-US-BrianNeural"
+  },
+  "sapi": {
+    "AMES": [
+      "Andrew",
+      "David",
+      "Mark"
+    ],
+    "CALEB": [
+      "Guy",
+      "Christopher",
+      "Eric",
+      "David"
+    ],
+    "DUKE": [
+      "Ryan",
+      "Daniel",
+      "George",
+      "David"
+    ],
+    "GABRIEL": [
+      "Sonia",
+      "Aria",
+      "Jenny",
+      "Libby"
+    ],
+    "GRACE": [
+      "Aria",
+      "Jenny",
+      "Sara",
+      "Zira"
+    ],
+    "JAMES": [
+      "William",
+      "Daniel",
+      "David"
+    ],
+    "JOSH": [
+      "Eric",
+      "Guy",
+      "Christopher",
+      "David"
+    ],
+    "KAREN": [
+      "Ava",
+      "Jenny",
+      "Zira"
+    ],
+    "KEV": [
+      "Davis",
+      "Guy",
+      "Mark"
+    ],
+    "MILES": [
+      "Jason",
+      "David",
+      "Daniel"
+    ],
+    "NOAH": [
+      "Christopher",
+      "Guy",
+      "Eric",
+      "David",
+      "Mark"
+    ],
+    "PASTORMIKE": [
+      "Brian",
+      "David",
+      "Mark",
+      "Daniel"
+    ]
+  },
+  "kokoro": {
+    "AMES": "am_puck",
+    "CALEB": "am_michael",
+    "DUKE": "am_fenrir",
+    "GABRIEL": "bf_emma",
+    "GRACE": "af_sarah",
+    "JAMES": "am_liam",
+    "JOSH": "am_onyx",
+    "KAREN": "af_nicole",
+    "KEV": "am_echo",
+    "MILES": "am_santa",
+    "NOAH": "am_adam",
+    "PASTORMIKE": "am_eric"
+  }
+}

@@ -6,7 +6,12 @@ const leadFrames = 5;
 
 export function framesPerSecond(project) {
   if(project?.productionMode!=='universal_studio') return STUDIO_FPS;
-  return project.format==='long'&&project.frameRate===STUDIO_FPS?STUDIO_FPS:UNIVERSAL_FPS;
+  // Honor the user's explicit frame-rate choice for every format.  Previously
+  // short projects were forced to 60fps even when the brief explicitly said
+  // 30fps, which doubled measured action-cut frame positions and desynced
+  // captions from the requested timeline.
+  if(project.format==='short'&&!project.frameRateExplicit) return UNIVERSAL_FPS;
+  return project.frameRate===STUDIO_FPS?STUDIO_FPS:UNIVERSAL_FPS;
 }
 
 export function sceneWindow(project) {

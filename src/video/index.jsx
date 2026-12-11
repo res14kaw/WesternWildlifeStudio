@@ -5,6 +5,7 @@ import {KidsStory,KidsStoryCover} from './kids/KidsStory.jsx';
 import {FORMAT_VARIANT_COMPOSITION} from '../lib/format-variant.mjs';
 import {FormatVariant} from './variant.jsx';
 import {withBrand} from './brand-overlay.jsx';
+import {SitcomVideo} from './sitcom.jsx';
 
 const BrandedShort=withBrand(WildlifeShort);
 const BrandedLoop=withBrand(WildlifeLoop);
@@ -12,6 +13,10 @@ const BrandedUniversal=withBrand(UniversalBroadcast);
 const BrandedCover=withBrand(WildlifeThumbnail);
 const BrandedStory=withBrand(KidsStory);
 const BrandedStoryCover=withBrand(KidsStoryCover);
+const BrandedSitcom=withBrand(SitcomVideo);
+
+const sitcomDefaults={title:'THE GOOD SIDE',format:'episode',cast:[],scenes:[],segments:[],lines:[],
+  watermark:{text:'THE GOOD SIDE™ • Western Wildlife Studio',corner:'top-right'},episodeId:'',durationInFrames:FPS};
 
 function universalMetadata(project,format) {
   const timeline={...project,format,productionMode:'universal_studio'};
@@ -83,6 +88,26 @@ function WildlifeStudioRoot() {
         width={1280}
         height={720}
         defaultProps={{timeline:{title:'Pip & Luma',scenes:[]}}}
+      />
+      <Composition
+        id="SitcomEpisode"
+        component={BrandedSitcom}
+        durationInFrames={FPS}
+        calculateMetadata={({props}) => ({durationInFrames: Math.max(1, Math.round(Number(props.durationInFrames) || FPS)), fps: FPS})}
+        fps={FPS}
+        width={1920}
+        height={1080}
+        defaultProps={sitcomDefaults}
+      />
+      <Composition
+        id="SitcomShort"
+        component={BrandedSitcom}
+        durationInFrames={FPS}
+        calculateMetadata={({props}) => ({durationInFrames: Math.max(1, Math.round(Number(props.durationInFrames) || FPS)), fps: FPS})}
+        fps={FPS}
+        width={1080}
+        height={1920}
+        defaultProps={{...sitcomDefaults, format: 'short'}}
       />
       <Composition
         id={FORMAT_VARIANT_COMPOSITION}

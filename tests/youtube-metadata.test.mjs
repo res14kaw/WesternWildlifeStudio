@@ -32,7 +32,7 @@ test('recorded wildlife Short suggestions use the verified call and retain attri
   const output=seoFor({...project,metadataEdits:{intro:'Listen along #FYP. See https://example.org/map#park.'}},
     {photos:[photo],call,ownedAudioSources:[{...credit,credit:'Owner-supplied source'}]});
   assertPackaging(output,true);
-  assert.match(output.title,/Coyote Yips and Howls/);
+  assert.match(output.title,/Listen for the Yips and Howls/);
   assert.ok(output.tags.includes('Coyote howling'));
   assert.ok(output.tags.includes('Coyote in California'));
   assert.match(output.description,/Listen along FYP\. See https:\/\/example\.org\/map#park\./);
@@ -50,7 +50,7 @@ test('same-capture claims require matching verified source and describe the exac
   const synchronizedField={sourceSha256:sha256,segmentFrames:630,callLabel:'Listen for the sharp yelps'};
   const output=seoFor(project,{photos:[],clips:[clip],call:asset,synchronizedField});
   assertPackaging(output,true);
-  assert.match(output.title,/Coyote Yelps/);
+  assert.match(output.title,/Listen for the Sharp Yelps/);
   assert.match(output.description,/original sound captured with this footage in San Jose, California/);
   assert.match(output.description,/The synchronized excerpt repeats\. Background dogs are audible\./);
   assert.doesNotMatch(output.description,/separately|howl/i);

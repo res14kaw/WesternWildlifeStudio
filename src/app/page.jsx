@@ -2,10 +2,10 @@
 
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import {
-  Activity,ArrowDown,ArrowDownToLine,ArrowUp,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
-  FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,SlidersHorizontal,Sparkles,Trees,Wind,X,
+  Activity,ArrowDown,ArrowDownToLine,ArrowRight,ArrowUp,ArrowUpRight,AudioLines,Bird,Check,ChevronRight,CircleAlert,Clapperboard,Clock3,Copy,FileText,Film,
+  FolderOpen,Image as ImageIcon,Layers3,ListVideo,MapPin,Plus,RefreshCw,SlidersHorizontal,Sparkles,Trees,TrendingUp,Wind,X,
 } from 'lucide-react';
-import {formatClock,projectSubject,enhancementPrompt} from '../lib/wildlife.mjs';
+import {WILDLIFE_COPYRIGHT,formatClock,nextWildlifeEpisode,projectSubject,enhancementPrompt,wildlifeEpisodePrompt} from '../lib/wildlife.mjs';
 import {framesPerSecond} from '../lib/scene-timing.mjs';
 import {KIDS_STORY,isKidsStoryRequest} from '../lib/kids-story-mode.mjs';
 import {maximumVideoBriefLength} from '../lib/video-brief.mjs';
@@ -18,6 +18,7 @@ import StoryboardEditor from './storyboard-editor.jsx';
 import {OwnedAssets,ProjectMix} from './owned-assets.jsx';
 import DiagnosticsPanel,{reportUiFailure} from './diagnostics-panel.jsx';
 import {inspectPreviewMedia,previewExportUrls,previewPlaybackUrl} from '../video/preview-media.mjs';
+import {GROWTH_STORAGE_KEY,clusterForTopic,pairedLongPromptFor,recommendNextVideo,sanitizeGrowthHistory,summarizeChannel,topicFromProject} from '../lib/channel-strategist.mjs';
 
 const Preview = lazy(()=>import('../video/PlayerPreview.jsx'));
 const activeStatuses = new Set(['queued','preparing','rendering','swapping']);
@@ -25,7 +26,7 @@ const jobLabels = {ready:'Ready to review',finished:'Rendered',failed:'Needs att
 const workspaceViews = [['queue','All projects',ListVideo],['vault','Asset vault',FolderOpen],['trends','Trends',Activity],['brand','Brand kit',Layers3]];
 const screens = [['projects','Projects',ListVideo],['create','Create',Plus],['cartoons','Cartoon Studio',Film],['publish','Publishing',Clapperboard]];
 const steps = [['create','Create'],['review','Review'],['publish','Publish']];
-const formats = [['auto','From prompt','Choose based on your brief'],['short','Short','9:16 · 30–58 sec'],['long','Full video','16:9 · 10–20 min']];
+const formats = [['auto','From prompt','Choose based on your brief'],['short','Short','9:16 · 30–58 sec'],['long','Full video','16:9 · 8–20 min · mid-roll deep-dive']];
 const maxStoryboardImages=12;
 const minStoryboardImages=3;
 const providerGroups = [
@@ -278,8 +279,18 @@ function ProjectPlan({project,onTrends}) {
     [Wind,'Treatment',visualTreatment],
   ].filter(([, ,value])=>Boolean(value));
 
+  const hookCue=project.listeningCue ?? project.seo?.listeningCue;
   return <section className="project-plan" aria-label="Project plan and source locations">
     <dl className="plan-tags">{tags.map(([Icon,label,value])=><div className="plan-tag" key={label}><Icon size={16} aria-hidden="true"/><div><dt>{label}</dt><dd>{value}</dd></div></div>)}</dl>
+    {hookCue && !kids && <div className="generation-note" role="status">
+      <strong>{hookCue.hook}</strong>
+      <p>On-screen listening cue: {hookCue.overlayText}{hookCue.locationLabel ? ' · ' + hookCue.locationLabel : ''}</p>
+    </div>}
+    {project.fieldGuide && !kids && <div className="generation-note" role="status">
+      <strong>{project.fieldGuide.cardTitle}</strong>
+      <p>{project.fieldGuide.habitatRange} · {project.fieldGuide.callType} — {project.fieldGuide.behavioralMeaning}</p>
+      <p>{project.fieldGuide.quizPrompt}</p>
+    </div>}
     {illustrated && <div className="generation-note">
       <strong>{[voice,audio?.music?.profile==='soft-underscore'?'Soft underscore':project.mixSettings?.musicAssetId?'Imported music':'Original score'].filter(Boolean).join(' · ')}</strong>
       {usedGemini&&<p>Storyboard by Gemini</p>}
@@ -350,6 +361,7 @@ function ProjectProgress({project,busy,onRetry,onAction}) {
 function PreviewExport({media,projectId,kind,label}) {
   const urls=previewExportUrls(media,projectId,kind);
   const source=urls?.source;
+  const videoSrc=typeof urls?.video==='string'&&urls.video.trim()?urls.video.trim():'';
   const [attempt,setAttempt]=useState(0);
   const [status,setStatus]=useState('checking');
 
@@ -366,9 +378,9 @@ function PreviewExport({media,projectId,kind,label}) {
     return ()=>controller.abort();
   },[source,projectId,kind,attempt]);
 
-  if(!urls) return <p className="job-error" role="alert">This preview is unavailable. Render a new {kind==='draft'?'draft':'alternate format'}.</p>;
+  if(!urls||!videoSrc) return <p className="job-error" role="alert">This preview is unavailable. Render a new {kind==='draft'?'draft':'alternate format'}.</p>;
   return <>
-    {!['checking','error'].includes(status)&&<video controls playsInline preload="metadata" src={urls.video} aria-label={label}
+    {videoSrc&&!['checking','error'].includes(status)&&<video controls playsInline preload="metadata" src={videoSrc} aria-label={label}
       onLoadedMetadata={()=>setStatus('ready')} onCanPlay={()=>setStatus('ready')} onWaiting={()=>setStatus('buffering')}
       onError={event=>{
         console.error('[Studio export preview] Browser could not decode MP4.',{projectId,kind,mediaCode:event.currentTarget.error?.code});
@@ -379,7 +391,7 @@ function PreviewExport({media,projectId,kind,label}) {
       <p>The {label.toLowerCase()} MP4 could not play. Retry the player or render a new copy.</p>
       <button type="button" className="subbutton" onClick={()=>{setStatus('checking');setAttempt(value=>value+1);}}>Retry playback</button>
     </div>}
-    <a className="subbutton" href={urls.video} download={kind+'.mp4'}>Save MP4</a>
+    <a className="subbutton" href={videoSrc} download={kind+'.mp4'}>Save MP4</a>
     {urls.subtitles&&<a className="subbutton" href={urls.subtitles} download="subtitles.srt">Save subtitles</a>}
   </>;
 }
@@ -461,6 +473,10 @@ function Packaging({project,busy,onSave,onCopy,standalone=false}) {
       {cover&&<figure className="packaging-cover"><div className="thumbnail-box"><img src={cover} alt={'Cover featuring '+projectSubject(project)}/></div><figcaption>Cover preview</figcaption></figure>}
       <div className="metadata-fields">
         <MetadataField label="Title" text={seo?.title} onCopy={onCopy}/>
+        {seo?.listeningCue && <MetadataField label="Listening hook"
+          text={seo.hook + ' — ' + seo.overlayText + (seo.locationContext ? ' · ' + seo.locationContext : '')} onCopy={onCopy}/>}
+        {seo?.fieldGuide && <MetadataField label="Field Guide — Listen & Identify"
+          text={`${seo.fieldGuide.cardTitle}\nHabitat & range: ${seo.fieldGuide.habitatRange}\nCall type: ${seo.fieldGuide.callType} — ${seo.fieldGuide.behavioralMeaning}\n${seo.fieldGuide.quizPrompt}`} onCopy={onCopy}/>}
         <MetadataField label="Description" text={seo?.description} onCopy={onCopy}/>
         <MetadataField label="Search tags" text={seo?.tags?.join(', ')} onCopy={onCopy}/>
         {seo?.chapters&&<details className="project-sources"><summary>Chapters</summary>
@@ -524,6 +540,74 @@ function StoryboardImages({images,selected,onChange,onImport,busy}) {
   </fieldset>;
 }
 
+function loadGrowthHistory() {
+  try {return sanitizeGrowthHistory(JSON.parse(localStorage.getItem(GROWTH_STORAGE_KEY) || '[]'));}
+  catch {return [];}
+}
+
+function GrowthPanel({history, recommendation, summary, busy, connected, onCreateNext, onReset}) {
+  const recent = [...history].slice(-6).reverse();
+  return <section className="panel growth-panel" aria-labelledby="growth-heading">
+    <div className="growth-head">
+      <div>
+        <h2 id="growth-heading"><TrendingUp size={17} aria-hidden="true"/> Channel Growth &amp; Upload Strategist</h2>
+        <p className="muted">3 Discovery Shorts → 1 eight-to-ten-minute deep-dive. Shorts build reach in the 9:16 feed; the paired long-form Field Guide converts that audience into mid-roll watch time.</p>
+      </div>
+      <div className="growth-rhythm" aria-label={`Rhythm: ${summary.shorts} Shorts and ${summary.longs} deep-dives created, ${summary.shortsSinceLong} Shorts since the last deep-dive`}>
+        {summary.rhythm.map((slot, index) => (
+          <span key={slot.label + index} className={'growth-slot ' + slot.state} title={slot.label}>
+            <span aria-hidden="true">{slot.format === 'long' ? 'L' : 'S'}</span><small>{slot.label}</small>
+          </span>
+        ))}
+        <span className="growth-counts">{summary.shorts} Shorts · {summary.longs} Deep-Dives</span>
+      </div>
+    </div>
+    <div className="growth-grid">
+      <div className="growth-next">
+        <p className="growth-why-label">Why this next upload</p>
+        <p className="growth-why">{recommendation.reason}</p>
+        <dl className="growth-meta">
+          <div><dt>Recommended</dt><dd>{recommendation.formatLabel} · {formatClock(recommendation.durationSeconds)}</dd></div>
+          <div><dt>Topic</dt><dd>{recommendation.topic} <span className="muted">({clusterForTopic(recommendation.topic)})</span></dd></div>
+          <div><dt>Funnel pairing</dt><dd>{recommendation.funnel}</dd></div>
+          <div><dt>Field Guide</dt><dd>{recommendation.fieldGuide.cardTitle} — {recommendation.fieldGuide.callType}</dd></div>
+        </dl>
+        <div className="workflow-actions">
+          <button type="button" className="button-primary" disabled={busy || !connected} onClick={onCreateNext}>
+            <Sparkles size={16} aria-hidden="true"/>Create Next Recommended Video<ArrowRight size={16} aria-hidden="true"/>
+          </button>
+          <button type="button" className="subbutton" disabled={!history.length} onClick={onReset}>Reset history</button>
+        </div>
+      </div>
+      <div className="growth-detail">
+        <details className="project-sources" open>
+          <summary>Educational narration script (Kokoro)</summary>
+          <ol className="growth-script">
+            {recommendation.script.map((line) => <li key={line.id}><strong>{line.label}:</strong> {line.text}</li>)}
+          </ol>
+        </details>
+        <details className="project-sources">
+          <summary>YouTube SEO &amp; chapters</summary>
+          <p className="growth-seo-title">{recommendation.seoTitle}</p>
+          <pre className="copy-text growth-chapters">{recommendation.chapters.join('\n')}</pre>
+          <p className="muted">{recommendation.tags.join(', ')}</p>
+        </details>
+        {recent.length > 0 && <details className="project-sources">
+          <summary>Tracked uploads ({history.length})</summary>
+          <ul className="growth-history">
+            {recent.map((entry, index) => <li key={(entry.projectId || entry.topic) + ':' + index}>
+              <strong>{entry.topic}</strong> · {entry.format === 'long' ? 'Deep-Dive' : 'Discovery Short'}
+              {entry.createdAt && entry.createdAt !== new Date(0).toISOString()
+                ? ' · ' + new Date(entry.createdAt).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})
+                : ''}
+            </li>)}
+          </ul>
+        </details>}
+      </div>
+    </div>
+  </section>;
+}
+
 export default function Studio() {
   const [snapshot,setSnapshot] = useState({projects:[],vault:[],settings:{}});
   const [id,setId] = useState('');
@@ -554,6 +638,12 @@ export default function Studio() {
   const [trend,setTrend] = useState(null);
   const [trendLoading,setTrendLoading] = useState(true);
   const [trendError,setTrendError] = useState('');
+  const [pairedFunnel,setPairedFunnel]=useState(false);
+  const [growthHistory,setGrowthHistory]=useState(()=>typeof window==='undefined'?[]:loadGrowthHistory());
+  const [growthResetAt,setGrowthResetAt]=useState(()=>{
+    try {return Number(localStorage.getItem(GROWTH_STORAGE_KEY + '.resetAt')) || 0;}
+    catch {return 0;}
+  });
   const [cartoonBrief,setCartoonBrief]=useState('');
   const [cartoonStyle,setCartoonStyle]=useState('painted-cel');
   const [cartoonJob,setCartoonJob]=useState(null);
@@ -586,6 +676,34 @@ export default function Studio() {
   const shownTrend = trend && (!savedTrend || (trend.checkedAt===savedTrend.checkedAt && ['unavailable','stale'].includes(trend.status)))
     ? trend : savedTrend || trend;
   const deliveredProjects=snapshot.projects.filter(item=>item.status==='finished' || item.youtubeUpload?.receipt?.videoId);
+  const growthSummary=summarizeChannel(growthHistory);
+  const growthRecommendation=recommendNextVideo(growthHistory);
+
+  function recordGrowth(entry) {
+    setGrowthHistory(current=>sanitizeGrowthHistory([...current,entry]).slice(-120));
+  }
+  useEffect(()=>{
+    try {localStorage.setItem(GROWTH_STORAGE_KEY,JSON.stringify(growthHistory));}
+    catch { /* private-mode storage failures keep the in-memory history */ }
+  },[growthHistory]);
+  useEffect(()=>{
+    try {localStorage.setItem(GROWTH_STORAGE_KEY + '.resetAt',String(growthResetAt));}
+    catch { /* ignore storage failures */ }
+  },[growthResetAt]);
+  // Mirror every generated wildlife project into the persistent history so
+  // the strategist rhythm survives reloads and stays in step with Studio.
+  useEffect(()=>{
+    if(!snapshot.projects?.length) return;
+    setGrowthHistory(current=>{
+      const known=new Set(current.map(entry=>entry.projectId).filter(Boolean));
+      const additions=snapshot.projects
+        .filter(item=>item.id&&!known.has(item.id)&&(item.productionMode==='wildlife_youtube'||item.species))
+        .filter(item=>!growthResetAt||new Date(item.createdAt||0).getTime()>=growthResetAt)
+        .map(item=>({projectId:item.id,topic:topicFromProject(item),format:item.format==='long'?'long':'short',
+          prompt:item.prompt||'',title:item.title||'',createdAt:item.createdAt||new Date(0).toISOString()}));
+      return additions.length?sanitizeGrowthHistory([...current,...additions]).slice(-120):current;
+    });
+  },[snapshot.projects,growthResetAt]);
 
   async function refresh() {
     const data = await api('studio');
@@ -626,6 +744,10 @@ export default function Studio() {
     const onMediaError=event=>{
       const media=event.target;
       if(!(media instanceof HTMLMediaElement))return;
+      // Never report (or chase) a media load for an element with no source:
+      // an empty src resolves to the page URL in Chromium and surfaces only
+      // as a spurious SOURCE_NOT_SUPPORTED with an empty file name.
+      if(!media.getAttribute('src')?.trim())return;
       const code=media.error?.code;
       const names={1:'ABORTED',2:'NETWORK',3:'DECODE',4:'SOURCE_NOT_SUPPORTED'};
       reportUiFailure('UI media playback',new Error(`Media playback failed${code?` (${names[code]??code})`:''}.`),{
@@ -686,6 +808,7 @@ export default function Studio() {
     goTo(next);
   }
   function newProject() {
+    setPairedFunnel(false);
     setPrompt('');
     setFormat('auto');
     setSourceMode('auto');
@@ -699,11 +822,73 @@ export default function Studio() {
     setRefineStatus('');
     goTo('create','prompt');
   }
+  const nextAnimal=nextWildlifeEpisode(snapshot.projects);
+  async function createNextAnimalVideo() {
+    if(busy||!connected) return;
+    const episode=nextWildlifeEpisode(snapshot.projects);
+    await perform(async()=>{
+      const item=await api('projects',{prompt:wildlifeEpisodePrompt(episode),format:episode.format,
+        sourceMode:'auto',productionMode:'wildlife_youtube',renderAfterPrepare:true,openOutput:false});
+      recordGrowth({projectId:item.id,topic:topicFromProject(item),format:item.format||episode.format,
+        prompt:item.prompt||wildlifeEpisodePrompt(episode),title:item.title||episode.title,
+        createdAt:item.createdAt||new Date().toISOString()});
+      setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
+      select(item.id);
+      await refresh();
+    });
+  }
+  // 1-click strategist creation: populate the prompt, format and wildlife
+  // Field Guide production mode from the recommendation, then start
+  // preparation immediately (renderAfterPrepare) instead of waiting for a
+  // second click on the create form.
+  async function createNextRecommended() {
+    if(busy||!connected) return;
+    const rec=recommendNextVideo(growthHistory);
+    setPrompt(rec.prompt);
+    setFormat(rec.format);
+    setProductionMode('wildlife_youtube');
+    setSourceMode('auto');
+    setOffline(false);
+    await perform(async()=>{
+      const item=await api('projects',{prompt:rec.prompt,format:rec.format,
+        sourceMode:'auto',productionMode:'wildlife_youtube',renderAfterPrepare:true,openOutput:false});
+      recordGrowth({projectId:item.id,topic:rec.topic,format:rec.format,prompt:rec.prompt,
+        title:item.title||rec.seoTitle,createdAt:item.createdAt||new Date().toISOString()});
+      setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
+      select(item.id);
+      setFlash(`Started ${rec.formatLabel}: ${rec.topic} — Field Guide narration and SEO package in preparation.`);
+      await refresh();
+    });
+  }
+  function resetGrowthHistory() {
+    setGrowthHistory([]);
+    setGrowthResetAt(Date.now());
+    setFlash('Channel growth history reset. The next upload starts a fresh 3-Shorts rhythm.');
+  }
   async function prepare(event) {
     event.preventDefault();
     if(busy || !connected || !briefLength || briefTooLong || storyboardImagesIncomplete) return;
     const previewOnly=event.nativeEvent.submitter?.value==='preview';
     await perform(async()=>{
+      if(pairedFunnel&&!creatingKidsStory) {
+        const specs=[
+          {format:'long',prompt:pairedLongPromptFor(prompt.trim())},
+          {format:'short',prompt:prompt.trim()},
+        ];
+        let shortItem=null;
+        for(const spec of specs) {
+          const item=await api('projects',{prompt:spec.prompt,format:spec.format,sourceMode:'auto',
+            productionMode:'wildlife_youtube',renderAfterPrepare:!previewOnly,openOutput:false});
+          recordGrowth({projectId:item.id,topic:topicFromProject(item),format:spec.format,prompt:spec.prompt,
+            title:item.title||spec.prompt,createdAt:item.createdAt||new Date().toISOString()});
+          if(spec.format==='short') shortItem=item;
+          setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
+        }
+        setFlash('Paired set started: 9-minute Educational Deep-Dive plus its matching Discovery Short.');
+        if(shortItem) select(shortItem.id);
+        await refresh();
+        return;
+      }
       const automaticUpload=!previewOnly&&productionMode==='universal_studio'&&!localRender&&autoPrivate?{
         mode:'private',selfDeclaredMadeForKids:autoAudience==='yes',containsSyntheticMedia:autoDisclosure==='yes',
       }:undefined;
@@ -714,6 +899,10 @@ export default function Studio() {
         ...(selectedStoryboardImages.length?{storyboardImageIds:selectedStoryboardImages}:{}),
         ...(localRender?{offline:true}:{}),
         renderAfterPrepare:!previewOnly,openOutput:false,automaticUpload,brandPresetId});
+      if(item.productionMode==='wildlife_youtube'||item.species) {
+        recordGrowth({projectId:item.id,topic:topicFromProject(item),format:item.format||format,
+          prompt:item.prompt||prompt,title:item.title||'',createdAt:item.createdAt||new Date().toISOString()});
+      }
       setSnapshot(current=>({...current,projects:[item,...current.projects.filter(row=>row.id!==item.id)]}));
       select(item.id);
       await refresh();
@@ -821,11 +1010,19 @@ export default function Studio() {
         </nav>}
         {error && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>{error}</span><button type="button" className="icon-button" onClick={()=>setError('')} aria-label="Dismiss error"><X size={15} aria-hidden="true"/></button></div>}
         {connectionError && <div role="alert" className="status-error"><CircleAlert size={17} aria-hidden="true"/><span>Studio worker unavailable. {connectionError} Retrying…</span></div>}
+        {screen!=='cartoons' && <GrowthPanel history={growthHistory} recommendation={growthRecommendation} summary={growthSummary}
+          busy={busy} connected={connected} onCreateNext={()=>void createNextRecommended()} onReset={resetGrowthHistory}/>}
         {screen==='projects' && <Sidebar snapshot={snapshot} selected={project} onSelect={select} onNew={newProject} tab={tab} setTab={setTab}
           trend={shownTrend} trendLoading={trendLoading} trendError={trendError} onTrendRefresh={refreshTrends} onSettings={()=>setSettingsOpen(true)}
           onImport={desktopStudio?()=>ownedAction('owned-media/import',{}):undefined} onSavePreset={data=>ownedAction('owned-media/preset',data)}/>}
         {screen==='create' && <section className="panel workflow-section create-screen" aria-labelledby="create-heading">
           <h1 id="create-heading">Create a video</h1>
+          <div className="workflow-actions create-actions">
+            <button type="button" className="button-primary" aria-label="Next Animal Video" disabled={busy||!connected} onClick={()=>void createNextAnimalVideo()}>
+              <Bird size={17} aria-hidden="true"/>Next Animal Video
+            </button>
+            <span className="muted">Next up: {nextAnimal.hookTitle || nextAnimal.title} · © {WILDLIFE_COPYRIGHT}</span>
+          </div>
           <form className="create-form" onSubmit={prepare}>
             <div className="creation-options">
               <label htmlFor="production-mode">Production mode</label>
@@ -845,7 +1042,7 @@ export default function Studio() {
               :briefLength.toLocaleString('en-US')+' / '+briefLimit+' characters'}</p>
             <p id="video-brief-help" className="muted">{creatingKidsStory
               ?'Create a 16:9 episode with Pip and Luma. Try a lighthouse mystery, counting lanterns, growing a seed, or sharing berries.'
-              :'Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear.'}</p>
+              :'Describe the video. For an authentic wildlife video, name the animal and the sound you want to hear — any brief is packaged with an interactive listening hook, e.g. “make a video of cows mooing” becomes “Pasture Cow Calls | Listen for the Low Bellow” with a “Count the Calls” on-screen cue.'}</p>
             {!creatingKidsStory&&<fieldset className="format-picker">
               <legend>Format</legend>
               <div className="format-options">{formats.map(([value,label,detail])=><label key={value}>
@@ -853,6 +1050,12 @@ export default function Studio() {
                 <span><strong>{label}</strong><small>{detail}</small></span>
               </label>)}</div>
             </fieldset>}
+            {!creatingKidsStory&&<label className="terms-check paired-toggle">
+              <input type="checkbox" checked={pairedFunnel} disabled={busy} onChange={event=>setPairedFunnel(event.target.checked)}/>
+              <span>Generate Paired 8-Min Deep-Dive + Discovery Short
+                <small className="muted"> From this prompt, Studio queues a 9-minute 16:9 Educational Deep-Dive and its matching 9:16 Discovery Short, both with Field Guide narration, a Listen &amp; Identify quiz and the full SEO package.</small>
+              </span>
+            </label>}
             <details className="project-sources create-more">
               <summary>Creation options</summary>
               <div className="creation-options">
@@ -941,8 +1144,8 @@ export default function Studio() {
             </div>
             {cartoonJob.status==='running'&&<progress className="cartoon-progress" aria-label="Cartoon render in progress"/>}
             {cartoonJob.error&&<p className="job-error" role="alert">{cartoonJob.error}</p>}
-            {cartoonJob.status==='complete'&&<>
-              <video className="cartoon-player" controls preload="metadata" src={cartoonJob.videoUrl}/>
+            {cartoonJob.status==='complete'&&typeof cartoonJob.videoUrl==='string'&&cartoonJob.videoUrl.trim()&&<>
+              <video className="cartoon-player" controls preload="metadata" src={cartoonJob.videoUrl.trim()}/>
               <p className="muted">{cartoonJob.fileName} · SHA-256 <code>{cartoonJob.sha256}</code></p>
             </>}
             {!!cartoonJob.log?.length&&<details className="project-sources"><summary>Render log</summary><ol className="cartoon-log">{cartoonJob.log.slice(-16).map((line,index)=><li key={index}>{line}</li>)}</ol></details>}
@@ -966,8 +1169,10 @@ export default function Studio() {
                 onClick={()=>action('render')}><Film size={17} aria-hidden="true"/>Render final MP4</button>
             </div>}
             {project?.mediaQa && <details className="project-sources">
-              <summary>{project.mediaQa.passed?'Media QA passed':'Media QA blocked upload'}</summary>
-              <ul>{project.mediaQa.checks.map(check=><li key={check.name}>{check.name} · {check.passed?'Passed':check.detail}</li>)}</ul>
+              <summary>{project.mediaQa.passed
+                ? (project.mediaQa.checks.some(check=>!check.passed&&check.warning)||project.mediaQa.warnings?.length?'Media QA passed with warnings':'Media QA passed')
+                : 'Media QA blocked upload'}</summary>
+              <ul>{project.mediaQa.checks.map(check=><li key={check.name}>{check.name} · {check.passed?'Passed':check.warning?'Warning — '+check.detail:check.detail}</li>)}</ul>
             </details>}
             {project?.automaticUpload?.message && <div className="generation-note" role="status">
               {project.automaticUpload.message}

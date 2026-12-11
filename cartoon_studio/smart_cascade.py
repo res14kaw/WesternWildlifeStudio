@@ -3,7 +3,7 @@ Smart Multi-Provider AI Cascade Module.
 Failover chain:
 1. Gemini 3.5 Flash-Lite (Google AI Studio Key)
 2. OpenRouter Free Models Router (Automatic fallback on 429 / rate limit)
-3. Local Ollama (http://localhost:11434, offline fallback)
+3. Local Ollama (http://127.0.0.1:11434, offline fallback)
 Includes one-click Magic Polish & Expand for Sitcom scripts.
 """
 
@@ -16,11 +16,32 @@ import urllib.request
 logger = logging.getLogger("SmartCascade")
 
 
+def _clean_ollama_url(value: str) -> str:
+    """Normalize to the clean local endpoint http://127.0.0.1:11434.
+
+    Accepts a bare host:port (the OLLAMA_HOST server format, e.g.
+    "127.0.0.1:11434") or a full URL with a trailing slash, and maps the
+    localhost alias onto 127.0.0.1. Anything non-local falls back to the
+    default local endpoint.
+    """
+    raw = (value or "").strip().rstrip("/")
+    if not raw:
+        return "http://127.0.0.1:11434"
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    from urllib.parse import urlparse
+
+    parsed = urlparse(raw)
+    if parsed.hostname in ("127.0.0.1", "localhost", "::1"):
+        return f"http://127.0.0.1:{parsed.port or 11434}"
+    return "http://127.0.0.1:11434"
+
+
 class SmartAICascade:
     def __init__(self):
         self.google_key = os.environ.get("GOOGLE_AI_STUDIO_KEY", "")
         self.openrouter_key = os.environ.get("OPENROUTER_API_KEY", "")
-        self.ollama_url = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+        self.ollama_url = _clean_ollama_url(os.environ.get("OLLAMA_HOST", ""))
 
     def query(self, prompt: str, system_prompt: str = "") -> str:
         # 1. Try Gemini

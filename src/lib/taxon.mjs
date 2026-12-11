@@ -46,7 +46,7 @@ export async function resolveTaxon(query) {
   const endpoint = new URL('https://api.inaturalist.org/v1/taxa/autocomplete');
   endpoint.search = new URLSearchParams({q:query,rank:'species',per_page:'18',locale:'en'});
   try {
-    const response = await fetch(endpoint,{headers:{'User-Agent':userAgent},signal:AbortSignal.timeout(6500)});
+    const response = await fetch(endpoint,{headers:{'User-Agent':userAgent},signal:AbortSignal.timeout(8000)});
     if (!response.ok) return null;
     const chosen = pickTaxon((await response.json()).results || [],query);
     if (chosen) {

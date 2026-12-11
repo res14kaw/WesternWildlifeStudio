@@ -3,11 +3,11 @@ const excludedSource = /\b(?:claims?\s+(?:about|of)\s+|(?:no|without|avoid|never
 const creative = /\b(?:animat(?:e|ed|ion)|cartoon|motion graphics?|animated explainer|fiction(?:al)?|imagin(?:e|ary)|storybook|illustrat(?:e|ed|ions?)|fantasy|how to|tutorial|explainer|step[ -]by[ -]step)\b/i;
 const scripted = /\b(?:stories|story|storyline|screenplays?|comedy|comedies|comedic|stand[ -]up|jokes?|skits?|parody|satire|funny|humorous|explain(?:s|ed|ing)?|why|how|what (?:is|are)|walkthrough|history of|lessons?|recipes?|product demos?|reviews?|interviews?|news reports?|football|basketball|baseball|hockey|fighter (?:jets?|planes?)|sports? teams?|business presentations?|compare|comparison|versus|vs\.?|analysis|case studies|case study|narrat(?:e|ed|ion)|voice[ -]?over|top[ -]?(?:\d+|three|five|ten|fifteen|twenty)|ranked|countdown|facts? (?:about|on)|(?:\d+|three|five|ten) facts|rock band|live concert|music video)\b/i;
 const people = /\b(?:babies|infants?|newborns?|toddlers?|children|people|humans?|baby (?:laughing|giggling|cooing|clapping|crying))\b/i;
-const animalNames = String.raw`(?:bald |golden )?eagles?|(?:red[- ]tailed )?hawks?|(?:great horned |barred |barn )?owls?|(?:common )?loons?|birds?|songbirds?|hummingbirds?|robins?|jays?|woodpeckers?|chickadees?|nuthatch(?:es)?|titmice|titmouse|gorillas?|coyotes?|(?:(?:gray|grey) )?(?:wolves|wolf)|(?:red )?fox(?:es)?|(?:grizzly |brown |black )?bears?|(?:mule |white[- ]tailed )?deer|(?:American )?bison|elk|moose|pronghorns?|bighorn sheep|mountain lions?|cougars?|(?:peregrine )?falcons?|lions?|otters?|whales?|dolphins?|butterfl(?:y|ies)|beetles?|jellyfish`;
+const animalNames = String.raw`(?:bald |golden )?eagles?|(?:red[- ]tailed )?hawks?|(?:great horned |barred |barn |long[- ]eared |short[- ]eared )?owls?|(?:common )?loons?|birds?|songbirds?|hummingbirds?|robins?|bluebirds?|cardinals?|sparrows?|finches?|wrens?|herons?|cranes?|crows?|ravens?|jays?|woodpeckers?|chickadees?|nuthatch(?:es)?|titmice|titmouse|gorillas?|coyotes?|(?:(?:gray|grey) )?(?:wolves|wolf)|(?:red )?fox(?:es)?|(?:grizzly |brown |black )?bears?|(?:mule |white[- ]tailed )?deer|deers?|bucks?|stags?|(?:American )?bison|buffalo(?:es)?|elk|wapiti|moose|pronghorns?|bighorn sheep|sheep|ewes?|lambs?|mountain lions?|cougars?|(?:peregrine )?falcons?|lions?|tigers?|otters?|beavers?|raccoons?|skunks?|squirrels?|chipmunks?|rabbits?|hares?|whales?|dolphins?|seals?|walruses?|butterfl(?:y|ies)|moths?|beetles?|bees?|wasps?|ants?|jellyfish|cows?|cattle|bulls?|steers?|oxen|horses?|ponies|pony|mares?|stallions?|foals?|roosters?|chickens?|hens?|chicks?|ducks?|ducklings?|geese|goslings?|turkeys?|goats?|kid goats?|pigs?|hogs?|sows?|boars?|frogs?|toads?|tadpoles?|salamanders?|snakes?|lizards?|turtles?|crickets?|grasshoppers?|cicadas?|katydids?|dogs?|pupp(?:y|ies)|cats?|kittens?|mice|rats?|bats?|bears?`;
 const wildSubject = new RegExp(String.raw`\b(?:${animalNames}|wildlife|wild animals?|wilderness|dogs?|cats?|mice|animal (?:calls?|sounds?|vocali[sz]ations?)|marine (?:life|animals?)|deep[ -]sea creatures?)\b`, 'i');
 const animalSubject = new RegExp(String.raw`^(?:wild )?(?:${animalNames})$`, 'i');
-const naturalSetting = /\b(?:forests?|rainforests?|woods|woodlands?|jungles?|mountains?|meadows?|canyons?|rivers?|creeks?|waterfalls?|oceans?|lakes?|seas?|beaches?|coastlines?|shoreline|surf|waves|rain(?:fall|storm)?|storms?|thunder(?:storms?)?|wind|snow(?:fall)?|blizzard|nature)\b/i;
-const natureSubject = /^(?:(?:open|quiet|misty|summer|winter|snowy|tropical|gentle|heavy|light|soft) )*(?:forests?|rainforests?|woods|woodlands?|jungles?|mountains?|meadows?|canyons?|rivers?|creeks?|waterfalls?|ocean waves|oceans?|lakes?|seas?|beaches?|coastlines?|shoreline|surf|waves|rain(?:fall|storm)?|storms?|thunder(?:storms?)?|wind|snow(?:fall)?|blizzard|nature)(?:\s+(?:sound|sounds|scenery|recordings?|soundscape|ambience))?$/i;
+const naturalSetting = /\b(?:forests?|rainforests?|woods|woodlands?|jungles?|mountains?|meadows?|prairies?|pastures?|canyons?|rivers?|creeks?|streams?|ponds?|marsh(?:es)?|wetlands?|waterfalls?|oceans?|lakes?|seas?|beaches?|coastlines?|shoreline|surf|waves|rain(?:fall|storm)?|storms?|thunder(?:storms?)?|lightning|wind|snow(?:fall)?|blizzard|tundra|savanna|nature|backyard|garden)\b/i;
+const natureSubject = /^(?:(?:open|quiet|misty|summer|winter|snowy|tropical|gentle|heavy|light|soft) )*(?:forests?|rainforests?|woods|woodlands?|jungles?|mountains?|meadows?|prairies?|pastures?|canyons?|rivers?|creeks?|streams?|ponds?|marsh(?:es)?|wetlands?|waterfalls?|ocean waves|oceans?|lakes?|seas?|beaches?|coastlines?|shoreline|surf|waves|rain(?:fall|storm)?|storms?|thunder(?:storms?)?|lightning|wind|snow(?:fall)?|blizzard|nature)(?:\s+(?:sound|sounds|scenery|recordings?|soundscape|ambience))?$/i;
 const scenicTime = /\s+(?:at|during)\s+(?:the\s+)?(?:dusk|dawn|sunrise|sunset|night|twilight|golden hour|blue hour)$/i;
 const ambientIntent = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|sounds?|calls?|chirps?|scenery|sights|quiet nature|livestreams?|live stream|sleep|relax(?:ing|ation)?)\b/i;
 const natureLive = /\b(?:livestreams?|live stream|streaming|broadcasts?)\b/i;
@@ -17,7 +17,7 @@ const documentary = /\b(?:documentary|documentaries|document[ -]style)\b/i;
 const rawDocumentary = /\b(?:ambien(?:t|ce)|asmr|soundscapes?|field recordings?|real calls?|(?:no|without) narration)\b/i;
 const noNarration = /\b(?:no|without(?: a)?)\s+(?:narration|voice[ -]?over|speech|talking)\b/gi;
 const maleDeer = /\b(?:male\s+(?:(?:white[- ]tailed|mule|red)\s+)?deer|stags?\s+deer|(?:deer|white[- ]tailed|mule deer)\s+bucks?|bucks?\s+deer)\b/i;
-const vocalizations = String.raw`calls?|calling|vocali[sz]ations?|howl(?:s|ed|ing)?|yip(?:s|ped|ping)?|yelp(?:s|ed|ing)?|chirp(?:s|ed|ing)?|hoot(?:s|ed|ing)?|grunt(?:s|ed|ing)?|growl(?:s|ed|ing)?|roar(?:s|ed|ing)?|bark(?:s|ed|ing)?|singing|crowing|bugl(?:e|es|ed|ing)|bellows?|bellowing|squeaks?|squeaking`;
+const vocalizations = String.raw`calls?|calling|vocali[sz]ations?|howl(?:s|ed|ing)?|yip(?:s|ped|ping)?|yelp(?:s|ed|ing)?|chirp(?:s|ed|ing)?|hoot(?:s|ed|ing)?|grunt(?:s|ed|ing)?|growl(?:s|ed|ing)?|roar(?:s|ed|ing)?|bark(?:s|ed|ing)?|singing|sings?|song|crowing|crows?|crowed|bugl(?:e|es|ed|ing)|bellows?|bellowing|squeaks?|squeaking|moo(?:s|ed|ing)?|moos|neigh(?:s|ed|ing)?|neighing|whinn(?:y|ies|ied|ying|hing)|bleat(?:s|ed|ing)?|baa(?:s|ed|ing)?|cluck(?:s|ed|ing)?|quack(?:s|ed|ing)?|honk(?:s|ed|ing)?|oink(?:s|ed|ing)?|croak(?:s|ed|ing)?|ribbit(?:s|ed|ing)?|snort(?:s|ed|ing)?|chorus(?:es)?|chattering|chitter(?:s|ed|ing)?|trilling|warbling|buzzing|humming`;
 const animalSound = new RegExp(String.raw`\b(?:${vocalizations})\b`, 'i');
 const unqualifiedSound = /\b(?:sounds?|field recordings?|recorded audio|synchroni[sz]ed audio)\b/i;
 
@@ -59,6 +59,26 @@ export function wantsAnimalRecording(prompt, subject = prompt) {
     (animalSound.test(prompt) || unqualifiedSound.test(prompt));
 }
 
+// Scripted/explainer language keeps a brief in Universal Studio (narration
+// about animals), but an explicit animal/nature *sound* brief — mooing cows,
+// neighing horses, crowing roosters, frog chorus, cricket chirps, rain and
+// thunder, a forest waterfall — is a field-recording request and routes to
+// wildlife_youtube even when a scripted-sounding word is present.
+const explainerIntent = /\b(?:explain\w*|why|what (?:is|are)|how (?:do|does|did|can|are|is)|facts?\b|top\s+(?:\d+|ten|five|three|twenty)|versus|vs\.?|stor(?:y|ies)|tale|narrat\w+|voice[ -]?over|comedy|jokes?|tutorial|how to|lesson|documentary|documentaries)\b/i;
+const strongFieldWording = /\b(?:field recordings?|real (?:animal |nature )?(?:sounds?|calls?)|authentic (?:animal |nature )?(?:calls?|sounds?)|recorded (?:animal )?(?:sounds?|calls?))\b/i;
+
+export function isAnimalOrNatureSoundPrompt(prompt = '', subject = '') {
+  const source = String(prompt ?? '');
+  const sceneText = [subject, source].filter(Boolean).join(' ');
+  if (!source || noAnimalSound.test(source) || people.test(sceneText)) return false;
+  if (creative.test(source) && !rawDocumentary.test(source)) return false;
+  if (explainerIntent.test(source) && !(rawDocumentary.test(source) && strongFieldWording.test(source))) return false;
+  const animalOrNature = wildSubject.test(sceneText) || naturalSetting.test(sceneText);
+  const soundIntent = animalSound.test(source) || unqualifiedSound.test(source) ||
+    /\b(?:sounds?|calls?|field recordings?|soundscapes?|ambience|ambient|asmr|chorus|recorded audio|sleep|relax\w*|quiet nature)\b/i.test(source);
+  return animalOrNature && soundIntent;
+}
+
 export function requiresWildlifeSubjectAudio({prompt,primarySubject,species,format}, modeChoice) {
   if(noAnimalSound.test(prompt) || instrumentalOnly.test(prompt)) return false;
   return wantsAnimalRecording(prompt,primarySubject) ||
@@ -82,6 +102,9 @@ export function explicitlyRequestsAnimalRecording(prompt, subject) {
 
 export function inferProductionMode({prompt,primarySubject,subject,setting,species}) {
   const focus=primarySubject || subject || prompt;
+  // Any clear animal or nature sound brief routes to wildlife_youtube first;
+  // explainers, cartoons, stories and narration stay Universal (see helper).
+  if (isAnimalOrNatureSoundPrompt(prompt,[focus,setting].filter(Boolean).join(' '))) return WILDLIFE_YOUTUBE;
   if (isScriptedPrompt(prompt,focus)) return UNIVERSAL_STUDIO;
   if (species) return WILDLIFE_YOUTUBE;
   const scene=[focus,setting,prompt].filter(Boolean).join(' ');

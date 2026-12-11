@@ -38,7 +38,7 @@ function parseFeed(xml,title) {
 async function publicFeeds() {
   const all=await Promise.allSettled(channels.map(async ([title,id])=>{
     const url='https://www.youtube.com/feeds/videos.xml?channel_id='+id;
-    const response=await fetch(url,{signal:AbortSignal.timeout(6500)});
+    const response=await fetch(url,{signal:AbortSignal.timeout(8000)});
     if(!response.ok) throw new Error('RSS not available.');
     return {source:{title,url},items:parseFeed(await response.text(),title)};
   }));

@@ -1,8 +1,8 @@
 import {execFile} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
-import {homedir} from 'node:os';
+import {mkdir,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {homedir,tmpdir} from 'node:os';
 import path from 'node:path';
 import {programFile} from './studio-runtime.mjs';
 import {promisify} from 'node:util';
@@ -133,9 +133,106 @@ async function neuralSpeech(cues,work,preset,provider,runtime) {
   }
 }
 
-function kokoroVoice(preset) {
-  const learned=preset.provider==='kokoro'&&/^[ab][fm]_[a-z]+$/.test(preset.voiceName);
-  return process.env.WWS_KOKORO_VOICE||(learned?preset.voiceName:preset.kokoro);
+export function isKokoroVoiceId(value) {
+  return typeof value==='string'&&/^[a-z][fm]_[a-z0-9_]+$/.test(value);
+}
+
+const kokoroLanguageLabels={
+  a:'American English',b:'British English',e:'Spanish',f:'French',h:'Hindi',
+  i:'Italian',j:'Japanese',p:'Brazilian Portuguese',z:'Mandarin Chinese',
+};
+
+// Every voice in the pinned voices-v1.0.bin (see scripts/kokoro_narration.py
+// VOICES_HASH). The catalogue is the single source the UI selects from and
+// the backend validates against, so any listed voice can be requested and
+// is passed verbatim to the Python script — never replaced by a default.
+const kokoroVoiceIds=[
+  'af_alloy','af_aoede','af_bella','af_heart','af_jessica','af_kore','af_nicole','af_nova',
+  'af_river','af_sarah','af_sky','am_adam','am_echo','am_eric','am_fenrir','am_liam','am_michael',
+  'am_onyx','am_puck','am_santa','bf_alice','bf_emma','bf_isabella','bf_lily','bm_daniel',
+  'bm_fable','bm_george','bm_lewis','ef_dora','em_alex','em_santa','ff_siwis','hf_alpha',
+  'hf_beta','hm_omega','hm_psi','if_sara','im_nicola','jf_alpha','jf_gongitsune','jf_nezumi',
+  'jf_tebukuro','jm_kumo','pf_dora','pm_alex','pm_santa','zf_xiaobei','zf_xiaoni','zf_xiaoxiao',
+  'zf_xiaoyi','zm_yunjian','zm_yunxi','zm_yunxia','zm_yunyang',
+];
+const kokoroVoiceIdSet=new Set(kokoroVoiceIds);
+export const KOKORO_VOICES=Object.freeze(kokoroVoiceIds.map(id=>Object.freeze({
+  id,
+  label:id.slice(3).replace(/^./,letter=>letter.toUpperCase()),
+  language:kokoroLanguageLabels[id[0]]??'English',
+  gender:id[1]==='f'?'Female':'Male',
+})));
+
+function kokoroVoice(preset={}) {
+  // An explicitly requested voice (learned preset, then the preset's own
+  // Kokoro voice) always wins. WWS_KOKORO_VOICE is only a default for
+  // presets that name no voice — using it as an override collapsed every
+  // explicitly chosen voice onto one identical sound.
+  const learned=preset.provider==='kokoro'&&isKokoroVoiceId(preset.voiceName)?preset.voiceName:null;
+  return learned
+    ||(isKokoroVoiceId(preset.kokoro)?preset.kokoro:null)
+    ||(isKokoroVoiceId(process.env.WWS_KOKORO_VOICE)?process.env.WWS_KOKORO_VOICE:null)
+    ||'af_heart';
+}
+
+/**
+ * Synthesize lines with the real local Kokoro backend
+ * (scripts/kokoro_narration.py), one requested voice per line.
+ * `lines` is [{voice, text}]; each line's voice is passed through verbatim
+ * (in the manifest's per-scene `voices` list) so different characters use
+ * different voices. Returns WAV base64 per line. Throws with a readable
+ * message when the runtime/model is unavailable — callers must not fall
+ * back to a substitute voice, which would hide the failure.
+ */
+export async function synthesizeKokoroLines(lines,{rate=0}={}) {
+  if(!Array.isArray(lines)||!lines.length||lines.length>40) {
+    throw new Error('Kokoro voice generation needs between 1 and 40 lines.');
+  }
+  if(!Number.isInteger(rate)||rate<-20||rate>20) throw new Error('Invalid Kokoro speech rate.');
+  for(const line of lines) {
+    if(!line||typeof line!=='object') throw new Error('Each Kokoro line needs a voice and text.');
+    if(!isKokoroVoiceId(line.voice)||!kokoroVoiceIdSet.has(line.voice)) {
+      throw new Error(`Unknown Kokoro voice “${String(line.voice??'')}”. Choose a voice from the Kokoro voice list.`);
+    }
+    if(typeof line.text!=='string'||!line.text.trim()||line.text.length>500) {
+      throw new Error('Each Kokoro line needs text of up to 500 characters.');
+    }
+  }
+  const runtime=localNarrationRuntime();
+  const work=await mkdtemp(path.join(tmpdir(),'wws-kokoro-'));
+  try {
+    const manifest=path.join(work,'kokoro-manifest.json');
+    await writeFile(manifest,JSON.stringify({
+      voice:lines[0].voice,
+      voices:lines.map(line=>line.voice),
+      scenes:lines.map(line=>line.text.trim()),
+      rate,
+      ...(runtime?{modelHome:runtime.modelHome}:{}),
+    }),'utf8');
+    try {
+      await execute(runtime?.python??speechPython(),[programFile('scripts','kokoro_narration.py'),manifest],{
+        windowsHide:true,timeout:Math.min(600000,90000+lines.length*20000),maxBuffer:1024*1024,
+      });
+    } catch(error) {
+      if(error.code===78) throw new Error('The local Kokoro voice runtime is not installed on this computer. Run the Studio setup (local-neural-voice) before previewing voices.');
+      throw new Error('Kokoro voice generation failed. Check that the local Kokoro runtime and models are installed, then try again.');
+    }
+    const audio=[];
+    for(const [index,line] of lines.entries()) {
+      const wav=await readFile(path.join(work,'kokoro-'+index+'.wav'));
+      if(wav.length<1000) throw new Error('Kokoro returned empty audio for a line. Please try again.');
+      audio.push(Object.freeze({
+        voice:line.voice,text:line.text.trim(),mime:'audio/wav',sampleRate:24000,
+        bytes:wav.length,wavBase64:wav.toString('base64'),
+      }));
+    }
+    return Object.freeze({
+      provider:'kokoro',engine:runtime?'kokoro-onnx':'kokoro-pipeline',sampleRate:24000,
+      lines:Object.freeze(audio),
+    });
+  } finally {
+    await rm(work,{recursive:true,force:true}).catch(()=>{});
+  }
 }
 
 export async function synthesizeDirectedNarration(cues,work,preset,budgetMs) {
@@ -712,10 +809,18 @@ async function archiveAudio(query, {getJson, openLicense, plain}, deadline) {
 }
 
 async function openverseAudio(query, context, {getJson, openLicense, plain}, deadline) {
-  const data = await getJson('https://api.openverse.org/v1/audio/', {
-    q:query, page_size:8, license:'cc0,pdm,by,by-sa', mature:false,
-    ...(context.music ? {category:'music'} : {}),
-  }, {attempts:1, deadline});
+  let data;
+  try {
+    // 8-second timeout guard (shared catalog deadline or a fresh 8s cap):
+    // slow Openverse audio search contributes nothing instead of aborting.
+    data = await getJson('https://api.openverse.org/v1/audio/', {
+      q:query, page_size:8, license:'cc0,pdm,by,by-sa', mature:false,
+      ...(context.music ? {category:'music'} : {}),
+    }, {attempts:1, deadline:deadline??AbortSignal.timeout(8000)});
+  } catch(error) {
+    if(error?.name==='TimeoutError'||error?.name==='AbortError'||error?.providerReason==='timed out') return [];
+    throw error;
+  }
   return (data.results ?? []).flatMap(item => {
     if (!looksLikeAudio(item.url)) return [];
     const host = new URL(item.url).hostname;

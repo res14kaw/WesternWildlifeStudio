@@ -487,9 +487,10 @@ function chooseAnchors(chapter,slots) {
   return {...chapter,anchors:[...curated,...sampled]};
 }
 
-function narrationWeightedSceneFrames(scenes,totalFrames,fps,minSceneSeconds) {
+function narrationWeightedSceneFrames(scenes,totalFrames,fps,minSceneSeconds,maxSceneSeconds=6) {
   if(!scenes.length||scenes.length>Math.floor(totalFrames)) throw new Error('The requested runtime cannot fit the storyboard scenes.');
   const minimum=Math.min(Math.ceil(minSceneSeconds*fps),Math.floor(totalFrames/scenes.length));
+  const maximum=Math.max(minimum,Math.ceil(maxSceneSeconds*fps));
   const spare=totalFrames-minimum*scenes.length;
   const counts=scenes.map(({caption})=>wordsIn(caption).length);
   const targets=counts.map(count=>Math.max(minimum,(Math.ceil(count/2.2)+1)*fps));
@@ -497,11 +498,21 @@ function narrationWeightedSceneFrames(scenes,totalFrames,fps,minSceneSeconds) {
   if(!weights.some(Boolean)) weights.fill(1);
   const weightTotal=weights.reduce((sum,value)=>sum+value,0);
   const shares=weights.map(weight=>spare*weight/weightTotal);
-  const frames=shares.map(share=>minimum+Math.floor(share));
+  // Start every beat at the floor, then allocate the remaining frames one at
+  // a time.  The previous implementation added each full share up front,
+  // allowing a long chapter to create 40–120 second “beats” and blank visual
+  // holds.  Bounded allocation keeps every narrated cut inside the broadcast
+  // 4–6 second envelope while still weighting longer captions first.
+  const frames=scenes.map(()=>minimum);
   let unassigned=totalFrames-frames.reduce((sum,value)=>sum+value,0);
   const order=shares.map((share,index)=>({index,remainder:share-Math.floor(share)}))
     .sort((first,second)=>second.remainder-first.remainder||first.index-second.index);
-  for(let index=0;unassigned>0;index++,unassigned--) frames[order[index%order.length].index]++;
+  for(let index=0;unassigned>0;index++,unassigned--) {
+    const candidate=order[index%order.length].index;
+    if(frames[candidate]<maximum) frames[candidate]++;
+    else if(frames.every(value=>value>=maximum)) throw new Error('The requested runtime cannot fit the storyboard beat limits.');
+    else unassigned++;
+  }
   return frames;
 }
 
@@ -536,7 +547,9 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSl
   const chapterPlan=[];
   const fps=framesPerSecond(project);
   const actionTotal=actionLed?sections.reduce((total,anchor)=>total+anchor.actionHold,0):0;
-  const wordTimedFrames=actionLed&&!illustrationSlots?null:narrationWeightedSceneFrames(sections,Math.round(seconds*fps),fps,4);
+  const wordTimedFrames=shortHunt
+    ?Array.from({length:count},(_,index)=>Math.round((index%2?4:5)*fps))
+    :actionLed&&!illustrationSlots?null:narrationWeightedSceneFrames(sections,Math.round(seconds*fps),fps,4);
   let wordTimedCursor=0;
   let elapsedWeight=0;
   const scenes=sections.map((anchor,index)=>{
@@ -567,8 +580,10 @@ function broadcastPlan(project,plan,learnedTransition,avoidThemes,illustrationSl
     const visualMode=mediaPreference==='diagram'?'diagram':plan.fictional||project.sourceMode==='illustrated'?'ai_illustration':'real_media';
     const sourcedYear=anchor.researchExcerpt&&genre==='history'?anchor.caption.match(/\b(?:18|19|20)\d{2}\b/u)?.[0]:null;
     const calloutBadge=anchor.calloutBadge??(sourcedYear?{value:sourcedYear,label:'Date in source',sourceUrl:plan.references?.at(-1)?.url}:null);
+    const spokenCaption=anchor.caption?.trim()||((seconds<600&&anchor.sourceSceneIndex===undefined&&plan.provider!=='ollama'&&plan.provider!=='gemini')
+      ?`${anchor.heading||subject} unfolds in this moment.`:'');
     return {...anchor,sceneId:'scene-'+String(index+1).padStart(3,'0'),beatType,chapterStart,
-      narrationText:anchor.caption,exactVisualEntities,fallbackSearchTerms,exactVisualQuery:exactVisualEntities[0]??subject,
+      caption:spokenCaption,narrationText:spokenCaption,exactVisualEntities,fallbackSearchTerms,exactVisualQuery:exactVisualEntities[0]??subject,
       fallbackQuery:fallbackSearchTerms[0]??subject,visualMode,calloutBadge,mediaPreference,
       videoSearchQueries:queryList([...(anchor.videoSearchQueries??[]),...exactVisualEntities,subject+' footage',subject]),
       imageFallbackQueries:queryList([...(anchor.imageFallbackQueries??[]),...exactVisualEntities,...fallbackSearchTerms,subject+' photo',subject]),
@@ -633,6 +648,7 @@ function factHeading(query,chapterTitle) {
 
 function sourcedAnchors(chapter,context) {
   return chapter.beats.map(([caption,query,preference,researchExcerpt=false,calloutBadge=null,displayHeading])=>{
+    caption=String(caption||query||chapter.title||context||'').trim()||'A closer look at this subject.';
     const heading=displayHeading??(researchExcerpt?chapter.title:factHeading(query,chapter.title));
     const kind=preference==='diagram'?'diagram':researchExcerpt?'timeline':'scene';
     return {...scene(heading,caption,query,kind),caption,exactVisualEntities:[query],fallbackSearchTerms:[context],
