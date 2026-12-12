@@ -51,8 +51,23 @@ if(requestedWorkspace&&!samePath(workspace,legacyWorkspace)) {
 }
 protocol.registerSchemesAsPrivileged([{scheme:'studio',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true,supportRangeRequests:true}}]);
 
+// The renderer is served from the privileged `studio://app` protocol.  The
+// window is loaded with a query string (for example `?studio=wildlife`), and
+// Electron may expose the document as `/index.html` depending on the version
+// of the custom protocol loader.  Comparing the complete URL string therefore
+// rejected legitimate renderer IPC calls while still being needlessly brittle.
+// Validate the authority and document path instead; query/hash values are
+// intentionally allowed because they only select the product workspace.
 function isStudioDocument(value) {
-  return value===appOrigin+'/';
+  try {
+    const expected=new URL(appOrigin+'/');
+    const actual=new URL(String(value));
+    return actual.protocol===expected.protocol&&actual.host===expected.host&&
+      !actual.username&&!actual.password&&
+      (actual.pathname==='/'||actual.pathname==='/index.html');
+  } catch {
+    return false;
+  }
 }
 
 function rendererFrameIsTrusted(event) {
