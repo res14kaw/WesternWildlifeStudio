@@ -1,8 +1,0 @@
-__pycache__/
-.pytest_cache/
-output/
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
-episode_state.db*
-*.env
